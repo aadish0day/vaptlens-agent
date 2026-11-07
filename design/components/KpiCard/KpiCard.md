@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # KpiCard
 
 A single-metric card for the dashboard's KPI row and the Governance header.

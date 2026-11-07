@@ -1,6 +1,7 @@
 ---
 category: Ingestion
 ---
+
 # ScannerBadge
 
 Shows which scanner preset was auto-detected from a CSV's headers, and how confidently.

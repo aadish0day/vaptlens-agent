@@ -1,6 +1,7 @@
 ---
 category: Status
 ---
+
 # TierBadge
 
 Asset criticality tier from host profiling.

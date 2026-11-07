@@ -76,7 +76,16 @@ export function Landing() {
               strokeLinecap="round"
             />
           </svg>
-          VAPTLENS <span style={{ color: "var(--amber)", fontSize: "0.85em", marginLeft: "4px" }}>AGENT</span>
+          VAPTLENS{" "}
+          <span
+            style={{
+              color: "var(--amber)",
+              fontSize: "0.85em",
+              marginLeft: "4px",
+            }}
+          >
+            AGENT
+          </span>
         </a>
         <div className="lx-top-r">
           <div className="lx-plate" aria-live="polite">
@@ -118,7 +127,10 @@ export function Landing() {
             <div className="lx-rule b" aria-hidden="true"></div>
             <div className="lx-bar" id="bar" aria-hidden="true"></div>
             <div className="lx-foot-meta" aria-hidden="true">
-              <span>VAPTLens Agent · Privacy-Preserving Vulnerability Analytics Platform with Multi-Agent AI Triage</span>
+              <span>
+                VAPTLens Agent · Privacy-Preserving Vulnerability Analytics
+                Platform with Multi-Agent AI Triage
+              </span>
               <span id="footCoord">Plate 1.00</span>
             </div>
 
@@ -166,7 +178,10 @@ export function Landing() {
                 </h1>
                 <div className="lx-cover-row" data-fx="rise" data-d=".25">
                   <p className="lx-p">
-                    Privacy-Preserving Vulnerability Analytics Platform with Multi-Agent AI Triage and Automated Approval Workflows. Ingest scanner exports, redact network topology in the browser, and autonomously reason about real exposure.
+                    Privacy-Preserving Vulnerability Analytics Platform with
+                    Multi-Agent AI Triage and Automated Approval Workflows.
+                    Ingest scanner exports, redact network topology in the
+                    browser, and autonomously reason about real exposure.
                   </p>
                   <div className="lx-cta">
                     <button className="lx-btn pri" type="button" data-go="5">
@@ -406,7 +421,8 @@ export function Landing() {
         </section>
         <footer className="lx-after">
           <span>
-            <b>VAPTLens Agent</b> — Privacy-Preserving Vulnerability Analytics Platform with Multi-Agent AI Triage.
+            <b>VAPTLens Agent</b> — Privacy-Preserving Vulnerability Analytics
+            Platform with Multi-Agent AI Triage.
           </span>
           <span>
             Every number on this page comes from the bundled sample export.

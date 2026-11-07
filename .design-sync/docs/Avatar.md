@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # Avatar
 
 Initials avatar with a stable per-name colour and optional presence dot.

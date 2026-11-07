@@ -29,7 +29,12 @@
         { "ref": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1" }
       ],
       "ratings": [
-        { "severity": "critical", "score": 10.0, "method": "CVSSv31", "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H" }
+        {
+          "severity": "critical",
+          "score": 10.0,
+          "method": "CVSSv31",
+          "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H"
+        }
       ],
       "analysis": {
         "state": "not_affected",
@@ -42,9 +47,7 @@
       "affects": [
         { "ref": "pkg:maven/org.springframework/spring-core@5.3.18" }
       ],
-      "ratings": [
-        { "severity": "critical", "score": 9.8, "method": "CVSSv31" }
-      ]
+      "ratings": [{ "severity": "critical", "score": 9.8, "method": "CVSSv31" }]
     }
   ]
 }

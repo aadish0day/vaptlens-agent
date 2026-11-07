@@ -1,6 +1,7 @@
 ---
 category: Governance
 ---
+
 # SlaBreachCard
 
 The SlaBreachKpiWidget: the total count of breached findings with a per-severity breakdown whose rows act as filter triggers.

@@ -130,9 +130,14 @@ export function Retest(ctx) {
           }
           action={
             ctx.readOnly ? null : (
-              <V.Button variant="primary" size="sm" icon="upload" onClick={function () {
-                ctx.openUpload();
-              }}>
+              <V.Button
+                variant="primary"
+                size="sm"
+                icon="upload"
+                onClick={function () {
+                  ctx.openUpload();
+                }}
+              >
                 Upload re-test scan
               </V.Button>
             )

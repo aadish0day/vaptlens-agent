@@ -1,6 +1,7 @@
 ---
 category: Status
 ---
+
 # DiffBadge
 
 Re-test classification badges for the scan A vs scan B differential.

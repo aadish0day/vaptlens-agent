@@ -64,7 +64,8 @@ export function Root() {
     AUTH.state().then(
       function (s) {
         if (s.setupNeeded) setPhase("setup");
-        else if (s.user) enter({ user: s.user, mustChange: s.mustChange, resumed: true });
+        else if (s.user)
+          enter({ user: s.user, mustChange: s.mustChange, resumed: true });
         else {
           if (s.signedOut) notice[1](s.signedOut);
           setPhase("login");
@@ -102,22 +103,33 @@ export function Root() {
     );
   }
   if (phase === "setup") return <SetupScreen onDone={enter} />;
-  if (phase === "login") return <LoginScreen notice={notice[0]} onDone={enter} />;
+  if (phase === "login")
+    return <LoginScreen notice={notice[0]} onDone={enter} />;
   if (phase === "change")
     return (
       <ChangePasswordScreen
         user={me[0]}
         onDone={function () {
-          load(Object.assign({}, lastR.current, { mustChange: false, changedPw: true }));
+          load(
+            Object.assign({}, lastR.current, {
+              mustChange: false,
+              changedPw: true,
+            }),
+          );
         }}
       />
     );
   if (phase === "down")
     return (
-      <AuthShell title="Can't reach VAPTLens" sub={err[0] || "The server didn't answer."} cta="Try again" onSubmit={check}>
+      <AuthShell
+        title="Can't reach VAPTLens"
+        sub={err[0] || "The server didn't answer."}
+        cta="Try again"
+        onSubmit={check}
+      >
         <p className="lock-s">
-          Your data is safe on the server; nothing is shown until it can be loaded, so nothing can be overwritten
-          by mistake.
+          Your data is safe on the server; nothing is shown until it can be
+          loaded, so nothing can be overwritten by mistake.
         </p>
       </AuthShell>
     );

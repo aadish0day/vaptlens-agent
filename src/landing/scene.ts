@@ -177,7 +177,9 @@ function rot(yaw, pitch, roll) {
   function mul(a, b) {
     var o = [];
     for (var c = 0; c < 3; c++)
-      for (var r = 0; r < 3; r++) o[c * 3 + r] = a[r] * b[c * 3] + a[3 + r] * b[c * 3 + 1] + a[6 + r] * b[c * 3 + 2];
+      for (var r = 0; r < 3; r++)
+        o[c * 3 + r] =
+          a[r] * b[c * 3] + a[3 + r] * b[c * 3 + 1] + a[6 + r] * b[c * 3 + 2];
     return o;
   }
   return mul(Rx, mul(Ry, Rz));
@@ -207,11 +209,15 @@ export function startScene(scope: HTMLElement): () => void {
     canvas = $("#gl") as HTMLCanvasElement,
     glow = $("#glow"),
     bar = $("#bar");
-  var letters: HTMLElement[] = [].slice.call(scope.querySelectorAll("#word .l"));
+  var letters: HTMLElement[] = [].slice.call(
+    scope.querySelectorAll("#word .l"),
+  );
 
   /* ---------- findings board ---------- */
   var rowsEl = $("#rows"),
-    rowEls: HTMLElement[] = [].slice.call(scope.querySelectorAll("#rows .lx-row")),
+    rowEls: HTMLElement[] = [].slice.call(
+      scope.querySelectorAll("#rows .lx-row"),
+    ),
     labA = $("#labA"),
     labB = $("#labB");
   function setBoard(t) {
@@ -220,7 +226,9 @@ export function startScene(scope: HTMLElement): () => void {
       var f = BOARD[i],
         pos = lerp(f[5], f[6], e);
       r.style.setProperty("--pos", pos.toFixed(3));
-      (r.firstChild as HTMLElement).textContent = String(Math.round(pos) + 1).padStart(2, "0");
+      (r.firstChild as HTMLElement).textContent = String(
+        Math.round(pos) + 1,
+      ).padStart(2, "0");
     });
     rowsEl.style.setProperty("--mv", clamp((t - 0.85) / 0.15, 0, 1).toFixed(2));
     labA.style.opacity = 1 - e;
@@ -231,7 +239,9 @@ export function startScene(scope: HTMLElement): () => void {
   setBoard(reduce ? 1 : 0);
 
   /* ---------- nav ---------- */
-  var navBtns: HTMLElement[] = [].slice.call(scope.querySelectorAll("#nav button"));
+  var navBtns: HTMLElement[] = [].slice.call(
+    scope.querySelectorAll("#nav button"),
+  );
   function goTo(i) {
     if (reduce) {
       var fr = scope.querySelectorAll(".lx-frame")[i];
@@ -276,11 +286,18 @@ export function startScene(scope: HTMLElement): () => void {
   });
 
   /* ---------- reveal engine ---------- */
-  var frames: HTMLElement[] = [].slice.call(scope.querySelectorAll(".lx-frame"));
+  var frames: HTMLElement[] = [].slice.call(
+    scope.querySelectorAll(".lx-frame"),
+  );
   var fx = [];
   frames.forEach(function (fr, i) {
     [].slice.call(fr.querySelectorAll("[data-fx]")).forEach(function (el) {
-      fx.push({ el: el, sc: i, type: el.dataset.fx, d: parseFloat(el.dataset.d || 0) });
+      fx.push({
+        el: el,
+        sc: i,
+        type: el.dataset.fx,
+        d: parseFloat(el.dataset.d || 0),
+      });
     });
   });
   function reveal(c) {
@@ -294,14 +311,16 @@ export function startScene(scope: HTMLElement): () => void {
         v = e * (1 - x),
         el = o.el;
       if (o.type === "clip") {
-        el.style.clipPath = "inset(-10% " + ((1 - e) * 100).toFixed(2) + "% -10% 0)";
+        el.style.clipPath =
+          "inset(-10% " + ((1 - e) * 100).toFixed(2) + "% -10% 0)";
         el.style.opacity = 1 - x;
         el.style.transform = "translateY(" + (-x * 40).toFixed(1) + "px)";
       } else if (o.type === "fade") {
         el.style.opacity = v;
       } else {
         el.style.opacity = v;
-        el.style.transform = "translateY(" + ((1 - e) * 36 - x * 36).toFixed(1) + "px)";
+        el.style.transform =
+          "translateY(" + ((1 - e) * 36 - x * 36).toFixed(1) + "px)";
       }
     }
     for (var i = 0; i < frames.length; i++) {
@@ -316,8 +335,11 @@ export function startScene(scope: HTMLElement): () => void {
   var beads = beadLayout();
   var gl: WebGLRenderingContext | null = null;
   try {
-    gl = (canvas.getContext("webgl", { antialias: false, alpha: true, premultipliedAlpha: true }) ||
-      canvas.getContext("experimental-webgl")) as WebGLRenderingContext;
+    gl = (canvas.getContext("webgl", {
+      antialias: false,
+      alpha: true,
+      premultipliedAlpha: true,
+    }) || canvas.getContext("experimental-webgl")) as WebGLRenderingContext;
   } catch (e) {
     gl = null;
   }
@@ -326,7 +348,8 @@ export function startScene(scope: HTMLElement): () => void {
     var s = gl.createShader(type);
     gl.shaderSource(s, src);
     gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+      throw new Error(gl.getShaderInfoLog(s));
     return s;
   }
   function initGL() {
@@ -334,15 +357,33 @@ export function startScene(scope: HTMLElement): () => void {
     gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
     gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS))
+      throw new Error(gl.getProgramInfoLog(prog));
     gl.useProgram(prog);
     var b = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 3, -1, -1, 3]),
+      gl.STATIC_DRAW,
+    );
     var aP = gl.getAttribLocation(prog, "aP");
     gl.enableVertexAttribArray(aP);
     gl.vertexAttribPointer(aP, 2, gl.FLOAT, false, 0, 0);
-    ["uRes", "uOff", "uR", "uRt", "uS", "uTime", "uHeat", "uC", "uA", "uB", "uRad", "uHot"].forEach(function (n) {
+    [
+      "uRes",
+      "uOff",
+      "uR",
+      "uRt",
+      "uS",
+      "uTime",
+      "uHeat",
+      "uC",
+      "uA",
+      "uB",
+      "uRad",
+      "uHot",
+    ].forEach(function (n) {
       U[n] = gl.getUniformLocation(prog, n);
     });
     gl.uniform3fv(U.uA, beads.BA);
@@ -383,7 +424,8 @@ export function startScene(scope: HTMLElement): () => void {
     H = canvas.clientHeight;
     canvas.width = Math.max(1, Math.round(W * DPR));
     canvas.height = Math.max(1, Math.round(H * DPR));
-    if (!reduce) spec.style.height = stage.clientHeight * (1 + (S - 1) * PER) + "px";
+    if (!reduce)
+      spec.style.height = stage.clientHeight * (1 + (S - 1) * PER) + "px";
   }
   function perf(dt) {
     if (dt > 0.034) {
@@ -405,7 +447,14 @@ export function startScene(scope: HTMLElement): () => void {
       R = m * 0.3 * k.size,
       cx = (canvas.width / 2) * (1 + k.ox),
       cy = (canvas.height / 2) * (1 - k.oy);
-    var g = c.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.05, cx, cy, R);
+    var g = c.createRadialGradient(
+      cx - R * 0.35,
+      cy - R * 0.4,
+      R * 0.05,
+      cx,
+      cy,
+      R,
+    );
     g.addColorStop(0, "#fffaf0");
     g.addColorStop(0.35, "#8a857c");
     g.addColorStop(0.7, "#2a2723");
@@ -461,7 +510,9 @@ export function startScene(scope: HTMLElement): () => void {
     if (i >= S - 1) return S - 1;
     return i + (f < HOLD ? 0 : ease((f - HOLD) / (1 - HOLD)));
   }
-  var stepEls: HTMLElement[] = [].slice.call(scope.querySelectorAll("#steps .lx-step"));
+  var stepEls: HTMLElement[] = [].slice.call(
+    scope.querySelectorAll("#steps .lx-step"),
+  );
   var plateNo = $("#plateNo"),
     plateName = $("#plateName"),
     footCoord = $("#footCoord"),
@@ -522,12 +573,20 @@ export function startScene(scope: HTMLElement): () => void {
     for (var i = 0; i < letters.length; i++) {
       var ph = i * 0.78 + raw * 4.2 + (reduce ? 0 : t * 0.6);
       var wave = Math.sin(ph) * 0.5 + 0.5;
-      var near = fine ? Math.max(0, 1 - Math.abs(ptx * 2 - ((i / (letters.length - 1)) * 2 - 1) * 0.5) * 1.6) : 0;
+      var near = fine
+        ? Math.max(
+            0,
+            1 -
+              Math.abs(ptx * 2 - ((i / (letters.length - 1)) * 2 - 1) * 0.5) *
+                1.6,
+          )
+        : 0;
       var wg = lerp(860, lerp(560, 900, 1 - wave), leave * 0.85 + 0.06 * wave);
       wg = lerp(wg, 900, near * 0.7);
       var op = lerp(36, lerp(8, 72, wave), leave * 0.8 + 0.08 * wave);
       op = lerp(op, 8, near * 0.6);
-      letters[i].style.fontVariationSettings = '"opsz" ' + op.toFixed(1) + ',"wght" ' + wg.toFixed(0);
+      letters[i].style.fontVariationSettings =
+        '"opsz" ' + op.toFixed(1) + ',"wght" ' + wg.toFixed(0);
     }
   }
 
@@ -563,7 +622,12 @@ export function startScene(scope: HTMLElement): () => void {
     var k = cam(sc, tall);
     var bloom = easeOut(clamp(t / 1.8, 0, 1));
     k.size *= lerp(0.55, 1, bloom);
-    var yaw = k.spin + drag + tx * 0.5 + Math.sin(t * 0.35) * 0.22 + (1 - bloom) * -2.2,
+    var yaw =
+        k.spin +
+        drag +
+        tx * 0.5 +
+        Math.sin(t * 0.35) * 0.22 +
+        (1 - bloom) * -2.2,
       pitch = k.el + ty * 0.35,
       roll = 0;
     k.c = sc;
@@ -572,7 +636,8 @@ export function startScene(scope: HTMLElement): () => void {
     if (Math.abs(sc - 3) < 0.6) {
       var bxv = ((((t * 0.55) % 4.6) + 4.6) % 4.6) - 2.3,
         hot = Math.abs(bxv) > 2 ? -1 : bxv < -0.75 ? 0 : bxv < 0.75 ? 1 : 2;
-      for (var si = 0; si < stepEls.length; si++) stepEls[si].classList.toggle("hot", si === hot);
+      for (var si = 0; si < stepEls.length; si++)
+        stepEls[si].classList.toggle("hot", si === hot);
     }
     reveal(sc);
     morph(sraw, t);

@@ -42,6 +42,8 @@ Each entry in the labeled evaluation dataset adheres to the following structure:
 ```
 
 ## Authorized Targets
+
 Scans must strictly be performed against systems with explicit written authorization:
+
 1. Local Dockerized homelab instances (OWASP Juice Shop, DVWA, Metasploitable).
 2. Ateion staging environment (with written management sign-off).

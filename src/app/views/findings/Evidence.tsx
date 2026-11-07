@@ -86,23 +86,26 @@ export function Evidence(p) {
       action: {
         label: "Undo",
         onClick: function () {
-          P.evidence(p.fkey).then(function (cur) {
-            var back = (cur || []).some(function (x) {
-              return x.id === id;
+          P.evidence(p.fkey)
+            .then(function (cur) {
+              var back = (cur || []).some(function (x) {
+                return x.id === id;
+              })
+                ? cur
+                : (cur || []).concat([gone]);
+              ev[1](back);
+              return P.setEvidence(p.fkey, back).then(function () {
+                p.ctx.log("UNDO", "Screenshot restored on " + p.name);
+              });
             })
-              ? cur
-              : (cur || []).concat([gone]);
-            ev[1](back);
-            return P.setEvidence(p.fkey, back).then(function () {
-              p.ctx.log("UNDO", "Screenshot restored on " + p.name);
-            });
-          }).catch(saveFailed);
+            .catch(saveFailed);
           p.ctx.dropToast(tid);
         },
       },
     });
   }
-  if (list === undefined) return <span className="up-help">Loading evidence…</span>;
+  if (list === undefined)
+    return <span className="up-help">Loading evidence…</span>;
   if (list === null)
     return (
       <span className="up-help">

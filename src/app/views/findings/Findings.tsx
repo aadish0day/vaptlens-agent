@@ -22,16 +22,49 @@ import * as V from "@/ui";
 var ADV_KEY = "vaptlens.advfilter.v1";
 /* fields the advanced filter can test; values come from advField so derived data (owner, CVE list) works too */
 export var ADV_FIELDS = [
-  { key: "sev", label: "Severity", type: "enum", options: [{ value: "critical", label: "Critical" }, { value: "high", label: "High" }, { value: "medium", label: "Medium" }, { value: "low", label: "Low" }, { value: "info", label: "Info" }] },
+  {
+    key: "sev",
+    label: "Severity",
+    type: "enum",
+    options: [
+      { value: "critical", label: "Critical" },
+      { value: "high", label: "High" },
+      { value: "medium", label: "Medium" },
+      { value: "low", label: "Low" },
+      { value: "info", label: "Info" },
+    ],
+  },
   { key: "cvss", label: "CVSS", type: "number" },
   { key: "risk", label: "Risk score", type: "number" },
   { key: "epss", label: "EPSS %", type: "number" },
   { key: "kev", label: "CISA KEV", type: "bool" },
   { key: "ransomware", label: "Ransomware use", type: "bool" },
   { key: "exploitable", label: "Exploit available", type: "bool" },
-  { key: "exposure", label: "Exposure", type: "enum", options: [{ value: "internet", label: "Internet" }, { value: "internal", label: "Internal" }] },
-  { key: "tier", label: "Asset tier", type: "enum", options: [{ value: 1, label: "Tier 1" }, { value: 2, label: "Tier 2" }, { value: 3, label: "Tier 3" }] },
-  { key: "ssvc", label: "SSVC decision", type: "enum", options: ["Act", "Attend", "Track*", "Track"] },
+  {
+    key: "exposure",
+    label: "Exposure",
+    type: "enum",
+    options: [
+      { value: "internet", label: "Internet" },
+      { value: "internal", label: "Internal" },
+    ],
+  },
+  {
+    key: "tier",
+    label: "Asset tier",
+    type: "enum",
+    options: [
+      { value: 1, label: "Tier 1" },
+      { value: 2, label: "Tier 2" },
+      { value: 3, label: "Tier 3" },
+    ],
+  },
+  {
+    key: "ssvc",
+    label: "SSVC decision",
+    type: "enum",
+    options: ["Act", "Attend", "Track*", "Track"],
+  },
   { key: "host", label: "Host", type: "text" },
   { key: "name", label: "Finding", type: "text" },
   { key: "cve", label: "CVE", type: "text" },
@@ -70,7 +103,12 @@ export function Findings(p) {
     adv = useState(false),
     qry = useState(function () {
       try {
-        return JSON.parse(localStorage.getItem(ADV_KEY) || "null") || { match: "all", rules: [] };
+        return (
+          JSON.parse(localStorage.getItem(ADV_KEY) || "null") || {
+            match: "all",
+            rules: [],
+          }
+        );
       } catch (e) {
         return { match: "all", rules: [] };
       }
@@ -152,17 +190,25 @@ export function Findings(p) {
     function () {
       return advN
         ? src0.filter(function (f) {
-            return V.qbMatch(qry[0], f, function (x, k) {
-              return advField(x, k, ctx);
-            }, AS_OF);
+            return V.qbMatch(
+              qry[0],
+              f,
+              function (x, k) {
+                return advField(x, k, ctx);
+              },
+              AS_OF,
+            );
           })
         : src0;
     },
     [src0, qry[0], advN],
   );
-  useEffect(function () {
-    sel[1]([]);
-  }, [sv[0], ctx.filters, qry[0]]);
+  useEffect(
+    function () {
+      sel[1]([]);
+    },
+    [sv[0], ctx.filters, qry[0]],
+  );
   function remediateAll() {
     var keys = uniq(
         p.rows.map(function (x) {
@@ -295,7 +341,9 @@ export function Findings(p) {
           }}
         >
           {"Advanced filter"}
-          {advN ? <V.CountBadge count={advN} tone="signal" label="rules" /> : null}
+          {advN ? (
+            <V.CountBadge count={advN} tone="signal" label="rules" />
+          ) : null}
         </V.Button>,
         <V.Button
           key="l"
@@ -423,13 +471,36 @@ export function Findings(p) {
       ) : null}
       {adv[0] ? (
         <div className="adv-filter" id="adv-filter">
-          <V.QueryBuilder fields={ADV_FIELDS} value={qry[0]} onChange={setQry} count={src.length} />
+          <V.QueryBuilder
+            fields={ADV_FIELDS}
+            value={qry[0]}
+            onChange={setQry}
+            count={src.length}
+          />
         </div>
       ) : advN ? (
         <div className="adv-summary" role="status">
-          <span className="up-help">Advanced filter: {V.qbSummary(qry[0], ADV_FIELDS)}</span>
-          <button type="button" className="up-edit" onClick={function () { adv[1](true); }}>Edit</button>
-          <button type="button" className="up-edit" onClick={function () { setQry({ match: qry[0].match, rules: [] }); }}>Clear</button>
+          <span className="up-help">
+            Advanced filter: {V.qbSummary(qry[0], ADV_FIELDS)}
+          </span>
+          <button
+            type="button"
+            className="up-edit"
+            onClick={function () {
+              adv[1](true);
+            }}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            className="up-edit"
+            onClick={function () {
+              setQry({ match: qry[0].match, rules: [] });
+            }}
+          >
+            Clear
+          </button>
         </div>
       ) : null}
       {!ctx.readOnly && !gn[0] && sel[0].length ? (

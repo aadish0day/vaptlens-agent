@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # FunnelChart
 
 Stage funnel with stage-to-stage conversion %, e.g. found → triaged → ticketed → fixed → verified.
@@ -20,5 +21,14 @@ Stage funnel with stage-to-stage conversion %, e.g. found → triaged → ticket
 ## Example
 
 ```jsx
-<FunnelChart label="Remediation funnel" stages={[{ label: 'Found', value: 212 }, { label: 'Triaged', value: 180 }, { label: 'Ticketed', value: 131 }, { label: 'Fixed', value: 94 }, { label: 'Verified', value: 71 }]} />
+<FunnelChart
+  label="Remediation funnel"
+  stages={[
+    { label: "Found", value: 212 },
+    { label: "Triaged", value: 180 },
+    { label: "Ticketed", value: 131 },
+    { label: "Fixed", value: 94 },
+    { label: "Verified", value: 71 },
+  ]}
+/>
 ```

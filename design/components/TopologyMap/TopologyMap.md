@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # TopologyMap
 
 The radial subnet topology on the Network Map view: scanner core, /24 subnets on the first ring, hosts clustered around each subnet.

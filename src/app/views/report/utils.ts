@@ -34,7 +34,10 @@ export function dataUrlBytes(u) {
 export function buildDocx(ctx, R) {
   return import("docx").then(function (D) {
     function cleanXml(text) {
-      return String(text == null ? "" : text).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
+      return String(text == null ? "" : text).replace(
+        /[\x00-\x08\x0B\x0C\x0E-\x1F]/g,
+        "",
+      );
     }
     var e = R.eng,
       P2 = D.Paragraph,

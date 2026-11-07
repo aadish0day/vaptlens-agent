@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # TagInput
 
 Free-form token input: Enter, comma or paste adds; Backspace removes the last tag.
@@ -27,5 +28,9 @@ Free-form token input: Enter, comma or paste adds; Backspace removes the last ta
 ## Example
 
 ```jsx
-<TagInput label="Scope (CIDR or host)" defaultValue={['10.100.1.0/24', 'app.internal.corp']} hint="Press Enter to add." />
+<TagInput
+  label="Scope (CIDR or host)"
+  defaultValue={["10.100.1.0/24", "app.internal.corp"]}
+  hint="Press Enter to add."
+/>
 ```

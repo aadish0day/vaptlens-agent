@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # CodeSnippet
 
 The remediation patch box in the finding drawer: config or code fixes, with one tab per platform.

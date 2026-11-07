@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # RiskDelta
 
 Net risk delta between baseline scan A and re-test scan B on the Re-Test Verification view.

@@ -1,6 +1,7 @@
 ---
 category: Overlays
 ---
+
 # Modal
 
 Centered dialog for the Column Mapper, the Widget Builder and confirmations.

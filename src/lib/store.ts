@@ -27,14 +27,20 @@ export var AUDIT_CAP = 2000;
 /* ---------- HTTP ---------- */
 export type ApiError = Error & { status: number; code?: string; data?: any };
 
-export function api(path: string, opts: { method?: string; body?: any; timeout?: number } = {}): Promise<any> {
+export function api(
+  path: string,
+  opts: { method?: string; body?: any; timeout?: number } = {},
+): Promise<any> {
   var ctl = new AbortController();
   var timer = setTimeout(function () {
     ctl.abort();
   }, opts.timeout || 20000);
   return fetch(path, {
     method: opts.method || "GET",
-    headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    headers:
+      opts.body !== undefined
+        ? { "Content-Type": "application/json" }
+        : undefined,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     credentials: "same-origin",
     cache: "no-store",
@@ -49,20 +55,28 @@ export function api(path: string, opts: { method?: string; body?: any; timeout?:
         })
         .then(function (data) {
           if (res.ok) return data;
-          var err = new Error((data && data.error) || "Request failed (" + res.status + ")") as ApiError;
+          var err = new Error(
+            (data && data.error) || "Request failed (" + res.status + ")",
+          ) as ApiError;
           err.status = res.status;
           if (data) {
             err.code = data.code;
             err.data = data;
           }
-          if (res.status === 401) emit({ type: "auth", message: (data && data.code === "idle" && data.error) || "" });
+          if (res.status === 401)
+            emit({
+              type: "auth",
+              message: (data && data.code === "idle" && data.error) || "",
+            });
           throw err;
         });
     },
     function (e) {
       clearTimeout(timer);
       var err = new Error(
-        e && e.name === "AbortError" ? "The server took too long to answer." : "Can't reach the VAPTLens server.",
+        e && e.name === "AbortError"
+          ? "The server took too long to answer."
+          : "Can't reach the VAPTLens server.",
       ) as ApiError;
       err.status = 0;
       throw err;
@@ -94,7 +108,11 @@ var evCache: Record<string, Entry> = {};
 var cacheWs = "";
 
 function entryOf(data: any, version: number): Entry {
-  return { data: data, version: version, json: JSON.stringify(data === undefined ? null : data) };
+  return {
+    data: data,
+    version: version,
+    json: JSON.stringify(data === undefined ? null : data),
+  };
 }
 
 /* ---------- persistence API the app uses ---------- */
@@ -173,7 +191,12 @@ export var P: any = {
 
   /* read-modify-write on the latest value (including one still waiting to be saved) */
   update: function (name: string, fn: (cur: any) => any) {
-    var cur = name in P._pending ? P._pending[name] : cache[name] ? cache[name].data : null;
+    var cur =
+      name in P._pending
+        ? P._pending[name]
+        : cache[name]
+          ? cache[name].data
+          : null;
     return P.save(name, fn(cur));
   },
 
@@ -225,7 +248,12 @@ export var P: any = {
           emit({ type: "conflict", store: name, by: e.data && e.data.by });
           return false;
         }
-        if (e.status === 403 || e.status === 404 || e.status === 400 || e.status === 413) {
+        if (
+          e.status === 403 ||
+          e.status === 404 ||
+          e.status === 400 ||
+          e.status === 413
+        ) {
           /* the server said no (role, separation of duties, size…): what's on screen no longer matches what's
              stored, so stop writing this store until the user reloads instead of re-sending it with every edit */
           P._blocked[name] = "refused";
@@ -267,7 +295,10 @@ export var P: any = {
   setEvidence: function (key: string, list: any[]): Promise<boolean> {
     var ws = WS.current(),
       cur = evCache[key];
-    if (!cur) return Promise.reject(new Error("Evidence wasn't loaded; reopen the finding and try again."));
+    if (!cur)
+      return Promise.reject(
+        new Error("Evidence wasn't loaded; reopen the finding and try again."),
+      );
     return api("/api/evidence/" + enc(ws) + "/" + enc(key), {
       method: "PUT",
       body: { data: list || [], version: cur.version },
@@ -280,7 +311,9 @@ export var P: any = {
       function (e: ApiError) {
         if (e.status === 409) {
           evCache[key] = entryOf(e.data.data || [], e.data.version);
-          throw new Error("Someone else changed this evidence. It has been reloaded; add yours again.");
+          throw new Error(
+            "Someone else changed this evidence. It has been reloaded; add yours again.",
+          );
         }
         throw e;
       },
@@ -306,7 +339,9 @@ export var WS = {
       localStorage.setItem("vaptlens.ws.current", name);
     } catch (e) {}
   },
-  list: function (): Promise<{ name: string; createdAt: string; createdBy: string }[]> {
+  list: function (): Promise<
+    { name: string; createdAt: string; createdBy: string }[]
+  > {
     return api("/api/workspaces");
   },
   create: function (name: string) {
@@ -315,7 +350,10 @@ export var WS = {
   /* wait for pending saves of the current workspace, then load the other one */
   switchTo: function (name: string) {
     return P.idle().then(function () {
-      if (P.hasUnsaved()) throw new Error("Some changes haven't reached the server yet. Try again once it's back.");
+      if (P.hasUnsaved())
+        throw new Error(
+          "Some changes haven't reached the server yet. Try again once it's back.",
+        );
       WS.setCurrent(name);
       return P.loadAll();
     });
@@ -323,9 +361,7 @@ export var WS = {
   remove: function (name: string) {
     return api("/api/workspaces/" + enc(name), { method: "DELETE" });
   },
-  members: function (
-    ws?: string,
-  ): Promise<
+  members: function (ws?: string): Promise<
     {
       userId: string;
       username: string;
@@ -347,10 +383,9 @@ export var WS = {
     });
   },
   removeMember: function (ws: string, userIdOrName: string) {
-    return api(
-      "/api/workspaces/" + enc(ws) + "/members/" + enc(userIdOrName),
-      { method: "DELETE" },
-    );
+    return api("/api/workspaces/" + enc(ws) + "/members/" + enc(userIdOrName), {
+      method: "DELETE",
+    });
   },
 };
 
@@ -359,20 +394,32 @@ export var AUDIT = {
   append: function (action: string, detail: string, ref?: any) {
     var body: any = { action: action, detail: detail };
     if (ref) body.ref = ref;
-    return api("/api/audit/" + enc(WS.current()), { method: "POST", body: body });
+    return api("/api/audit/" + enc(WS.current()), {
+      method: "POST",
+      body: body,
+    });
   },
-  verify: function (ws?: string): Promise<{ ok: boolean; n?: number; at?: number; reason?: string }> {
+  verify: function (
+    ws?: string,
+  ): Promise<{ ok: boolean; n?: number; at?: number; reason?: string }> {
     return api("/api/audit/" + enc(ws || WS.current()) + "/verify");
   },
   list: function (ws?: string, limit?: number) {
-    return api("/api/audit/" + enc(ws || WS.current()) + "?limit=" + (limit || AUDIT_CAP));
+    return api(
+      "/api/audit/" +
+        enc(ws || WS.current()) +
+        "?limit=" +
+        (limit || AUDIT_CAP),
+    );
   },
 };
 
 /* ---------- full backup / restore of the current workspace (administrators; includes every evidence image) ---------- */
 export function exportWorkspace(): Promise<string> {
   return P.idle().then(function () {
-    return api("/api/workspaces/" + enc(WS.current()) + "/export", { timeout: 120000 }).then(function (j) {
+    return api("/api/workspaces/" + enc(WS.current()) + "/export", {
+      timeout: 120000,
+    }).then(function (j) {
       return JSON.stringify(j);
     });
   });
@@ -385,10 +432,17 @@ export function importWorkspace(text: string) {
   } catch (e) {
     throw new Error("This isn't a VAPTLens backup file.");
   }
-  if (!j || j.app !== "VAPTLens") throw new Error("This isn't a VAPTLens backup file.");
+  if (!j || j.app !== "VAPTLens")
+    throw new Error("This isn't a VAPTLens backup file.");
   if (j.format !== 2)
-    throw new Error("This backup is from the old browser-only version and can't be restored on the server.");
-  return api("/api/workspaces/" + enc(WS.current()) + "/import", { method: "POST", body: j, timeout: 120000 });
+    throw new Error(
+      "This backup is from the old browser-only version and can't be restored on the server.",
+    );
+  return api("/api/workspaces/" + enc(WS.current()) + "/import", {
+    method: "POST",
+    body: j,
+    timeout: 120000,
+  });
 }
 
 /* ---------- small key/value cache in this browser for public data only (e.g. the KEV feed) ---------- */
@@ -414,7 +468,9 @@ export var IDB = {
 /* read a File as text, un-gzipping .gz with the browser's DecompressionStream */
 export function readFileText(f: File): Promise<string> {
   if (/\.gz$/i.test(f.name) && (window as any).DecompressionStream)
-    return new Response(f.stream().pipeThrough(new (window as any).DecompressionStream("gzip"))).text();
+    return new Response(
+      f.stream().pipeThrough(new (window as any).DecompressionStream("gzip")),
+    ).text();
   return new Promise(function (res, rej) {
     var r = new FileReader();
     r.onload = function () {

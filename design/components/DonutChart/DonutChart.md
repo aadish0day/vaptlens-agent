@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # DonutChart
 
 Reference donut: inner radius 58%, 2° slice gaps, total in the centre, legend with shape markers and values.

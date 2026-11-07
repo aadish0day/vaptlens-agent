@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # FilterChip
 
 A removable active-filter chip for the Filter Chips bar under the slicer panel.

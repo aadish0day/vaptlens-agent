@@ -15,14 +15,17 @@
 - Tooltip opens only on hover/focus. The preview uses `autoFocus` on the trigger, and since only one element can hold focus, the card is `single` with `primaryStory: Top`.
 
 ## Preview scope (sync 2026-10-06, second run: +28 extended components, all authored)
+
 - Extended, authored + graded good (28): Accordion, ActivityTimeline, Avatar, AvatarGroup, Breadcrumbs, CalendarHeatmap, CopyButton, CountBadge, DateRangePicker, DiffView, FunnelChart, Gauge, JsonViewer, Kbd, KeyValueList, Pagination, Popover, ProgressBar, QueryBuilder, RadioGroup, Select, Slider, Spinner, StatusIndicator, TagInput, Textarea, TruncatedText, Wizard.
 - Core, authored + graded good (25): Banner, BarChart, Button, DonutChart, EmptyState, FilterChip, Icon, Input, KpiCard, LineChart, Modal, RadarChart, ScannerBadge, SeverityBadge, SeverityMarker, Skeleton, SlaPill, Sparkline, Tabs, ThreatTag, TierBadge, Toast, Tooltip, VulnTable, WidgetCard.
 - Floor/default-prop cards (38). Weak auto renders worth authoring next: Treemap, StackedBarChart (empty), AssetRow ("Tier [object Object]"), TopologyMap, SlaTrend (0%), ScatterChart. Placeholder cards: Heatmap, TemplateCard, Checkbox, Toggle, Drawer, PipelineStepper.
 
 ## Known render warns
+
 - none outstanding (Icon `[GRID_OVERFLOW]` resolved with `cardMode: column`).
 
 ## Re-sync risks
+
 - `cfg.dtsPropsFor` / `.design-sync/docs/*.md` for the extended components are hand-written from source on 2026-10-06. They silently go stale when those components' props change.
 - Conventions header lists 8 `data-vt` themes; the build also has `enterprise` and `paper` (proposed addition, not applied).
 - Conventions header (`conventions.md`) names tokens, icon names and `data-vt` themes. Re-validate them if `src/styles/tokens.css` / `src/ui/icons.ts` change.

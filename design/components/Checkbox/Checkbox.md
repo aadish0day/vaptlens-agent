@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # Checkbox
 
 Checkbox for the slicer panel's multi-select lists (Severity, Tool, Host, Port) and table row selection.

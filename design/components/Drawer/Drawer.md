@@ -1,6 +1,7 @@
 ---
 category: Overlays
 ---
+
 # Drawer
 
 Right-side sheet for host triage (deep-linked as `?host=<ip>`) and finding details.

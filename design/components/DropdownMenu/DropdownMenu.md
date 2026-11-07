@@ -1,6 +1,7 @@
 ---
 category: Actions
 ---
+
 # DropdownMenu
 
 A button that opens an action menu: Export (PNG / PDF / CSV), widget overflow menus, bulk actions.

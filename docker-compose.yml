@@ -21,7 +21,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, e.g. openssl rand -hex 24}
     volumes: ["pg-data:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-vaptlens} -d $${POSTGRES_DB:-vaptlens}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER:-vaptlens} -d $${POSTGRES_DB:-vaptlens}",
+        ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -37,12 +41,18 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-vaptlens}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-vaptlens}
       PORT: 8787
-      HOST: 0.0.0.0  # inside the compose network only; no host port is published
-      TRUST_PROXY: "1"  # nginx sets X-Real-IP for the sign-in rate limit
+      HOST: 0.0.0.0 # inside the compose network only; no host port is published
+      TRUST_PROXY: "1" # nginx sets X-Real-IP for the sign-in rate limit
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
-      COOKIE_SECURE: ${COOKIE_SECURE:-0}  # set 1 once the app is served over HTTPS
+      COOKIE_SECURE: ${COOKIE_SECURE:-0} # set 1 once the app is served over HTTPS
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health',{headers:{host:'localhost'}}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/api/health',{headers:{host:'localhost'}}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
       interval: 15s
       timeout: 5s
       retries: 3

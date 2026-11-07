@@ -1,4 +1,10 @@
-import { SEV_LABEL, count, hostLabel, mustRequest, nowIso } from "@/app/lib/common";
+import {
+  SEV_LABEL,
+  count,
+  hostLabel,
+  mustRequest,
+  nowIso,
+} from "@/app/lib/common";
 import { findingByKey, saveFile, toCsv } from "@/app/lib/export";
 import { addDays } from "@/app/views/findings/utils";
 import { SEV, days } from "@/lib/data";
@@ -91,7 +97,8 @@ export function ExceptionRegister(p) {
           ).f || {};
         var d = Math.min(90, (pol.maxDays || {})[f.sev] || 90);
         if (mustRequest(ctx, f)) {
-          var isCurrent = g0.state === "accepted" && g0.until && g0.until >= localDay();
+          var isCurrent =
+            g0.state === "accepted" && g0.until && g0.until >= localDay();
           return {
             state: isCurrent ? "accepted" : "requested",
             pendingRenewal: isCurrent ? true : null,

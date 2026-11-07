@@ -339,7 +339,12 @@ assert.equal(
     await lead("/api/evidence/Default/a%7C1", {
       method: "PUT",
       body: {
-        data: [{ name: "evil.svg", url: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" }],
+        data: [
+          {
+            name: "evil.svg",
+            url: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+          },
+        ],
         version: 0,
       },
     })
@@ -512,7 +517,12 @@ assert.ok(
 
 step("workspace membership isolation and member management");
 assert.equal(
-  (await admin("/api/workspaces", { method: "POST", body: { name: "Project Alpha" } })).status,
+  (
+    await admin("/api/workspaces", {
+      method: "POST",
+      body: { name: "Project Alpha" },
+    })
+  ).status,
   201,
 );
 /* before members assigned: open to all authenticated users */
@@ -528,32 +538,76 @@ assert.equal((await auditor("/api/stores/Project%20Alpha")).status, 200);
 assert.equal((await lead("/api/stores/Project%20Alpha")).status, 403);
 assert.equal((await lead("/api/evidence/Project%20Alpha")).status, 403);
 /* GET /api/workspaces lists Project Alpha for auditor and admin, but NOT for non-member lead */
-assert.ok((await auditor("/api/workspaces")).data.some((w) => w.name === "Project Alpha"));
-assert.ok((await admin("/api/workspaces")).data.some((w) => w.name === "Project Alpha"));
-assert.ok(!(await lead("/api/workspaces")).data.some((w) => w.name === "Project Alpha"));
+assert.ok(
+  (await auditor("/api/workspaces")).data.some(
+    (w) => w.name === "Project Alpha",
+  ),
+);
+assert.ok(
+  (await admin("/api/workspaces")).data.some((w) => w.name === "Project Alpha"),
+);
+assert.ok(
+  !(await lead("/api/workspaces")).data.some((w) => w.name === "Project Alpha"),
+);
 /* remove member */
 assert.equal(
-  (await admin("/api/workspaces/Project%20Alpha/members/aud", { method: "DELETE" })).status,
+  (
+    await admin("/api/workspaces/Project%20Alpha/members/aud", {
+      method: "DELETE",
+    })
+  ).status,
   200,
 );
 /* SEC-17: once restricted, removing all members must NOT fail-open to all users */
-assert.equal((await lead("/api/stores/Project%20Alpha")).status, 403, "lead remains forbidden");
-assert.equal((await auditor("/api/stores/Project%20Alpha")).status, 403, "auditor remains forbidden");
-assert.ok(!(await lead("/api/workspaces")).data.some((w) => w.name === "Project Alpha"));
-assert.ok(!(await auditor("/api/workspaces")).data.some((w) => w.name === "Project Alpha"));
+assert.equal(
+  (await lead("/api/stores/Project%20Alpha")).status,
+  403,
+  "lead remains forbidden",
+);
+assert.equal(
+  (await auditor("/api/stores/Project%20Alpha")).status,
+  403,
+  "auditor remains forbidden",
+);
+assert.ok(
+  !(await lead("/api/workspaces")).data.some((w) => w.name === "Project Alpha"),
+);
+assert.ok(
+  !(await auditor("/api/workspaces")).data.some(
+    (w) => w.name === "Project Alpha",
+  ),
+);
 /* admin retains access */
-assert.equal((await admin("/api/stores/Project%20Alpha")).status, 200, "admin can access");
+assert.equal(
+  (await admin("/api/stores/Project%20Alpha")).status,
+  200,
+  "admin can access",
+);
 await admin("/api/workspaces/Project%20Alpha", { method: "DELETE" });
 
 /* explicitly restricted workspace created with { restricted: true } */
 assert.equal(
-  (await admin("/api/workspaces", { method: "POST", body: { name: "Vault", restricted: true } }))
-    .status,
+  (
+    await admin("/api/workspaces", {
+      method: "POST",
+      body: { name: "Vault", restricted: true },
+    })
+  ).status,
   201,
 );
-assert.equal((await lead("/api/stores/Vault")).status, 403, "non-admin forbidden from empty restricted ws");
-assert.ok(!(await lead("/api/workspaces")).data.some((w) => w.name === "Vault"));
-assert.equal((await admin("/api/stores/Vault")).status, 200, "admin can access empty restricted ws");
+assert.equal(
+  (await lead("/api/stores/Vault")).status,
+  403,
+  "non-admin forbidden from empty restricted ws",
+);
+assert.ok(
+  !(await lead("/api/workspaces")).data.some((w) => w.name === "Vault"),
+);
+assert.equal(
+  (await admin("/api/stores/Vault")).status,
+  200,
+  "admin can access empty restricted ws",
+);
 await admin("/api/workspaces/Vault", { method: "DELETE" });
 
 step(

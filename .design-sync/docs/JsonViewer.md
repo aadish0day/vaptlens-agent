@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # JsonViewer
 
 Collapsible JSON tree (for raw scanner output and evidence) with a copy button. Accepts an object or a JSON string.
@@ -19,5 +20,9 @@ Collapsible JSON tree (for raw scanner output and evidence) with a copy button. 
 ## Example
 
 ```jsx
-<JsonViewer title="plugin_output" openDepth={2} data={{ plugin_id: 57582, port: 443, cves: ['CVE-2021-41773'] }} />
+<JsonViewer
+  title="plugin_output"
+  openDepth={2}
+  data={{ plugin_id: 57582, port: 443, cves: ["CVE-2021-41773"] }}
+/>
 ```

@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # VulnTable
 
 The vulnerability data grid: sortable columns, the "Group noise" merged badge, threat tags inline, and an expandable detail row.

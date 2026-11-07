@@ -228,7 +228,8 @@ export function isRansom(f) {
 
 export function effortOf(f) {
   var n = String((f && f.name) || "").toLowerCase();
-  if (/header|cookie|banner/.test(n)) return 2.2 + ((Number(f.cvss) || 0) % 1) * 0.6;
+  if (/header|cookie|banner/.test(n))
+    return 2.2 + ((Number(f.cvss) || 0) % 1) * 0.6;
   if (/default|password|unauthenticated access|null session/.test(n))
     return 2.8;
   if (/tls|ssh|smbv1|cors/.test(n)) return 3.4;
@@ -546,7 +547,9 @@ export var TOKENS = {
 
 export function detectTool(headers) {
   var H = headers.map(function (x) {
-      return String(x || "").trim().toLowerCase();
+      return String(x || "")
+        .trim()
+        .toLowerCase();
     }),
     best = null;
   PRESETS.forEach(function (p) {
@@ -645,11 +648,13 @@ export function normSev(raw, cvss?) {
   var s = String(raw == null ? "" : raw)
     .trim()
     .toLowerCase();
-  if (/^(crit|urgent|emergency|severe|fatal|blocker|p0\b|p1\b|s1\b)/.test(s)) return "critical";
+  if (/^(crit|urgent|emergency|severe|fatal|blocker|p0\b|p1\b|s1\b)/.test(s))
+    return "critical";
   if (/^(high|important|serious|error|major|p2\b|s2\b)/.test(s)) return "high";
   if (/^(med|moderate|warn|p3\b|s3\b)/.test(s)) return "medium";
   if (/^(low|minor|note|p4\b|s4\b)/.test(s)) return "low";
-  if (/^(info|none|log|negligible|trivial|p5\b|s5\b)/.test(s) || s === "0") return "info";
+  if (/^(info|none|log|negligible|trivial|p5\b|s5\b)/.test(s) || s === "0")
+    return "info";
 
   var c = parseFloat(cvss);
   /* numbers: "4.0", "7", "10.0". Decimals and values above 5 are CVSS-like; whole numbers 1–5 are a 1–5 scale */

@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # StackedBarChart
 
 Stacked bars: grouped series such as the vulnerability aging chart (TrendsDeep) and any bar widget with a `colorBy` split in stacked mode.

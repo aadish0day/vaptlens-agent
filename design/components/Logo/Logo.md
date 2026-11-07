@@ -1,6 +1,7 @@
 ---
 category: Brand
 ---
+
 # Logo
 
 The VAPTLens lockup: the lens-reticle mark in `lens` plus the wordmark "VAPT" in `ink` and "Lens" in `lens`.

@@ -1,6 +1,7 @@
 ---
 category: Feedback
 ---
+
 # Skeleton
 
 Loading placeholders while a CSV parses or a widget recomputes.

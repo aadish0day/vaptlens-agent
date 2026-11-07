@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # ScatterChart
 
 CVSS scatter: CVSS 0–10 on x against a category on y (host, tool, OWASP category), one shape-coded point per finding.

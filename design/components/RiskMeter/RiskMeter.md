@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # RiskMeter
 
 A host row with its weighted risk score and a meter bar, for the Host Risk leaderboard and HostRiskWidget.

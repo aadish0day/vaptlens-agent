@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # RadarChart
 
 Radar (Risk Posture Radar template): compares batches or teams across 5–8 axes.

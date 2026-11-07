@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # BarChart
 
 Reference bar chart showing how every bar-type widget is styled (bar, histogram, stacked). The app renders with Recharts using the same tokens and rules.

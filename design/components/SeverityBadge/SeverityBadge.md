@@ -1,6 +1,7 @@
 ---
 category: Status
 ---
+
 # SeverityBadge
 
 The five-level severity label used in every table, card and drawer.

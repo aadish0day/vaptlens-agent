@@ -1,6 +1,7 @@
 ---
 category: Navigation
 ---
+
 # NavTabs
 
 The top navigation between the eight views: Dashboard, Asset Inventory, SLA & RACI, Prioritization Matrix, Remediation Board, Network Map, Re-Test Verification, Executive Report.

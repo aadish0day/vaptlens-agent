@@ -163,13 +163,15 @@ export function useDialog(onClose) {
         last = list[list.length - 1];
       if (
         e.shiftKey &&
-        (document.activeElement === first || !el.contains(document.activeElement))
+        (document.activeElement === first ||
+          !el.contains(document.activeElement))
       ) {
         e.preventDefault();
         last.focus();
       } else if (
         !e.shiftKey &&
-        (document.activeElement === last || !el.contains(document.activeElement))
+        (document.activeElement === last ||
+          !el.contains(document.activeElement))
       ) {
         e.preventDefault();
         first.focus();

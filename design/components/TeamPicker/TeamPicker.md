@@ -1,6 +1,7 @@
 ---
 category: Governance
 ---
+
 # TeamPicker
 
 Assigns a finding to one of the five teams with a RACI role, in the finding drawer and bulk-assign dialog.

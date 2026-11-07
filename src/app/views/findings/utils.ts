@@ -77,8 +77,7 @@ export function lifeLabel(f, ctx) {
 export function toRow(f, ctx) {
   var gg = ctx.g(f);
   var s2 = ctx.stateOf ? ctx.stateOf(f.key) : gg.state;
-  var inactive =
-    f.lifecycle === "Fixed" || s2 === "fp" || s2 === "accepted";
+  var inactive = f.lifecycle === "Fixed" || s2 === "fp" || s2 === "accepted";
   return {
     id: f.id,
     risk: f.risk,

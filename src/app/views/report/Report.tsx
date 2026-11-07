@@ -313,24 +313,26 @@ export function Report(ctx) {
                     title: "Building evidence pack…",
                     tone: "info",
                   });
-                  buildEvidencePack(ctx).then(
-                    function (b) {
-                      return saveFile(ctx, base + "-evidence-pack.zip", b);
-                    },
-                    function (e) {
+                  buildEvidencePack(ctx)
+                    .then(
+                      function (b) {
+                        return saveFile(ctx, base + "-evidence-pack.zip", b);
+                      },
+                      function (e) {
+                        ctx.toast({
+                          title: "Couldn't build the evidence pack",
+                          message: e.message,
+                          tone: "danger",
+                        });
+                      },
+                    )
+                    .catch(function (e) {
                       ctx.toast({
-                        title: "Couldn't build the evidence pack",
+                        title: "Couldn't save the evidence pack",
                         message: e.message,
                         tone: "danger",
                       });
-                    }
-                  ).catch(function(e) {
-                    ctx.toast({
-                      title: "Couldn't save the evidence pack",
-                      message: e.message,
-                      tone: "danger",
                     });
-                  });
                 },
               },
               "-",

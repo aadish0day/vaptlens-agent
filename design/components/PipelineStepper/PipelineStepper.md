@@ -1,6 +1,7 @@
 ---
 category: Workflow
 ---
+
 # PipelineStepper
 
 The 5-stage patch pipeline header on the Remediation Board: Unassigned → Assigned → In Progress → Pending Verification → Resolved.

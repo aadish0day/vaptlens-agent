@@ -3,6 +3,7 @@
 VAPT analytics workbench, self-hosted and multi-user. Scans are parsed in the browser; accounts, sessions, workspace data, evidence and the audit log live on the VAPTLens server (`server/server.mjs`: PostgreSQL in Docker, SQLite when `DATABASE_URL` is unset), reached same-origin under `/api/`. The server is the source of truth and enforces roles on every request; it can read the data (decided 2026-10-07: no client-side vault — protect the server with HTTPS and disk encryption). nginx CSP enforces `connect-src 'self'`; never add analytics, CDNs, remote fonts or fetches to third parties. Roadmap: `docs/audit/2026-10-07-full-audit.md`.
 
 ## Commands
+
 - `npm run dev` — Vite dev server (5173)
 - `npm run build` — `tsc --noEmit` + production build into `dist/`
 - `npm run typecheck`
@@ -11,6 +12,7 @@ VAPT analytics workbench, self-hosted and multi-user. Scans are parsed in the br
 - `docker compose up --build` — nginx on 127.0.0.1:8080 + API (`sync`) + Postgres (needs `POSTGRES_PASSWORD` in `.env`; only 8080 is published; `ALLOWED_HOSTS` lists accepted hostnames) · `docker compose --profile dev up dev` — dev server in Docker
 
 ## Layout
+
 - Two pages (Vite multi-page, `vite.config.ts` `input`): `/` = landing page (`index.html` → `src/landing/main.tsx`: `Landing.tsx` markup, `scene.ts` WebGL/scroll engine with cleanup, `data.ts`, `landing.css`, `fonts/`), `/app/` = the app (`app/index.html` → `src/main.tsx`). Landing links go to `app/`. Docker builds in `/src`, not `/app` (Vite confuses `/app/app/index.html` with `/app/index.html`).
 - `src/main.tsx` app entry · `src/app/App.tsx` holds all app state and builds `ctx`, which every view receives as props
 - `src/app/views/<view>/` one folder per screen; `src/app/components/` shared app components; `src/app/lib/` app helpers
@@ -23,6 +25,7 @@ VAPT analytics workbench, self-hosted and multi-user. Scans are parsed in the br
 - `design/` design system docs, tokens, SVG assets; `design/components/` is the /design-sync bundle (preview.html cards + bundle.js)
 
 ## Conventions
+
 - Code was converted from ES5 scripts: `var`, `function` components, `useState` tuples used as `x[0]` / `x[1]`. Keep the style when editing nearby code; modernise only in focused refactors.
 - JSX uses the classic runtime (`import React from 'react'` in every .tsx).
 - TS is loose (`strict: false`, many `any`). Tighten types file by file; don't turn on strict globally in one go.
@@ -34,11 +37,13 @@ VAPT analytics workbench, self-hosted and multi-user. Scans are parsed in the br
 - Test hooks (dev server or `VITE_E2E=1` builds only): `window.__vl` (AUTH, IDB, P, WS, runSelfTests) and `window.__vlTest`.
 
 ## Checks before finishing a change
+
 1. `npm run build` passes and `npm test` passes
 2. `__vl.runSelfTests()` in the browser console reports all passed
 3. Click through the affected view in light and dark themes and at 390px width
 
 ## Server API hardening
+
 - `/api/` refuses cross-site requests (`crossSiteBlocked`: `Sec-Fetch-Site`, else Origin vs Host / `X-Forwarded-Host`), answers no CORS, and rejects non-JSON POST/PUT (415). Tests: `node server/check.mjs`.
 - Every route is authenticated (session cookie) and role-checked; `ALLOWED_HOSTS` guards against DNS rebinding (421). Users with a temporary password can only call `/api/auth/*` until they change it.
 - Next server-side gap: approval content rules (separation of duties, two-person rule, SLA/policy edits) are still client-only in `decideRequest`; enforce them by diffing `remediation`/`policy` on PUT.

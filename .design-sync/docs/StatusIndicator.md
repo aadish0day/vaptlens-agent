@@ -1,6 +1,7 @@
 ---
 category: Status
 ---
+
 # StatusIndicator
 
 Status dot plus a word (never colour alone). Default words: ok Healthy, warn Degraded, danger Failing, info Info, pending Pending, off Off, running Running.

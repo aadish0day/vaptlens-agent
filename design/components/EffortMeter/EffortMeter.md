@@ -1,6 +1,7 @@
 ---
 category: Workflow
 ---
+
 # EffortMeter
 
 A 1–10 remediation effort gauge for the Prioritization Matrix triage list.

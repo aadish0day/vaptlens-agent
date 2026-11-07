@@ -1,6 +1,7 @@
 ---
 category: Layout
 ---
+
 # Accordion
 
 Collapsible sections. One open at a time unless `multiple`.
@@ -22,5 +23,11 @@ Collapsible sections. One open at a time unless `multiple`.
 ## Example
 
 ```jsx
-<Accordion defaultOpen={['ev']} sections={[{ id: 'ev', title: 'Evidence', meta: '3 files', content: <p>…</p> }, { id: 'fix', title: 'Remediation', content: <p>…</p> }]} />
+<Accordion
+  defaultOpen={["ev"]}
+  sections={[
+    { id: "ev", title: "Evidence", meta: "3 files", content: <p>…</p> },
+    { id: "fix", title: "Remediation", content: <p>…</p> },
+  ]}
+/>
 ```

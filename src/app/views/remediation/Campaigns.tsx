@@ -178,11 +178,15 @@ export function Campaigns(p) {
                     ) : (
                       <V.SlaPill
                         status={
-                          c.due && days(AS_OF, c.due) >= 0 && days(AS_OF, c.due) <= 7
+                          c.due &&
+                          days(AS_OF, c.due) >= 0 &&
+                          days(AS_OF, c.due) <= 7
                             ? "at-risk"
                             : "met"
                         }
-                        days={c.due ? Math.max(0, days(AS_OF, c.due)) : undefined}
+                        days={
+                          c.due ? Math.max(0, days(AS_OF, c.due)) : undefined
+                        }
                       />
                     )}
                   </div>

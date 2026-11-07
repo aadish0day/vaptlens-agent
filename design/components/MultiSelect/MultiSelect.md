@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # MultiSelect
 
 Dropdown multi-select for high-cardinality slicers (Host, Port, Tool, Scan batch) and Column Mapper field pickers.

@@ -1,6 +1,7 @@
 ---
 category: Workflow
 ---
+
 # Wizard
 
 Multi-step flow with a step rail, Back/Next and a final submit. A step can `validate()` → `true` or an error string; `onSubmit` may return a promise.
@@ -22,5 +23,14 @@ Multi-step flow with a step rail, Back/Next and a final submit. A step can `vali
 ## Example
 
 ```jsx
-<Wizard submitLabel="Create engagement" onCancel={close} onSubmit={save} steps={[{ title: 'Scope', content: <TagInput label="Targets" /> }, { title: 'Schedule', content: <DateRangePicker label="Window" /> }, { title: 'Review', content: <p>…</p> }]} />
+<Wizard
+  submitLabel="Create engagement"
+  onCancel={close}
+  onSubmit={save}
+  steps={[
+    { title: "Scope", content: <TagInput label="Targets" /> },
+    { title: "Schedule", content: <DateRangePicker label="Window" /> },
+    { title: "Review", content: <p>…</p> },
+  ]}
+/>
 ```

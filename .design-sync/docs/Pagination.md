@@ -1,6 +1,7 @@
 ---
 category: Navigation
 ---
+
 # Pagination
 
 Page controls with range readout ("26–50 of 212") and an optional rows-per-page picker. `page` is 1-based and controlled.
@@ -23,5 +24,11 @@ Page controls with range readout ("26–50 of 212") and an optional rows-per-pag
 ## Example
 
 ```jsx
-<Pagination total={212} page={page} pageSize={25} onChange={setPage} onPageSizeChange={setSize} />
+<Pagination
+  total={212}
+  page={page}
+  pageSize={25}
+  onChange={setPage}
+  onPageSizeChange={setSize}
+/>
 ```

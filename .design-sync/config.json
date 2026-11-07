@@ -7,9 +7,7 @@
   "tsconfig": "tsconfig.json",
   "srcDir": "src/ui",
   "docsDir": "design/components",
-  "guidelinesGlob": [
-    "design/DESIGN.md"
-  ],
+  "guidelinesGlob": ["design/DESIGN.md"],
   "docsMap": {
     "ChartLegend": ".design-sync/docs/ChartLegend.md",
     "FindingDetail": ".design-sync/docs/FindingDetail.md",

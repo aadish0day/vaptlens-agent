@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # Textarea
 
 Multi-line text field with label, hint, error and character counter. Other props pass through to `<textarea>`.
@@ -29,5 +30,12 @@ Multi-line text field with label, hint, error and character counter. Other props
 ## Example
 
 ```jsx
-<Textarea label="Risk acceptance reason" required maxLength={500} hint="Shown to auditors." value={text} onChange={(e) => setText(e.target.value)} />
+<Textarea
+  label="Risk acceptance reason"
+  required
+  maxLength={500}
+  hint="Shown to auditors."
+  value={text}
+  onChange={(e) => setText(e.target.value)}
+/>
 ```

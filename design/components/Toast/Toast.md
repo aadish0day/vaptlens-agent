@@ -1,6 +1,7 @@
 ---
 category: Feedback
 ---
+
 # Toast
 
 Transient confirmation for exports, bulk actions and parse errors, stacked bottom-right at `z-toast`.

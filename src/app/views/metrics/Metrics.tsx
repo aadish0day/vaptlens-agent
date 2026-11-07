@@ -552,13 +552,26 @@ export function Metrics(ctx) {
         )}
       </V.WidgetCard>
       <section className="grid-2">
-        <V.WidgetCard title="Remediation funnel · every finding ever seen" draggable={false}>
+        <V.WidgetCard
+          title="Remediation funnel · every finding ever seen"
+          draggable={false}
+        >
           <V.FunnelChart label="Remediation funnel" stages={funnelOf(ctx)} />
-          <p className="up-help">Each step shows how many findings got that far and the share kept from the step before. Drop-offs show where work stalls.</p>
+          <p className="up-help">
+            Each step shows how many findings got that far and the share kept
+            from the step before. Drop-offs show where work stalls.
+          </p>
         </V.WidgetCard>
         <V.WidgetCard title="Team activity · last 26 weeks" draggable={false}>
-          <V.CalendarHeatmap data={activityOf(ctx.audit)} unit="logged actions" label="Team activity" />
-          <p className="up-help">Every decision, ticket, import and status change in the audit log, by day.</p>
+          <V.CalendarHeatmap
+            data={activityOf(ctx.audit)}
+            unit="logged actions"
+            label="Team activity"
+          />
+          <p className="up-help">
+            Every decision, ticket, import and status change in the audit log,
+            by day.
+          </p>
         </V.WidgetCard>
       </section>
     </div>
@@ -579,10 +592,42 @@ export function funnelOf(ctx) {
   };
   return [
     { label: "Found", value: keys.length, color: "var(--chart-1)" },
-    { label: "Triaged", value: n(function (g0, f) { return parked(g0) || !!g0.ticket || (g0.status && g0.status !== "To Do") || !!g0.fixed || f.lifecycle === "Fixed"; }), color: "var(--chart-2)" },
-    { label: "Ticketed", value: n(function (g0, f) { return !!g0.ticket || !!g0.fixed || f.lifecycle === "Fixed"; }), color: "var(--chart-3)" },
-    { label: "Fixed (claimed)", value: n(function (g0, f) { return !!g0.fixed || g0.status === "Remediated" || f.lifecycle === "Fixed"; }), color: "var(--chart-4)" },
-    { label: "Verified by re-scan", value: n(function (g0, f) { return f.lifecycle === "Fixed"; }), color: "var(--status-ok)" },
+    {
+      label: "Triaged",
+      value: n(function (g0, f) {
+        return (
+          parked(g0) ||
+          !!g0.ticket ||
+          (g0.status && g0.status !== "To Do") ||
+          !!g0.fixed ||
+          f.lifecycle === "Fixed"
+        );
+      }),
+      color: "var(--chart-2)",
+    },
+    {
+      label: "Ticketed",
+      value: n(function (g0, f) {
+        return !!g0.ticket || !!g0.fixed || f.lifecycle === "Fixed";
+      }),
+      color: "var(--chart-3)",
+    },
+    {
+      label: "Fixed (claimed)",
+      value: n(function (g0, f) {
+        return (
+          !!g0.fixed || g0.status === "Remediated" || f.lifecycle === "Fixed"
+        );
+      }),
+      color: "var(--chart-4)",
+    },
+    {
+      label: "Verified by re-scan",
+      value: n(function (g0, f) {
+        return f.lifecycle === "Fixed";
+      }),
+      color: "var(--status-ok)",
+    },
   ];
 }
 /* audit entries per local day */
@@ -593,7 +638,12 @@ export function activityOf(audit) {
     if (!t) return;
     var d = new Date(t);
     if (isNaN(d.getTime())) return;
-    var k = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    var k =
+      d.getFullYear() +
+      "-" +
+      String(d.getMonth() + 1).padStart(2, "0") +
+      "-" +
+      String(d.getDate()).padStart(2, "0");
     out[k] = (out[k] || 0) + 1;
   });
   return out;

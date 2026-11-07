@@ -1,6 +1,7 @@
 ---
 category: Workflow
 ---
+
 # AuditLogRow
 
 One entry in the governance audit trail drawer.

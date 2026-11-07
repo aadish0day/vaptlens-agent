@@ -344,15 +344,12 @@ export function crossSiteBlocked(req) {
   if (site) return site !== "same-origin" && site !== "none";
   const origin = req.headers.origin;
   const rawHost =
-    (TRUST_PROXY && req.headers["x-forwarded-host"]) ||
-    req.headers.host ||
-    "";
+    (TRUST_PROXY && req.headers["x-forwarded-host"]) || req.headers.host || "";
   if (origin) {
     try {
       const origHost = extractHostAndPort(origin);
       const srvHost = extractHostAndPort(rawHost);
-      if (!origHost || !srvHost || origHost !== srvHost)
-        return true;
+      if (!origHost || !srvHost || origHost !== srvHost) return true;
     } catch (e) {
       return true;
     }
@@ -362,8 +359,7 @@ export function crossSiteBlocked(req) {
       try {
         const refHost = extractHostAndPort(referer);
         const srvHost = extractHostAndPort(rawHost);
-        if (!refHost || !srvHost || refHost !== srvHost)
-          return true;
+        if (!refHost || !srvHost || refHost !== srvHost) return true;
       } catch (e) {
         return true;
       }
@@ -445,12 +441,12 @@ export async function verifyPassword(pw, stored) {
   if (salt.length < 16) return false;
   const want = Buffer.from(hashB64, "base64");
   if (want.length !== SCRYPT.keylen) return false;
-  const got = await scrypt(
-    String(pw),
-    salt,
-    want.length,
-    { N, r, p, maxmem: 128 * N * r * 2 },
-  );
+  const got = await scrypt(String(pw), salt, want.length, {
+    N,
+    r,
+    p,
+    maxmem: 128 * N * r * 2,
+  });
   return got.length === want.length && timingSafeEqual(got, want);
 }
 /* unknown usernames still pay for one scrypt so timing doesn't reveal which accounts exist */
@@ -734,7 +730,9 @@ export async function verifyAuditChain(workspace, expectedMinSeq) {
 async function requireWorkspace(name, user) {
   if (!isValidName(name) || name === SYSTEM_WS) fail(404, "No such workspace");
   const r = (
-    await q("SELECT name, is_restricted FROM vl_workspaces WHERE name = $1", [name])
+    await q("SELECT name, is_restricted FROM vl_workspaces WHERE name = $1", [
+      name,
+    ])
   )[0];
   if (!r) fail(404, "No such workspace");
   if (!user) fail(401, "Sign in to continue.", { code: "signed_out" });
@@ -875,7 +873,8 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
 
     /* requests are always made in your own name (or put back by whoever approved them, when undoing) */
     if (
-      (n.state === "requested" || (n.pendingRenewal && o.state === "accepted")) &&
+      (n.state === "requested" ||
+        (n.pendingRenewal && o.state === "accepted")) &&
       (o.state !== "requested" ||
         !same(o.requestedBy, n.requestedBy) ||
         !same(o.requestedState, n.requestedState))
@@ -902,7 +901,10 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
     /* accepting risk or marking false positive (new, renewed, re-dated or re-approved) */
     const isRequestOnly =
       (n.state === "requested" && !n.approvedBy) ||
-      (n.pendingRenewal && n.state === o.state && same(o.approvedBy, n.approvedBy) && same(o.until, n.until));
+      (n.pendingRenewal &&
+        n.state === o.state &&
+        same(o.approvedBy, n.approvedBy) &&
+        same(o.until, n.until));
     if (
       decided(n.state) &&
       !isRequestOnly &&
@@ -910,7 +912,7 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
         !same(o.until, n.until) ||
         !same(o.approvedBy, n.approvedBy))
     ) {
-      const factCves = (fact && Array.isArray(fact.cves)) ? fact.cves : [];
+      const factCves = fact && Array.isArray(fact.cves) ? fact.cves : [];
       const isVexCandidate =
         n.state === "fp" &&
         n.by === "VEX" &&
@@ -936,8 +938,10 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
             key: k,
           });
         const fromOthersRequest =
-          (o.state === "requested" || (o.state === "accepted" && o.pendingRenewal)) &&
-          (o.requestedState === n.state || (!o.requestedState && n.state === "accepted")) &&
+          (o.state === "requested" ||
+            (o.state === "accepted" && o.pendingRenewal)) &&
+          (o.requestedState === n.state ||
+            (!o.requestedState && n.state === "accepted")) &&
           o.requestedBy &&
           String(o.requestedBy).toLowerCase() !== String(me).toLowerCase();
         if (sod && !fromOthersRequest)
@@ -1600,10 +1604,9 @@ route(
         "INSERT INTO vl_workspace_members (workspace, user_id, added_at, added_by) VALUES ($1, $2, $3, $4)",
         [ctx.params.ws, target.id, now(), ctx.user.username],
       );
-      await q(
-        "UPDATE vl_workspaces SET is_restricted = 1 WHERE name = $1",
-        [ctx.params.ws],
-      );
+      await q("UPDATE vl_workspaces SET is_restricted = 1 WHERE name = $1", [
+        ctx.params.ws,
+      ]);
     } catch (e) {
       if (/unique|duplicate|constraint/i.test(e.message)) {
         fail(409, "User is already a member of this workspace.");
@@ -1827,21 +1830,34 @@ route(
     if (!Array.isArray(ctx.body.data)) fail(400, "Evidence is a list.");
     if (ctx.body.data.length > 50)
       fail(400, "Evidence list too long (max 50 items).");
-    const DATA_IMAGE_RE = /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+    const DATA_IMAGE_RE =
+      /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
     for (const item of ctx.body.data) {
       if (!item || typeof item !== "object" || Array.isArray(item)) {
         fail(400, "Invalid evidence item format.");
       }
       if (typeof item.url !== "string" || !DATA_IMAGE_RE.test(item.url)) {
-        fail(400, "Invalid evidence image: must be a base64 JPEG, PNG, WebP or GIF data URL.");
+        fail(
+          400,
+          "Invalid evidence image: must be a base64 JPEG, PNG, WebP or GIF data URL.",
+        );
       }
       if (item.url.length > 4 * 1024 * 1024) {
         fail(400, "Evidence item exceeds 4MB limit.");
       }
-      if (typeof item.name !== "string" || !item.name.trim() || item.name.length > 256 || item.name.includes("..") || /[\x00-\x1f]/.test(item.name)) {
+      if (
+        typeof item.name !== "string" ||
+        !item.name.trim() ||
+        item.name.length > 256 ||
+        item.name.includes("..") ||
+        /[\x00-\x1f]/.test(item.name)
+      ) {
         fail(400, "Invalid evidence item name.");
       }
-      if (item.id !== undefined && (typeof item.id !== "string" || item.id.length > 64)) {
+      if (
+        item.id !== undefined &&
+        (typeof item.id !== "string" || item.id.length > 64)
+      ) {
         fail(400, "Invalid evidence item id.");
       }
     }
@@ -1914,7 +1930,9 @@ route("POST", "/api/audit/:ws", { limit: 256 * 1024 }, async (req, ctx) => {
   }
   if (
     b.detail != null &&
-    (typeof b.detail !== "string" || b.detail.length > 4000 || /\x00/.test(b.detail))
+    (typeof b.detail !== "string" ||
+      b.detail.length > 4000 ||
+      /\x00/.test(b.detail))
   )
     fail(400, "Audit detail is text up to 4000 characters without null bytes.");
   const ref = b.ref;
@@ -1923,7 +1941,9 @@ route("POST", "/api/audit/:ws", { limit: 256 * 1024 }, async (req, ctx) => {
     (typeof ref === "string" && ref.length <= 512 && !/\x00/.test(ref)) ||
     (Array.isArray(ref) &&
       ref.length <= 50 &&
-      ref.every((x) => typeof x === "string" && x.length <= 512 && !/\x00/.test(x)));
+      ref.every(
+        (x) => typeof x === "string" && x.length <= 512 && !/\x00/.test(x),
+      ));
   if (!refOk) fail(400, "Bad audit ref");
   const e = await appendAudit(ctx.params.ws, ctx.user, b.action, b.detail, ref);
   return { status: 201, body: clientAuditEntry(e) };
@@ -1999,9 +2019,11 @@ route(
     const evKeys = Object.keys(ev).filter(
       (k) => isValidKey(k) && Array.isArray(ev[k]),
     );
-    const DATA_IMAGE_RE = /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+    const DATA_IMAGE_RE =
+      /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
     for (const k of evKeys) {
-      if (ev[k].length > 50) fail(400, "Imported evidence list too long (max 50 items).");
+      if (ev[k].length > 50)
+        fail(400, "Imported evidence list too long (max 50 items).");
       for (const item of ev[k]) {
         if (!item || typeof item !== "object" || Array.isArray(item)) {
           fail(400, "Invalid imported evidence item format.");

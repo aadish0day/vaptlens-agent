@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # Sparkline
 
 A tiny inline trend for table cells, KPI subtitles and the host leaderboard.

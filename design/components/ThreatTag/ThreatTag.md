@@ -1,6 +1,7 @@
 ---
 category: Status
 ---
+
 # ThreatTag
 
 Outlined micro-tags for threat-intel attributes on findings and hosts.

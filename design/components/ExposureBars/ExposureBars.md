@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # ExposureBars
 
 Threat exposure meters (BreachBreakdownWidget): how much of the active estate each threat class touches.

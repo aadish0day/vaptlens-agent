@@ -1,6 +1,7 @@
 ---
 category: Workflow
 ---
+
 # QuadrantTile
 
 One cell of the Prioritization Matrix 2×2 (risk × effort). Four tiles in a 2-column grid make the matrix.

@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # CalendarHeatmap
 
 GitHub-style daily activity grid (scans, fixes, audit events) using the `--heat-0…5` scale.
@@ -25,5 +26,11 @@ GitHub-style daily activity grid (scans, fixes, audit events) using the `--heat-
 ## Example
 
 ```jsx
-<CalendarHeatmap label="Fixes" unit="fixes" weeks={20} end="2026-07-01" data={{ '2026-06-30': 4, '2026-06-24': 9 }} />
+<CalendarHeatmap
+  label="Fixes"
+  unit="fixes"
+  weeks={20}
+  end="2026-07-01"
+  data={{ "2026-06-30": 4, "2026-06-24": 9 }}
+/>
 ```

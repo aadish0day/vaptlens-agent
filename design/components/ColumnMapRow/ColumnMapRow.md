@@ -1,6 +1,7 @@
 ---
 category: Ingestion
 ---
+
 # ColumnMapRow
 
 One row of the Column Mapper: a canonical field, the CSV header mapped to it, and a sample value.

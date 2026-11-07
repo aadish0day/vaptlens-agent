@@ -437,8 +437,8 @@ export function Assistant(p) {
         <V.Skeleton variant="rows" rows={2} />
       ) : ns[0] === null ? (
         <V.Banner tone="info" title="AI Assistant isn't available in this view">
-          Open VAPTLens Agent inside claude.ai or configure an LLM key. Everything
-          else works without it.
+          Open VAPTLens Agent inside claude.ai or configure an LLM key.
+          Everything else works without it.
         </V.Banner>
       ) : (
         <div className="stack ask">

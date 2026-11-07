@@ -325,12 +325,21 @@ export function App(props) {
       else document.documentElement.setAttribute("data-vt", theme);
       store("vaptlens-theme", theme);
       /* browser chrome (mobile address bar, PWA title bar) follows the chosen theme's canvas */
-      var canvas = getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim();
+      var canvas = getComputedStyle(document.documentElement)
+        .getPropertyValue("--canvas")
+        .trim();
       if (canvas)
-        [].forEach.call(document.querySelectorAll('meta[name="theme-color"]'), function (m) {
-          if (!m.hasAttribute("data-default")) m.setAttribute("data-default", m.getAttribute("content") || "");
-          m.setAttribute("content", theme === "auto" ? m.getAttribute("data-default") : canvas);
-        });
+        [].forEach.call(
+          document.querySelectorAll('meta[name="theme-color"]'),
+          function (m) {
+            if (!m.hasAttribute("data-default"))
+              m.setAttribute("data-default", m.getAttribute("content") || "");
+            m.setAttribute(
+              "content",
+              theme === "auto" ? m.getAttribute("data-default") : canvas,
+            );
+          },
+        );
     },
     [theme],
   );
@@ -544,13 +553,13 @@ export function App(props) {
         prefsAll.current = all;
         return all;
       }).then(function (ok) {
-          if (ok && !legacyGone.current) {
-            legacyGone.current = true;
-            try {
-              localStorage.removeItem("vaptlens.filters." + me.username);
-            } catch (e) {}
-          }
-        });
+        if (ok && !legacyGone.current) {
+          legacyGone.current = true;
+          try {
+            localStorage.removeItem("vaptlens.filters." + me.username);
+          } catch (e) {}
+        }
+      });
     },
     [filters, views, dash, seen[0], cols[0], sortP[0]],
   );
@@ -888,14 +897,17 @@ export function App(props) {
      "today"; a timer re-renders after midnight so an open tab rolls over. Future-dated scans never move it. */
   var tdy = useState(localDay()),
     today0 = tdy[0];
-  useEffect(function () {
-    var t = setInterval(function () {
-      if (localDay() !== tdy[0]) tdy[1](localDay());
-    }, 60000);
-    return function () {
-      clearInterval(t);
-    };
-  }, [today0]);
+  useEffect(
+    function () {
+      var t = setInterval(function () {
+        if (localDay() !== tdy[0]) tdy[1](localDay());
+      }, 60000);
+      return function () {
+        clearInterval(t);
+      };
+    },
+    [today0],
+  );
   if (AS_OF !== today0) setAS_OF(today0);
   for (var sk in sla) SLA_DAYS[sk] = sla[sk];
   /* only the governance fields that change scoring re-run the engine (notes, tags and owners don't) */
@@ -1189,29 +1201,29 @@ export function App(props) {
         Object.keys(o).forEach(function (k) {
           var t = map[k];
           if (!t) return;
-        var from = o[k],
-          cur = g2[t] || {};
-        var m2 = Object.assign({}, from, cur);
-        /* the canonical host's own decision is authoritative: when it has a state, none of the
+          var from = o[k],
+            cur = g2[t] || {};
+          var m2 = Object.assign({}, from, cur);
+          /* the canonical host's own decision is authoritative: when it has a state, none of the
            alias's workflow fields fill gaps next to it (no half-copied approvals or requests) */
-        if (cur.state != null)
-          [
-            "requestedState",
-            "requestedBy",
-            "approvedBy",
-            "approvedAt",
-            "rejectedBy",
-            "rejectedAt",
-            "rejectReason",
-            "until",
-            "reason",
-            "by",
-            "vexId",
-            "vexOverride",
-          ].forEach(function (fld) {
-            if (cur[fld] === undefined) delete m2[fld];
-          });
-        m2.notes = (cur.notes || []).concat(from.notes || []);
+          if (cur.state != null)
+            [
+              "requestedState",
+              "requestedBy",
+              "approvedBy",
+              "approvedAt",
+              "rejectedBy",
+              "rejectedAt",
+              "rejectReason",
+              "until",
+              "reason",
+              "by",
+              "vexId",
+              "vexOverride",
+            ].forEach(function (fld) {
+              if (cur[fld] === undefined) delete m2[fld];
+            });
+          m2.notes = (cur.notes || []).concat(from.notes || []);
           m2.oldKeys = uniq(
             (cur.oldKeys || []).concat(from.oldKeys || [], [k]),
           );
@@ -1222,23 +1234,25 @@ export function App(props) {
       });
       /* move evidence screenshots with their findings */
       ks.forEach(function (k) {
-        P.evidence(k).then(function (a0) {
-          if (!a0 || !a0.length) return;
-          return P.evidence(map[k])
-            .then(function (b0) {
-              return P.setEvidence(map[k], (b0 || []).concat(a0));
-            })
-            .then(function () {
-              return P.setEvidence(k, []);
+        P.evidence(k)
+          .then(function (a0) {
+            if (!a0 || !a0.length) return;
+            return P.evidence(map[k])
+              .then(function (b0) {
+                return P.setEvidence(map[k], (b0 || []).concat(a0));
+              })
+              .then(function () {
+                return P.setEvidence(k, []);
+              });
+          })
+          .catch(function (e) {
+            /* the copy runs before the clear, so a failure here never loses screenshots */
+            toast({
+              title: "Some evidence wasn't moved to the merged host",
+              message: e.message,
+              tone: "danger",
             });
-        }).catch(function (e) {
-          /* the copy runs before the clear, so a failure here never loses screenshots */
-          toast({
-            title: "Some evidence wasn't moved to the merged host",
-            message: e.message,
-            tone: "danger",
           });
-        });
       });
       setCampaigns(function (cs) {
         return cs.map(function (c) {
@@ -1497,7 +1511,8 @@ export function App(props) {
           setTimeout(expire, 2000);
           return;
         }
-        if (lastUndo.current && lastUndo.current.id === id) lastUndo.current = null;
+        if (lastUndo.current && lastUndo.current.id === id)
+          lastUndo.current = null;
         setToasts(function (x) {
           return x.filter(function (y) {
             return y.id !== id;
@@ -1510,9 +1525,19 @@ export function App(props) {
   }
   useEffect(function () {
     function onKey(e) {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z") return;
+      if (
+        !(e.ctrlKey || e.metaKey) ||
+        e.shiftKey ||
+        e.altKey ||
+        e.key.toLowerCase() !== "z"
+      )
+        return;
       var el = document.activeElement as HTMLElement;
-      if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
+      if (
+        el &&
+        (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)
+      )
+        return;
       var u = lastUndo.current;
       if (!u) return;
       e.preventDefault();
@@ -1894,7 +1919,9 @@ export function App(props) {
     updateBatch: updateBatch,
     /* optional files: dropped on an empty view, handed straight to the upload dialog */
     openUpload: function (files) {
-      setUploadOpen(files && files.length ? Array.prototype.slice.call(files) : true);
+      setUploadOpen(
+        files && files.length ? Array.prototype.slice.call(files) : true,
+      );
     },
     openFinding: openFinding,
     showFindings: showFindings,

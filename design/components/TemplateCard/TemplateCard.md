@@ -1,6 +1,7 @@
 ---
 category: Dashboard
 ---
+
 # TemplateCard
 
 A tile in the Template Gallery (17 security templates) that adds a pre-configured widget to the canvas.

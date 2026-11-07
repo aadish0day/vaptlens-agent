@@ -1,6 +1,7 @@
 ---
 category: Feedback
 ---
+
 # ProgressBar
 
 Determinate bar (pass `value`) or indeterminate (omit it), with label and status tone.
@@ -25,5 +26,10 @@ Determinate bar (pass `value`) or indeterminate (omit it), with label and status
 ## Example
 
 ```jsx
-<ProgressBar label="Parsing scan-export.csv" value={142} max={212} valueText="142 / 212 rows" />
+<ProgressBar
+  label="Parsing scan-export.csv"
+  value={142}
+  max={212}
+  valueText="142 / 212 rows"
+/>
 ```

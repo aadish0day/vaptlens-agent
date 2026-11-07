@@ -1,6 +1,7 @@
 ---
 category: Actions
 ---
+
 # CopyButton
 
 Copies text to the clipboard with a live "Copied" confirmation.

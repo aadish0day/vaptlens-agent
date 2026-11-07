@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # SegmentedControl
 
 Single-choice pill group for date presets and small mode switches (Stacked / Grouped, Chart / Table).

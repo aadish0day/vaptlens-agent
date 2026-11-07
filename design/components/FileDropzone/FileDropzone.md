@@ -1,6 +1,7 @@
 ---
 category: Ingestion
 ---
+
 # FileDropzone
 
 The scan-upload target on the empty dashboard and in the Upload dialog.

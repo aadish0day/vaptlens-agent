@@ -11,9 +11,15 @@ const out = await build({
   logLevel: "error",
   tsconfig: "tsconfig.json",
 });
-const { runSelfTests } = await import("data:text/javascript;base64," + Buffer.from(out.outputFiles[0].text).toString("base64"));
+const { runSelfTests } = await import(
+  "data:text/javascript;base64," +
+    Buffer.from(out.outputFiles[0].text).toString("base64")
+);
 const results = runSelfTests();
 const failed = results.filter((r) => !r.ok);
-for (const r of failed) console.log("FAIL  " + r.name + (r.err ? " — " + r.err : ""));
-console.log(results.length + " engine self-tests, " + failed.length + " failed");
+for (const r of failed)
+  console.log("FAIL  " + r.name + (r.err ? " — " + r.err : ""));
+console.log(
+  results.length + " engine self-tests, " + failed.length + " failed",
+);
 process.exit(failed.length ? 1 : 0);

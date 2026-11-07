@@ -36,31 +36,34 @@ VAPTLens is an enterprise-grade, **zero-trust, client-side Vulnerability Assessm
 ## 2. Data Ingestion, Scanner Presets & Normalization Engine
 
 ### 2.1 Multi-Scanner Header Signature Auto-Detection
-*Source Files*: `src/lib/presets.ts`, `src/lib/parseCsv.ts`
+
+_Source Files_: `src/lib/presets.ts`, `src/lib/parseCsv.ts`
 
 When a CSV file is dropped into VAPTLens, the engine inspects the trimmed header set against preset signatures with a threshold of ≥ 2 header matches (`detectTool`).
 
-| Scanner Preset | Header Signatures | Key Column Mappings |
-| :--- | :--- | :--- |
-| **Tenable Nessus** | `Plugin ID`, `Plugin Name`, `Risk`, `CVE`, `See Also` | `host` → Host, `severity` → Risk, `cvss` → CVSS, `cve` → CVE, `pluginId` → Plugin ID, `name` → Plugin Name, `solution` → Solution, `port` → Port, `protocol` → Protocol |
-| **OpenVAS / Greenbone** | `NVT`, `OID`, `Threat`, `QoD` | `host` → IP, `severity` → Threat, `cvss` → CVSS, `cve` → CVEs, `pluginId` → OID, `name` → NVT, `description` → Summary |
-| **Qualys VM** | `QID`, `Title`, `Severity`, `Solution` | `host` → IP, `severity` → Severity (numeric 1–5), `cvss` → CVSS_Base, `pluginId` → QID, `name` → Title |
-| **PortSwigger Burp Suite** | `Issue type`, `Issue Detail`, `Host`, `Path`, `Severity`, `Confidence` | `host` → Host, `severity` → Severity, `name` → Issue type, `description` → Issue Detail, `port` → Port |
-| **OWASP ZAP** | `Alert`, `Risk`, `CWE ID`, `URL`, `Confidence` | `host` → URL, `severity` → Risk, `name` → Alert, `description` → Description, `cve` → CWE ID |
-| **Nikto Web Scanner** | `OSVDB`, `Target IP`, `Target Hostname`, `URI` | `host` → Target Hostname, `name` → Description, `port` → Port, `pluginId` → OSVDB |
-| **Acunetix** | `Vulnerability`, `CVSS3`, `CWE`, `CVE`, `Solution`, `Plugin` | `host` → Host, `severity` → Severity, `cvss` → CVSS3, `cve` → CVE, `name` → Vulnerability, `solution` → Solution |
-| **Wapiti** | `module`, `http_request`, `http_response`, `wstg`, `references`, `cwe` | `severity` → severity, `name` → name, `cve` → cwe, `host` defaults to `"unknown-host"` |
-| **ProjectDiscovery Nuclei** | `template-id`, `info.name`, `info.severity`, `matched-at`, `matcher-name` | `host` → host, `port` → port, `name` → info.name, `severity` → info.severity, `url` → url, `pluginId` → template-id |
-| **OWASP Dependency-Check** | `Vulnerable Software`, `CVSSv2`, `CVSSv3`, `CWE`, `Notes`, `References` | `name` → Vulnerable Software, `severity` → Severity, `cvss` → CVSSv3, `cve` → CVE |
+| Scanner Preset              | Header Signatures                                                         | Key Column Mappings                                                                                                                                                     |
+| :-------------------------- | :------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Tenable Nessus**          | `Plugin ID`, `Plugin Name`, `Risk`, `CVE`, `See Also`                     | `host` → Host, `severity` → Risk, `cvss` → CVSS, `cve` → CVE, `pluginId` → Plugin ID, `name` → Plugin Name, `solution` → Solution, `port` → Port, `protocol` → Protocol |
+| **OpenVAS / Greenbone**     | `NVT`, `OID`, `Threat`, `QoD`                                             | `host` → IP, `severity` → Threat, `cvss` → CVSS, `cve` → CVEs, `pluginId` → OID, `name` → NVT, `description` → Summary                                                  |
+| **Qualys VM**               | `QID`, `Title`, `Severity`, `Solution`                                    | `host` → IP, `severity` → Severity (numeric 1–5), `cvss` → CVSS_Base, `pluginId` → QID, `name` → Title                                                                  |
+| **PortSwigger Burp Suite**  | `Issue type`, `Issue Detail`, `Host`, `Path`, `Severity`, `Confidence`    | `host` → Host, `severity` → Severity, `name` → Issue type, `description` → Issue Detail, `port` → Port                                                                  |
+| **OWASP ZAP**               | `Alert`, `Risk`, `CWE ID`, `URL`, `Confidence`                            | `host` → URL, `severity` → Risk, `name` → Alert, `description` → Description, `cve` → CWE ID                                                                            |
+| **Nikto Web Scanner**       | `OSVDB`, `Target IP`, `Target Hostname`, `URI`                            | `host` → Target Hostname, `name` → Description, `port` → Port, `pluginId` → OSVDB                                                                                       |
+| **Acunetix**                | `Vulnerability`, `CVSS3`, `CWE`, `CVE`, `Solution`, `Plugin`              | `host` → Host, `severity` → Severity, `cvss` → CVSS3, `cve` → CVE, `name` → Vulnerability, `solution` → Solution                                                        |
+| **Wapiti**                  | `module`, `http_request`, `http_response`, `wstg`, `references`, `cwe`    | `severity` → severity, `name` → name, `cve` → cwe, `host` defaults to `"unknown-host"`                                                                                  |
+| **ProjectDiscovery Nuclei** | `template-id`, `info.name`, `info.severity`, `matched-at`, `matcher-name` | `host` → host, `port` → port, `name` → info.name, `severity` → info.severity, `url` → url, `pluginId` → template-id                                                     |
+| **OWASP Dependency-Check**  | `Vulnerable Software`, `CVSSv2`, `CVSSv3`, `CWE`, `Notes`, `References`   | `name` → Vulnerable Software, `severity` → Severity, `cvss` → CVSSv3, `cve` → CVE                                                                                       |
 
 ### 2.2 Heuristic Fallback & Custom Column Mapper
-*Source Files*: `src/components/ColumnMapper.tsx`, `src/lib/presets.ts`
+
+_Source Files_: `src/components/ColumnMapper.tsx`, `src/lib/presets.ts`
 
 - **Fuzzy Token Matching (`guessMapping`)**: When automatic signature detection fails, a 28-token dictionary scans header strings (`host`, `ip`, `target`, `sev`, `risk`, `cvss`, `cve`, `alert`, `desc`, `sol`, `port`, `plugin`, `date`, etc.) to generate preliminary mappings.
 - **Manual Column Mapper UI**: Renders a dedicated modal for unrecognized CSVs allowing mapping across 12 canonical target fields (`host`, `severity`, `cvss`, `name`, `url`, `cve`, `port`, `protocol`, `description`, `solution`, `pluginId`, `scanDate`).
 - **Saved Mapping Presets**: Users can name custom column mappings and persist them to `localStorage` (`vaptlens.mappings.v1`), allowing single-click application on subsequent uploads.
 
 ### 2.3 Data Normalization Pipeline
+
 - **Unified 5-Level Severity**: Normalizes all external strings and numbers into `Critical`, `High`, `Medium`, `Low`, or `Info`.
 - **CVSS Score Derivation Fallback (`deriveFromCvss`)**:
   - ≥ 9.0 ⇒ Critical
@@ -75,7 +78,7 @@ When a CSV file is dropped into VAPTLens, the engine inspects the trimmed header
 
 ## 3. Core BI Aggregation & Slicing Engine
 
-*Source Files*: `src/lib/aggregate.ts`, `src/store/useDashboardStore.ts`
+_Source Files_: `src/lib/aggregate.ts`, `src/store/useDashboardStore.ts`
 
 The analytics core is driven by a single unified function:
 
@@ -84,6 +87,7 @@ aggregate(findings: Finding[], input: AggInput): AggregateOutput
 ```
 
 ### 3.1 25 Analytic Dimensions (`FieldKey`)
+
 1. `severity` (Critical, High, Medium, Low, Info)
 2. `host` (Target IP or FQDN)
 3. `tool` (Scanning tool name)
@@ -111,6 +115,7 @@ aggregate(findings: Finding[], input: AggInput): AggregateOutput
 25. `publicExploit` (`Public Exploit (PoC/Metasploit)`, `No Public Exploit`)
 
 ### 3.2 Aggregation Metrics (`computeMeasure`)
+
 - `count`: Total active vulnerability occurrences.
 - `avgCvss`: Mean CVSS score across matching items.
 - `maxCvss`: Maximum CVSS score in the group.
@@ -119,6 +124,7 @@ aggregate(findings: Finding[], input: AggInput): AggregateOutput
 - **Active vs. Fixed Isolation**: Unless explicitly grouping by `lifecycle`, findings with `lifecycle === "Fixed"` are excluded from counts and CVSS calculations to prevent resolved items from distorting active posture.
 
 ### 3.3 Dynamic Cross-Filtering & Global Slicing
+
 - **Conjunctive Filtering (`applyFilters`)**: Applies strict `AND` evaluation across severities, hosts, tools, ports, scan batch IDs, date bounds, free text, and dynamic cross-filters.
 - **Single-Select Replacement**: Clicking a chart element updates cross-filters for that field, replacing existing values for that field rather than appending to avoid invalid Boolean intersections.
 - **Slicer Panel (`SlicerPanel.tsx`)**: Quick-filter toggles for CISA KEV, Ransomware Threat, 0-Day, EOL, and >6 Months unpatched findings, alongside date presets (`7 Days`, `15 Days`, `30 Weeks`, `6 Months`).
@@ -128,9 +134,10 @@ aggregate(findings: Finding[], input: AggInput): AggregateOutput
 
 ## 4. Risk Scoring Formulas & Threat Intelligence Heuristics
 
-*Source Files*: `src/lib/risk.ts`, `src/lib/aggregate.ts`
+_Source Files_: `src/lib/risk.ts`, `src/lib/aggregate.ts`
 
 ### 4.1 Finding-Level Compounded Risk Formula
+
 VAPTLens computes individual vulnerability risk using a base severity weight plus CVSS score, scaled multiplicatively by threat attributes:
 
 ```
@@ -140,6 +147,7 @@ Base Score = SEVERITY_WEIGHT[severity] + (CVSS ?? 0)
 **Base Severity Weights**: `Critical` 10 · `High` 7 · `Medium` 5 · `Low` 3 · `Info` 1
 
 **Compounding Multipliers**:
+
 - **Exploitable** (`isExploitable === "Exploitable"`): × 1.6
 - **CISA KEV** (`cisaKev === "CISA KEV"`): × 1.5
 - **Zero-Day** (`isZeroDay === "Zero-day"`): × 1.4
@@ -152,9 +160,11 @@ Base Score = SEVERITY_WEIGHT[severity] + (CVSS ?? 0)
 ```
 Final Finding Risk = round( Base Score × ∏ Multipliers )
 ```
-*(Theoretical maximum for a single finding: ≈ 193.54)*
+
+_(Theoretical maximum for a single finding: ≈ 193.54)_
 
 ### 4.2 Host-Level Weighted Risk Score
+
 A host's cumulative risk score is the integer sum of active finding risk contributions:
 
 ```
@@ -162,6 +172,7 @@ HostRiskScore(h) = round( Σ f ∈ Active(h) findingRiskContribution(f) )
 ```
 
 ### 4.3 Threat Intelligence Heuristics
+
 - **Exploitability Engine (`computeExploitability`)**: Evaluates titles, descriptions, and solutions. Awards points for CVE existence (+2), CVSS ≥ 9.0 (+2), high-risk keywords like RCE, SQLi, deserialization, Metasploit, PoC (+2), and penalizes purely informational items (−2). Scores ≥ 3 classify as `Exploitable`.
 - **CISA KEV Matcher**: Regex matching known weaponized campaigns (Log4Shell, EternalBlue, ProxyShell, Spring4Shell, MOVEit, CitrixBleed) or CVSS ≥ 9.0 + `Exploitable`.
 - **Ransomware Vectors**: Flags SMBv1, EternalBlue, unauthenticated RCE, default credentials, exposed RDP, and VPN vulnerabilities.
@@ -173,14 +184,18 @@ HostRiskScore(h) = round( Σ f ∈ Active(h) findingRiskContribution(f) )
 ## 5. The Eight Primary Application Views
 
 ### 5.1 Dashboard Canvas & Grid Engine
-*Source Files*: `src/components/DashboardCanvas.tsx`, `src/components/WidgetBuilder.tsx`, `src/components/TemplateGallery.tsx`
+
+_Source Files_: `src/components/DashboardCanvas.tsx`, `src/components/WidgetBuilder.tsx`, `src/components/TemplateGallery.tsx`
+
 - **12-Column Responsive Drag-and-Drop Canvas (`react-grid-layout`)**: Freely position, resize, and remove analytical widgets. Features drag handles on card headers, south-east resize handles, vertical compaction, and persistence in `localStorage`. Automatically collapses into a single-column layout on mobile viewports (< 768px).
 - **Top Breach Headlines Row**: Pinned two-column executive telemetry header featuring `TopCriticalBreachWidget` (ranks top 10 exploitable breach risks with CISA KEV and Zero-day tags) and `BreachBreakdownWidget` (threat exposure meters).
 - **Custom Widget Builder**: Build custom charts by selecting chart type (13 options), grouping dimension (21 options), aggregation measure (5 options), secondary series splits (`colorBy`), stacked vs. grouped layout toggles, top-N cardinality limits, and sort directions with real-time live preview.
 - **Template Gallery (17 Security Templates)**: Instant one-click deployment of pre-configured charts. Time-series templates (e.g. Trend Over Time) dynamically disable and lock with a tooltip if fewer than 2 dated scan batches exist.
 
 ### 5.2 Asset Inventory & Crown Jewels
-*Source Files*: `src/components/AssetInventory.tsx`, `src/components/HostRiskLeaderboard.tsx`, `src/components/ExposureRegistry.tsx`
+
+_Source Files_: `src/components/AssetInventory.tsx`, `src/components/HostRiskLeaderboard.tsx`, `src/components/ExposureRegistry.tsx`
+
 - **Automated Host Profiling**: Analyzes finding distribution to classify infrastructure:
   - **Asset Tiers**: Tier 1 (Crown Jewel: ≥ 1 Critical finding, hostname containing "prod", or database), Tier 2 (Production: ≥ 1 High finding), Tier 3 (Dev/Staging).
   - **Device Type**: Matches keywords to identify Database, API Gateway, Domain Controller, or Web Server.
@@ -190,7 +205,9 @@ HostRiskScore(h) = round( Σ f ∈ Active(h) findingRiskContribution(f) )
 - **Exposure Registry**: Catalog of End-of-Life (EOL) technologies and Zero-day exposures with affected host counts and critical totals.
 
 ### 5.3 Governance, SLA & RACI Matrix
-*Source Files*: `src/components/GovernanceSLA.tsx`, `src/lib/raci.ts`, `src/components/TrendsDeep.tsx`
+
+_Source Files_: `src/components/GovernanceSLA.tsx`, `src/lib/raci.ts`, `src/components/TrendsDeep.tsx`
+
 - **SLA Threshold Engine**: Enforces corporate remediation timelines: Critical 14 days · High 30 days · Medium 90 days · Low 180 days · Info 360 days.
 - **C.H.I. (Critical / High / Important) SLA Projection Table**: Summarizes active findings, breached count, at-risk count (≤ 7 days left), and average days remaining.
 - **SLA Compliance Trajectory**: Displays overall compliance % and monthly trend sparkbars (Emerald ≥ 80%, Amber 50–79%, Crimson < 50%).
@@ -201,23 +218,29 @@ HostRiskScore(h) = round( Σ f ∈ Active(h) findingRiskContribution(f) )
   - Multi-line chart tracking threat trajectories (CISA KEV, Zero-day, Ransomware, Exploitable).
 
 ### 5.4 Prioritization Matrix (2×2 Decision Grid)
-*Source Files*: `src/components/PrioritizationMatrix.tsx`
+
+_Source Files_: `src/components/PrioritizationMatrix.tsx`
+
 - **Effort Scorer (1.0 to 10.0)**: Heuristic scoring engine evaluating fix complexity (e.g. registry tweaks/headers score Low Effort ≈ 2.0–3.0; OS migrations/re-architecting score High Effort ≈ 7.0–8.0).
 - **Four Decision Quadrants**:
-  1. **Quick Wins** (*High Risk / Low Effort*): Highest priority, immediate patching.
-  2. **Strategic** (*High Risk / High Effort*): Dedicated re-architecture sprints.
-  3. **Mundane Fixes** (*Low Risk / Low Effort*): Routine maintenance.
-  4. **Deferrable** (*Low Risk / High Effort*): Deprioritize into backlog.
+  1. **Quick Wins** (_High Risk / Low Effort_): Highest priority, immediate patching.
+  2. **Strategic** (_High Risk / High Effort_): Dedicated re-architecture sprints.
+  3. **Mundane Fixes** (_Low Risk / Low Effort_): Routine maintenance.
+  4. **Deferrable** (_Low Risk / High Effort_): Deprioritize into backlog.
 - **Interactive Triage Sidebar**: Selecting any quadrant filters the active triage queue, displays visual effort meters, and allows 1-click cross-filtering.
 
 ### 5.5 Remediation Board (Kanban & Patch Pipeline)
-*Source Files*: `src/components/RemediationBoard.tsx`
+
+_Source Files_: `src/components/RemediationBoard.tsx`
+
 - **4-Column Kanban Workflow**: Columns for `To Do`, `In Progress`, `In Review`, and `Remediated`. Cards can be moved forward/backward via chevron buttons.
 - **5-Stage Enterprise Patch Pipeline**: Header progress tracker showing active counts across `Unassigned` → `Assigned` → `In Progress` → `Pending Verification` → `Resolved`.
 - **Governance Audit Trail Drawer**: Chronological log of team assignments, ticket creation events, and status transitions (stores up to 200 entries with ISO timestamps and user role tags).
 
 ### 5.6 Subnet Network Topology Map
-*Source Files*: `src/components/NetworkMap.tsx`
+
+_Source Files_: `src/components/NetworkMap.tsx`
+
 - **Radial SVG Topology Graph**:
   - Central scanner engine core node (`x: 320, y: 240`).
   - First concentric ring (R₁ = 125px) for CIDR `/24` subnets and external zones.
@@ -227,7 +250,9 @@ HostRiskScore(h) = round( Σ f ∈ Active(h) findingRiskContribution(f) )
 - **Node Intelligence Sidebar**: Clicking any host reveals its profile, device badge, finding counts, host filter toggle, and vulnerability list with clickable severity filters.
 
 ### 5.7 Re-Test Verification & Differential Auditor
-*Source Files*: `src/components/DeltaAnalysis.tsx`
+
+_Source Files_: `src/components/DeltaAnalysis.tsx`
+
 - **Scan-to-Scan Differential Engine**: Select Baseline Scan A vs. Re-test Scan B to verify remediation efficacy.
 - **Finding Keying & Classification**: Matches on `${host}|${name.toLowerCase()}|${port}`:
   - **Verified Remediated / Fixed**: Existed in Scan A, absent in Scan B.
@@ -238,10 +263,13 @@ HostRiskScore(h) = round( Σ f ∈ Active(h) findingRiskContribution(f) )
   ```
   RiskDeltaPct = round( (Σ CVSS_B − Σ CVSS_A) / Σ CVSS_A × 100 ) %
   ```
+
 - **CSV Verification Export**: Generates and downloads RFC 4180-compliant audit CSV files (`vaptlens-retest-verification-*.csv`).
 
 ### 5.8 Executive Report Builder & Exporters
-*Source Files*: `src/components/ReportBuilder.tsx`, `src/lib/exporter.ts`, `src/components/ExportMenu.tsx`
+
+_Source Files_: `src/components/ReportBuilder.tsx`, `src/lib/exporter.ts`, `src/components/ExportMenu.tsx`
+
 - **Executive Report Builder**: Interactive document editor with 3 themes (`slate`, `navy`, `crimson`) and 9 structured audit sections:
   1. Cover Page & Active Threat Index
   2. Executive Summary Narrative
@@ -263,36 +291,39 @@ HostRiskScore(h) = round( Σ f ∈ Active(h) findingRiskContribution(f) )
 
 Located in `src/components/charts/*`:
 
-| Component | Rendering Engine | Data Transformation | Interactions & Visual Features |
-| :--- | :--- | :--- | :--- |
-| **`BarChartWidget`** | Recharts `BarChart` | Multi-series pivot data | Stacked or grouped bars, auto-rotated labels (−35°) on high cardinality, click-to-filter. |
-| **`DonutChartWidget`** | Recharts `PieChart` | Calculated proportions | Inner radius 58%, central total counter, slice cross-filtering, 2° padding angles. |
-| **`AreaChartWidget`** | Recharts `AreaChart` | Time-series / category pivot | SVG linear gradients, crosshair cursor tracking, click-to-filter on data areas. |
-| **`LineChartWidget`** | Recharts `LineChart` | Sequential pivot data | Monotone curves, active dots expand to radius 4.5 on hover, click-to-filter on points. |
-| **`RadarChartWidget`** | Recharts `RadarChart` | Multi-axis polar pivot | Semi-transparent polygon fills (opacity 0.18), stroke width 2, vertex cross-filtering. |
-| **`TreemapWidget`** | Recharts `Treemap` + custom SVG | Hierarchical counts | Custom SVG rounded cells (`rx: 8`), white font labels, proportional sizing, click-to-filter. |
-| **`HeatmapWidget`** | CSS Grid Matrix | Host vs. Severity 2D grid | Dynamic cell background opacity (`0.14 + 0.74 * ratio`), hover effects, row cross-filtering. |
-| **`ScatterChartWidget`** | Recharts `ScatterChart` | Numeric coordinate points | X-axis CVSS (0–10) vs. Y-axis category, color-coded severity dots, point cross-filtering. |
-| **`HistogramWidget`** | Recharts `BarChart` | CVSS bucket distribution | Tight 4% category gap and max bar size 48px to simulate continuous histograms. |
-| **`KpiCardWidget`** | React + Tailwind | Aggregated metric scalar | Prominent metric numbers with domain icons and active filter ring indicator when matched. |
-| **`SlaBreachKpiWidget`** | Custom Enterprise Card | Breached finding subsets | Total breach counter with status icon and 5-tier severity breakdown list with filter triggers. |
-| **`HostRiskWidget`** | Custom List Meter | Sum of finding risk weights | Ranks top 5 hosts with critical counts, numeric risk scores, and color-coded risk meter bars. |
-| **`TopCriticalBreachWidget`** / **`BreachBreakdownWidget`** | Custom Telemetry Cards | Evaluates KEV, 0-day, Ransomware | Displays top 10 exploitable breach risks with fire/skull badges and horizontal exposure progress bars. |
+| Component                                                   | Rendering Engine                | Data Transformation              | Interactions & Visual Features                                                                         |
+| :---------------------------------------------------------- | :------------------------------ | :------------------------------- | :----------------------------------------------------------------------------------------------------- |
+| **`BarChartWidget`**                                        | Recharts `BarChart`             | Multi-series pivot data          | Stacked or grouped bars, auto-rotated labels (−35°) on high cardinality, click-to-filter.              |
+| **`DonutChartWidget`**                                      | Recharts `PieChart`             | Calculated proportions           | Inner radius 58%, central total counter, slice cross-filtering, 2° padding angles.                     |
+| **`AreaChartWidget`**                                       | Recharts `AreaChart`            | Time-series / category pivot     | SVG linear gradients, crosshair cursor tracking, click-to-filter on data areas.                        |
+| **`LineChartWidget`**                                       | Recharts `LineChart`            | Sequential pivot data            | Monotone curves, active dots expand to radius 4.5 on hover, click-to-filter on points.                 |
+| **`RadarChartWidget`**                                      | Recharts `RadarChart`           | Multi-axis polar pivot           | Semi-transparent polygon fills (opacity 0.18), stroke width 2, vertex cross-filtering.                 |
+| **`TreemapWidget`**                                         | Recharts `Treemap` + custom SVG | Hierarchical counts              | Custom SVG rounded cells (`rx: 8`), white font labels, proportional sizing, click-to-filter.           |
+| **`HeatmapWidget`**                                         | CSS Grid Matrix                 | Host vs. Severity 2D grid        | Dynamic cell background opacity (`0.14 + 0.74 * ratio`), hover effects, row cross-filtering.           |
+| **`ScatterChartWidget`**                                    | Recharts `ScatterChart`         | Numeric coordinate points        | X-axis CVSS (0–10) vs. Y-axis category, color-coded severity dots, point cross-filtering.              |
+| **`HistogramWidget`**                                       | Recharts `BarChart`             | CVSS bucket distribution         | Tight 4% category gap and max bar size 48px to simulate continuous histograms.                         |
+| **`KpiCardWidget`**                                         | React + Tailwind                | Aggregated metric scalar         | Prominent metric numbers with domain icons and active filter ring indicator when matched.              |
+| **`SlaBreachKpiWidget`**                                    | Custom Enterprise Card          | Breached finding subsets         | Total breach counter with status icon and 5-tier severity breakdown list with filter triggers.         |
+| **`HostRiskWidget`**                                        | Custom List Meter               | Sum of finding risk weights      | Ranks top 5 hosts with critical counts, numeric risk scores, and color-coded risk meter bars.          |
+| **`TopCriticalBreachWidget`** / **`BreachBreakdownWidget`** | Custom Telemetry Cards          | Evaluates KEV, 0-day, Ransomware | Displays top 10 exploitable breach risks with fire/skull badges and horizontal exposure progress bars. |
 
 ---
 
 ## 7. Vulnerability Table, Noise Deduplication & Details Drawer
 
-*Source File*: `src/components/VulnTable.tsx`
+_Source File_: `src/components/VulnTable.tsx`
 
 ### 7.1 Data Grid Features
+
 - **Multi-Column Sorting**: Sort by severity priority (`Critical` → `Info`), host, lifecycle, title, CVSS, and tool.
 - **Search & In-Table Filtering**: Real-time filtering across hostnames, vulnerability titles, and CVE identifiers.
 - **"Group Noise" Deduplication Engine (`deduplicateFindings`)**: Merges duplicate vulnerability titles across different URLs, tools, and ports into a single consolidated row displaying an `{occurrenceCount}x merged` badge.
 - **Bulk Remediation Action**: "Remediate All" button transitions all in-scope findings to `Fixed` lifecycle and `Resolved` patch status (RBAC permission gated).
 
 ### 7.2 Expandable Finding Details Drawer
+
 Clicking any table row expands a comprehensive sub-drawer:
+
 - **Enterprise Team Assignment & RACI Selector**: Interactive badges to assign findings to Server Team, DevOps / Cloud, Database DBAs, SecOps, or Application Dev.
 - **Ticket Management**: Displays existing ticket reference badges (`Ticket SEC-XXXX`) or provides a "Raise Ticket" button that generates a ticket reference and advances status to `In Progress`.
 - **Technical Context**: Full text of descriptions, vendor solutions, target URLs, and direct CVE links to the National Vulnerability Database (NVD).
@@ -302,31 +333,31 @@ Clicking any table row expands a comprehensive sub-drawer:
 
 ## 8. Automated Remediation Code & Config Snippets
 
-*Source File*: `src/lib/remediationSnippets.ts`
+_Source File_: `src/lib/remediationSnippets.ts`
 
 The `findRemediationSnippet(name, description)` engine matches regex patterns to provide ready-to-deploy hardening configurations:
 
 1. **HTTP Security Headers**:
-   - *Nginx*: `add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;` + X-Frame-Options + CSP.
-   - *Apache*: `Header always set Strict-Transport-Security ...`
-   - *IIS*: `<system.webServer><httpProtocol><customHeaders>...`
+   - _Nginx_: `add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;` + X-Frame-Options + CSP.
+   - _Apache_: `Header always set Strict-Transport-Security ...`
+   - _IIS_: `<system.webServer><httpProtocol><customHeaders>...`
 2. **Cryptographic Hardening (TLS / Ciphers)**:
-   - *Nginx*: `ssl_protocols TLSv1.2 TLSv1.3; ssl_ciphers ECDHE-...; ssl_prefer_server_ciphers on;`
-   - *Windows Registry (PowerShell)*: Disables TLS 1.0 and TLS 1.1 server protocols.
+   - _Nginx_: `ssl_protocols TLSv1.2 TLSv1.3; ssl_ciphers ECDHE-...; ssl_prefer_server_ciphers on;`
+   - _Windows Registry (PowerShell)_: Disables TLS 1.0 and TLS 1.1 server protocols.
 3. **Legacy SMB Hardening**:
-   - *PowerShell*: `Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart`
-   - *Linux Samba*: `min protocol = SMB2` in `smb.conf`.
+   - _PowerShell_: `Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart`
+   - _Linux Samba_: `min protocol = SMB2` in `smb.conf`.
 4. **CORS Restrictions**:
-   - *Node.js / Express*: Whitelist origin validation middleware.
-   - *Nginx*: Origin header regex matching before echoing `Access-Control-Allow-Origin`.
+   - _Node.js / Express_: Whitelist origin validation middleware.
+   - _Nginx_: Origin header regex matching before echoing `Access-Control-Allow-Origin`.
 5. **Session Cookie Flags**:
-   - *Express.js*: `cookie: { httpOnly: true, secure: true, sameSite: 'strict' }`
-   - *Nginx Proxy*: `proxy_cookie_flags ~ secure httponly samesite=strict;`
+   - _Express.js_: `cookie: { httpOnly: true, secure: true, sameSite: 'strict' }`
+   - _Nginx Proxy_: `proxy_cookie_flags ~ secure httponly samesite=strict;`
 6. **OpenSSH Server Hardening**:
-   - *Linux `/etc/ssh/sshd_config`*: `PermitRootLogin no`, `PasswordAuthentication no`, Curve25519 Kex algorithms.
+   - _Linux `/etc/ssh/sshd_config`_: `PermitRootLogin no`, `PasswordAuthentication no`, Curve25519 Kex algorithms.
 7. **Database Port Hardening**:
-   - *Redis*: `bind 127.0.0.1 ::1`, `protected-mode yes`, `requirepass ...`
-   - *MongoDB*: `net.bindIp: 127.0.0.1`, `security.authorization: enabled`
+   - _Redis_: `bind 127.0.0.1 ::1`, `protected-mode yes`, `requirepass ...`
+   - _MongoDB_: `net.bindIp: 127.0.0.1`, `security.authorization: enabled`
 8. **SQL Injection Mitigation**:
    - Parameterized queries in Node.js (`pg`) and Python (`psycopg2` / `SQLAlchemy`).
 9. **XSS & Output Encoding**:
@@ -336,27 +367,30 @@ The `findRemediationSnippet(name, description)` engine matches regex patterns to
 
 ## 9. Role-Based Access Control (RBAC) & Governance Audit Trails
 
-*Source Files*: `src/lib/permissions.ts`, `src/components/RestrictedButton.tsx`, `src/store/useDashboardStore.ts`
+_Source Files_: `src/lib/permissions.ts`, `src/components/RestrictedButton.tsx`, `src/store/useDashboardStore.ts`
 
 ### 9.1 Role Hierarchy & Permissions
 
 ```typescript
-export type EnterpriseRole = "Administrator" | "Security Auditor" | "Remediation Lead";
+export type EnterpriseRole =
+  "Administrator" | "Security Auditor" | "Remediation Lead";
 ```
 
-| Governance Action | Administrator | Remediation Lead | Security Auditor |
-| :--- | :---: | :---: | :---: |
-| **Remediate Findings / Move Kanban Cards** | Yes | Yes | No (Read-Only) |
-| **Assign Teams & RACI Roles** | Yes | Yes | No (Read-Only) |
-| **Raise Jira/GitHub Patch Tickets** | Yes | Yes | No (Read-Only) |
-| **Toggle Simulated 2-Factor Auth** | Yes | No | No (Read-Only) |
+| Governance Action                          | Administrator | Remediation Lead | Security Auditor |
+| :----------------------------------------- | :-----------: | :--------------: | :--------------: |
+| **Remediate Findings / Move Kanban Cards** |      Yes      |       Yes        |  No (Read-Only)  |
+| **Assign Teams & RACI Roles**              |      Yes      |       Yes        |  No (Read-Only)  |
+| **Raise Jira/GitHub Patch Tickets**        |      Yes      |       Yes        |  No (Read-Only)  |
+| **Toggle Simulated 2-Factor Auth**         |      Yes      |        No        |  No (Read-Only)  |
 
 ### 9.2 Accessible Permission Gating (`RestrictedButton`)
+
 - Rather than setting HTML `disabled` (which suppresses pointer events and prevents tooltips from displaying), `RestrictedButton` sets `aria-disabled="true"`.
 - Unauthorized clicks are prevented (`e.preventDefault()`, `e.stopPropagation()`).
 - Renders an informative tooltip explaining why the action is restricted for the active role.
 
 ### 9.3 Immutable Audit Logging
+
 - Captures all governance actions: `ASSIGN` (team/RACI assignment), `TICKET` (patch ticket created), and `PATCH` (status advancement).
 - Records action type, finding detail, actor role, and ISO timestamp.
 - Persists to `localStorage` (`vaptlens.audit.v1`), capped at 200 chronological entries to prevent browser storage quota issues.
@@ -365,9 +399,10 @@ export type EnterpriseRole = "Administrator" | "Security Auditor" | "Remediation
 
 ## 10. Client-Side State Management & Persistence Schema
 
-*Source Files*: `src/store/useDashboardStore.ts`, `src/lib/storage.ts`
+_Source Files_: `src/store/useDashboardStore.ts`, `src/lib/storage.ts`
 
 ### 10.1 In-Memory Session Store (`useDashboardStore`)
+
 - `findings: Finding[]`: In-memory array of enriched vulnerability records.
 - `batches: ScanBatch[]`: Ingested scan files with tool names, filenames, and dates.
 - `filters: FilterState`: Active filter criteria (severities, hosts, tools, ports, date ranges, search query, cross-filters).
@@ -376,22 +411,23 @@ export type EnterpriseRole = "Administrator" | "Security Auditor" | "Remediation
 - `hostDrawerScroll: number`: Preserved scroll position for the host drawer across tab navigation.
 
 ### 10.2 Local Storage Persistence Schema
+
 All persistent configuration is stored in `localStorage` with error handling:
 
-| Key | Schema Version | Content Stored |
-| :--- | :--- | :--- |
-| `vaptlens.layout.v1` | `v: 2` | Active widget list, chart configurations, and grid positions. |
-| `vaptlens.mappings.v1` | N/A | Custom CSV column-mapping presets (`SavedMapping[]`). |
-| `vaptlens.governance.v1` | `v: 1` | Active enterprise role (`userRole`) and 2FA simulation state. |
-| `vaptlens.audit.v1` | N/A | Chronological audit log entries (capped at 200 records). |
-| `vaptlens.remediation.v1` | N/A | Kanban column status assignments (`Record<string, Status>`). |
-| `vaptlens-theme` | N/A | Active UI theme (`"light"` or `"dark"`). |
+| Key                       | Schema Version | Content Stored                                                |
+| :------------------------ | :------------- | :------------------------------------------------------------ |
+| `vaptlens.layout.v1`      | `v: 2`         | Active widget list, chart configurations, and grid positions. |
+| `vaptlens.mappings.v1`    | N/A            | Custom CSV column-mapping presets (`SavedMapping[]`).         |
+| `vaptlens.governance.v1`  | `v: 1`         | Active enterprise role (`userRole`) and 2FA simulation state. |
+| `vaptlens.audit.v1`       | N/A            | Chronological audit log entries (capped at 200 records).      |
+| `vaptlens.remediation.v1` | N/A            | Kanban column status assignments (`Record<string, Status>`).  |
+| `vaptlens-theme`          | N/A            | Active UI theme (`"light"` or `"dark"`).                      |
 
 ---
 
 ## 11. Multi-Quarter Historical Sample Dataset
 
-*Source File*: `src/lib/sampleData.ts`
+_Source File_: `src/lib/sampleData.ts`
 
 Clicking **"Load Demo Scan Data"** populates 3 historical scan batches (34 findings) spanning three consecutive quarters:
 

@@ -1,6 +1,7 @@
 ---
 category: Governance
 ---
+
 # RaciMatrix
 
 Team × RACI role matrix on the SLA & RACI view: how many active findings each team holds in each role.

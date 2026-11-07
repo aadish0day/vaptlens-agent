@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # Kbd
 
 Keyboard shortcut chips. "mod" renders ⌘ on Mac and Ctrl elsewhere.
@@ -19,5 +20,5 @@ Keyboard shortcut chips. "mod" renders ⌘ on Mac and Ctrl elsewhere.
 ## Example
 
 ```jsx
-<Kbd keys={['mod', 'K']} />
+<Kbd keys={["mod", "K"]} />
 ```

@@ -1,6 +1,7 @@
 ---
 category: Overlays
 ---
+
 # Popover
 
 Click-triggered floating panel anchored to its trigger; Escape or outside click closes it. `children` may be a function receiving `close`.
@@ -24,5 +25,15 @@ Click-triggered floating panel anchored to its trigger; Escape or outside click 
 ## Example
 
 ```jsx
-<Popover trigger="Columns" triggerClassName="vl-btn vl-btn-secondary vl-btn-sm" title="Visible columns">{(close) => <Button size="sm" onClick={close}>Done</Button>}</Popover>
+<Popover
+  trigger="Columns"
+  triggerClassName="vl-btn vl-btn-secondary vl-btn-sm"
+  title="Visible columns"
+>
+  {(close) => (
+    <Button size="sm" onClick={close}>
+      Done
+    </Button>
+  )}
+</Popover>
 ```

@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # ExposureRegistry
 
 The Asset Inventory's catalog of EOL technologies and Zero-day exposures.

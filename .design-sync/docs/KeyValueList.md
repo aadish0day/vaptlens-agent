@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # KeyValueList
 
 Label/value pairs (a definition list). Empty values are hidden unless `showEmpty`.
@@ -19,5 +20,12 @@ Label/value pairs (a definition list). Empty values are hidden unless `showEmpty
 ## Example
 
 ```jsx
-<KeyValueList columns={2} items={[{ label: 'Host', value: '10.100.1.10', mono: true, copy: true }, { label: 'Owner', value: 'Server Team' }, { label: 'First seen', value: '2026-02-14' }]} />
+<KeyValueList
+  columns={2}
+  items={[
+    { label: "Host", value: "10.100.1.10", mono: true, copy: true },
+    { label: "Owner", value: "Server Team" },
+    { label: "First seen", value: "2026-02-14" },
+  ]}
+/>
 ```

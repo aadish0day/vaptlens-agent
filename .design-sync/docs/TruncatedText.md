@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # TruncatedText
 
 Clamps long text to N lines with Show more / Show less (only when longer than `threshold` characters).

@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # RadioGroup
 
 Accessible radio set (arrow keys move the choice).
@@ -24,5 +25,16 @@ Accessible radio set (arrow keys move the choice).
 ## Example
 
 ```jsx
-<RadioGroup label="Report audience" defaultValue="exec" options={[{ value: 'exec', label: 'Executive', description: 'Summary and trends' }, { value: 'tech', label: 'Technical', description: 'Every finding with evidence' }]} />
+<RadioGroup
+  label="Report audience"
+  defaultValue="exec"
+  options={[
+    { value: "exec", label: "Executive", description: "Summary and trends" },
+    {
+      value: "tech",
+      label: "Technical",
+      description: "Every finding with evidence",
+    },
+  ]}
+/>
 ```

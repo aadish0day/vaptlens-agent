@@ -1,6 +1,7 @@
 ---
 category: Layout
 ---
+
 # WidgetCard
 
 The grid tile that holds every chart and list on the Dashboard canvas.

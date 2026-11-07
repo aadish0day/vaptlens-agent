@@ -34,7 +34,11 @@ export function EngagementModal(p) {
   return (
     <V.Modal
       title="Engagement details"
-      onCloseGuard={JSON.stringify(e) !== JSON.stringify(e0) ? "Discard your changes to the engagement details?" : null}
+      onCloseGuard={
+        JSON.stringify(e) !== JSON.stringify(e0)
+          ? "Discard your changes to the engagement details?"
+          : null
+      }
       subtitle="Printed on the report cover and in every export. Saved with this workspace on your VAPTLens server."
       width="760px"
       onClose={p.onClose}
@@ -74,7 +78,11 @@ export function EngagementModal(p) {
                   ? "You edited it, so another administrator has to approve it (separation of duties)."
                   : "";
               if (why) {
-                ctx.toast({ title: why, message: "Saved as In review.", tone: "info" });
+                ctx.toast({
+                  title: why,
+                  message: "Saved as In review.",
+                  tone: "info",
+                });
                 e.status = "In review";
               }
             }

@@ -1,6 +1,7 @@
 ---
 category: Reports
 ---
+
 # ReportHeader
 
 Executive Report cover band and title block, in the three report themes.

@@ -1,6 +1,7 @@
 ---
 category: Governance
 ---
+
 # SlaProjectionTable
 
 The C.H.I. (Critical / High / Important) SLA projection table on the SLA & RACI view.

@@ -417,7 +417,11 @@ export function Sla(ctx) {
               icon="shield-check"
               onClick={function () {
                 AUDIT.verify().then(vr[1], function (e) {
-                  ctx.toast({ title: "Couldn't verify the audit log", message: e.message, tone: "danger" });
+                  ctx.toast({
+                    title: "Couldn't verify the audit log",
+                    message: e.message,
+                    tone: "danger",
+                  });
                 });
               }}
             >

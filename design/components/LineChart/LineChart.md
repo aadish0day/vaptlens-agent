@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # LineChart
 
 Line and area charts: the spec's LineChartWidget, AreaChartWidget and the TrendsDeep threat-trajectory chart.

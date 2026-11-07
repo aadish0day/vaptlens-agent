@@ -1,6 +1,7 @@
 ---
 category: Navigation
 ---
+
 # Tabs
 
 Content tabs inside a view or drawer: host drawer sections, Re-test result groups, Report sections.

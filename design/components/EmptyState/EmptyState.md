@@ -1,6 +1,7 @@
 ---
 category: Feedback
 ---
+
 # EmptyState
 
 The one-line empty state for widgets, tables and views.

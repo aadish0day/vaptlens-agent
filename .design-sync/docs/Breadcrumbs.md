@@ -1,6 +1,7 @@
 ---
 category: Navigation
 ---
+
 # Breadcrumbs
 
 Trail of parent pages; the last item is the current page.
@@ -18,5 +19,11 @@ Trail of parent pages; the last item is the current page.
 ## Example
 
 ```jsx
-<Breadcrumbs items={[{ label: 'Workspaces', onClick: goHome }, { label: 'Q3 external test', onClick: goWs }, { label: 'Apache Tomcat RCE' }]} />
+<Breadcrumbs
+  items={[
+    { label: "Workspaces", onClick: goHome },
+    { label: "Q3 external test", onClick: goWs },
+    { label: "Apache Tomcat RCE" },
+  ]}
+/>
 ```

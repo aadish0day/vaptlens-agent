@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # AvatarGroup
 
 Overlapping avatars with a +N overflow chip.
@@ -19,5 +20,8 @@ Overlapping avatars with a +N overflow chip.
 ## Example
 
 ```jsx
-<AvatarGroup names={['Priya Raman', 'Tom Okafor', 'Lena Vogt', 'Sam Ito', 'Ana Ruiz']} max={3} />
+<AvatarGroup
+  names={["Priya Raman", "Tom Okafor", "Lena Vogt", "Sam Ito", "Ana Ruiz"]}
+  max={3}
+/>
 ```

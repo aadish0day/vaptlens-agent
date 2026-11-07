@@ -254,8 +254,15 @@ export function syncJiraCsv(text, ctx) {
       return;
     }
     matched++;
-    var st = String(row0[iStatus] || "").trim().toLowerCase(),
-      cat = iCat >= 0 ? String(row0[iCat] || "").trim().toLowerCase() : "",
+    var st = String(row0[iStatus] || "")
+        .trim()
+        .toLowerCase(),
+      cat =
+        iCat >= 0
+          ? String(row0[iCat] || "")
+              .trim()
+              .toLowerCase()
+          : "",
       g0 = ctx.gov[k] || {},
       p: any = {
         ticket: String(row0[iKey]).trim(),

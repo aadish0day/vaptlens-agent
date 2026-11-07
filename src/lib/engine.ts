@@ -628,8 +628,7 @@ export function riskModel(f, asset) {
       parts: null,
     };
   var S = ((f.cvss > 0 ? f.cvss : DEFAULT_CVSS[f.sev]) || 0) / 10;
-  var epssVal =
-    typeof f.epss === "number" && isFinite(f.epss) ? f.epss : 0;
+  var epssVal = typeof f.epss === "number" && isFinite(f.epss) ? f.epss : 0;
   var L = Math.max(
     0.05,
     epssVal,
@@ -1970,8 +1969,28 @@ SELF_TESTS.push(
     function () {
       var r = runEngine(
         [
-          { batch: 1, host: "10.0.0.5", port: "443", name: "Log4j RCE", sev: "critical", cvss: 10, cves: ["CVE-2021-44228"], pluginId: "nessus:156014", tool: "Nessus" },
-          { batch: 1, host: "10.0.0.5", port: "443", name: "Apache Log4j RCE", sev: "critical", cvss: 10, cves: ["CVE-2021-44228"], pluginId: "oid:1.3.6.1.4.1.25623.1.0.117825", tool: "OpenVAS" },
+          {
+            batch: 1,
+            host: "10.0.0.5",
+            port: "443",
+            name: "Log4j RCE",
+            sev: "critical",
+            cvss: 10,
+            cves: ["CVE-2021-44228"],
+            pluginId: "nessus:156014",
+            tool: "Nessus",
+          },
+          {
+            batch: 1,
+            host: "10.0.0.5",
+            port: "443",
+            name: "Apache Log4j RCE",
+            sev: "critical",
+            cvss: 10,
+            cves: ["CVE-2021-44228"],
+            pluginId: "oid:1.3.6.1.4.1.25623.1.0.117825",
+            tool: "OpenVAS",
+          },
         ],
         [{ id: 1, date: "2026-01-10", full: false }],
       );
@@ -2015,8 +2034,18 @@ SELF_TESTS.push(
     function () {
       var v = { cve: "CVE-2021-44228", status: "not_affected" };
       return (
-        !vexMatches(v, { cves: ["CVE-2021-44228"], tool: "Nessus", host: "dc01", name: "Log4j" }) &&
-        vexMatches(v, { cves: ["CVE-2021-44228"], tool: "Trivy", host: "app:1.2", name: "log4j-core" })
+        !vexMatches(v, {
+          cves: ["CVE-2021-44228"],
+          tool: "Nessus",
+          host: "dc01",
+          name: "Log4j",
+        }) &&
+        vexMatches(v, {
+          cves: ["CVE-2021-44228"],
+          tool: "Trivy",
+          host: "app:1.2",
+          name: "log4j-core",
+        })
       );
     },
   ],
@@ -2034,7 +2063,10 @@ SELF_TESTS.push(
   [
     "Heuristics: 'WordPress' is not RDP ransomware exposure",
     function () {
-      return !isRansom({ name: "WordPress Plugin XSS" }) && isRansom({ name: "RDP exposed to the internet" });
+      return (
+        !isRansom({ name: "WordPress Plugin XSS" }) &&
+        isRansom({ name: "RDP exposed to the internet" })
+      );
     },
   ],
 );
@@ -2605,9 +2637,11 @@ export function vexMatches(v, f) {
   /* no product: a VEX statement speaks for software components, so it only covers dependency/code findings —
      never a network finding on some host that happens to carry the same CVE */
   if (!pr.name)
-    return familiesOf(f.tool || (f.tools || []).join(" + ")).some(function (fm) {
-      return fm === "sca" || fm === "sast";
-    });
+    return familiesOf(f.tool || (f.tools || []).join(" + ")).some(
+      function (fm) {
+        return fm === "sca" || fm === "sast";
+      },
+    );
   var text = [f.host, f.name, f.pluginId, f.desc].join(" ").toLowerCase();
   var nm = new RegExp(
     "(^|[^a-z0-9_.-])" +

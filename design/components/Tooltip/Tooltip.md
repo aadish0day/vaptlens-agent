@@ -1,6 +1,7 @@
 ---
 category: Overlays
 ---
+
 # Tooltip
 
 A hover/focus tooltip for icon buttons, truncated values and chart marks.

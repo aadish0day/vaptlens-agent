@@ -1,6 +1,7 @@
 ---
 category: Governance
 ---
+
 # SlaTrend
 
 SLA compliance trajectory: the current percentage with monthly sparkbars.

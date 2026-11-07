@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # Treemap
 
 Treemap: proportional cells for hierarchical counts (findings by host, OWASP category or subnet).

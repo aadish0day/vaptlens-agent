@@ -1,6 +1,7 @@
 ---
 category: Governance
 ---
+
 # RoleSwitcher
 
 The simulated RBAC role picker in the header menu, plus the Administrator-only 2FA toggle.

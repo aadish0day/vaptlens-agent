@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # Heatmap
 
 Host × severity density grid (the Severity Heatmap template).

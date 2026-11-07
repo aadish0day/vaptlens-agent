@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # DateRangePicker
 
 Date range trigger with relative presets (7d, 30d, 90d, 180d, 365d) and an absolute from/to range.
@@ -25,5 +26,9 @@ Date range trigger with relative presets (7d, 30d, 90d, 180d, 365d) and an absol
 ## Example
 
 ```jsx
-<DateRangePicker label="Scan date" defaultValue={{ type: 'relative', key: '90d' }} onChange={(v, r) => setRange(r)} />
+<DateRangePicker
+  label="Scan date"
+  defaultValue={{ type: "relative", key: "90d" }}
+  onChange={(v, r) => setRange(r)}
+/>
 ```

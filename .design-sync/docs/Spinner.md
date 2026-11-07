@@ -1,6 +1,7 @@
 ---
 category: Feedback
 ---
+
 # Spinner
 
 Inline loading indicator; inherits `currentColor`. The label is screen-reader only unless `showLabel`.

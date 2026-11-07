@@ -1,6 +1,7 @@
 ---
 category: Status
 ---
+
 # SlaPill
 
 SLA state for a finding against its severity's window (Critical 14d, High 30d, Medium 90d, Low 180d, Info 360d).

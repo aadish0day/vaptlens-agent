@@ -1,6 +1,7 @@
 ---
 category: Status
 ---
+
 # CountBadge
 
 Small numeric pill with a 99+ cap. Renders nothing at 0 unless `showZero`.

@@ -1,6 +1,7 @@
 ---
 category: Status
 ---
+
 # SeverityMarker
 
 Shape markers for the five severities, used where the word doesn't fit: chart legends, heatmap headers, scatter points, sparkline ends.

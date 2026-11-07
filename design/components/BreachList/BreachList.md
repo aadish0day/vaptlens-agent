@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # BreachList
 
 The Top Critical Breach headline: the 10 highest-risk exploitable findings, ranked.

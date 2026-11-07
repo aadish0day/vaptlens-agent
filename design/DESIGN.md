@@ -74,18 +74,18 @@ VAPTLens is a zero-trust, client-side vulnerability analytics workbench. The int
 - A 4pt grid: `space-0` 0 · `space-0.5` 2 · `space-1` 4 · `space-1.5` 6 · `space-2` 8 · `space-2.5` 10 · `space-3` 12 · `space-4` 16 · `space-5` 20 · `space-6` 24 · `space-7` 28 · `space-8` 32 · `space-10` 40 · `space-12` 48 · `space-16` 64 · `space-20` 80. Half steps are for dense data UI only; layout gaps use whole steps.
 - Rhythm comes from **spacing roles**, not raw steps. Every layout and component inset uses one of these, and density or breakpoints change the role, never the component rule:
 
-  | Role | Value | Used for |
-  | --- | --- | --- |
-  | `--page-pad-top` / `--page-pad-x` / `--page-pad-bottom` | 24 / 32 / 48 (16 / 16 / 48 below 1024; side 40 from 1600) | The view's outer padding |
-  | `--gap-section` | 16 | Between page sections: header, grids, full-width cards |
-  | `--gap-grid` | 16 | Between cards in a grid; the dashboard grid margin matches it |
-  | `--gap-stack` | 16 | Stacked blocks inside a section |
-  | `--gap-inline` | 8 | Inline controls: page actions, chip rows, filter rows |
-  | `--gap-tight` | 4 | Icon to label, tag to tag |
-  | `--inset-card` | 20 (compact 12, comfortable 24) | Card body **and** card title, so content always aligns under the title |
-  | `--inset-card-end` | 12 | Card header end, where the action buttons sit |
-  | `--inset-overlay` | 20 | Modal and drawer head, body and footer sides |
-  | `--inset-cell` | 16 | Table cell sides; a bleed table (`.table-bleed`) aligns its outer cells to `--inset-card` |
+  | Role                                                    | Value                                                     | Used for                                                                                  |
+  | ------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+  | `--page-pad-top` / `--page-pad-x` / `--page-pad-bottom` | 24 / 32 / 48 (16 / 16 / 48 below 1024; side 40 from 1600) | The view's outer padding                                                                  |
+  | `--gap-section`                                         | 16                                                        | Between page sections: header, grids, full-width cards                                    |
+  | `--gap-grid`                                            | 16                                                        | Between cards in a grid; the dashboard grid margin matches it                             |
+  | `--gap-stack`                                           | 16                                                        | Stacked blocks inside a section                                                           |
+  | `--gap-inline`                                          | 8                                                         | Inline controls: page actions, chip rows, filter rows                                     |
+  | `--gap-tight`                                           | 4                                                         | Icon to label, tag to tag                                                                 |
+  | `--inset-card`                                          | 20 (compact 12, comfortable 24)                           | Card body **and** card title, so content always aligns under the title                    |
+  | `--inset-card-end`                                      | 12                                                        | Card header end, where the action buttons sit                                             |
+  | `--inset-overlay`                                       | 20                                                        | Modal and drawer head, body and footer sides                                              |
+  | `--inset-cell`                                          | 16                                                        | Table cell sides; a bleed table (`.table-bleed`) aligns its outer cells to `--inset-card` |
 
 - A card body's first content starts `--inset-card` below the header rule. Lists and tables that run edge to edge (`.table-bleed`, the hosts list) are the only flush exceptions. An empty card shows an `EmptyState`, never a bare body.
 - Radii nest (inner = outer − padding): `radius-overlay` (`radius-xl` 14) on modals, drawers and popovers; `radius-card` (`radius-lg` 10) on panels, tiles and table wrappers; `radius-control` (`radius-md` 6) on buttons, inputs, menu items and rail items; `radius-badge` (`radius-sm` 4) on badges, chips, checkboxes and kbd keys; `radius-xs` 2 on chart bars, progress fills and tiny marks; `radius-full` on pills, dots, meters and toggles. `radius-2xl` 20 is for large feature surfaces only. Never put a larger radius inside a smaller one.

@@ -67,20 +67,33 @@ export function cvesIn(s) {
 /* host of a URL or bare host; IPv6 comes back without brackets, matching what the network parsers produce */
 export function hostOf(u) {
   var str = String(u || "").trim();
-  if (/^[0-9a-f:]+(%\w+)?$/i.test(str) && str.indexOf(":") !== str.lastIndexOf(":")) return str.toLowerCase();
-  var br = /^(?:[a-z][a-z0-9+.-]*:\/\/)?\[([0-9a-f:.]+(?:%[\w.-]+)?)\]/i.exec(str);
+  if (
+    /^[0-9a-f:]+(%\w+)?$/i.test(str) &&
+    str.indexOf(":") !== str.lastIndexOf(":")
+  )
+    return str.toLowerCase();
+  var br = /^(?:[a-z][a-z0-9+.-]*:\/\/)?\[([0-9a-f:.]+(?:%[\w.-]+)?)\]/i.exec(
+    str,
+  );
   if (br) return br[1].toLowerCase();
   try {
-    var h = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(str) ? str : "http://" + str).hostname;
+    var h = new URL(
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(str) ? str : "http://" + str,
+    ).hostname;
     if (h) return h.toLowerCase();
   } catch (e) {}
-  return str.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/:?#]/)[0] || "unknown-host";
+  return (
+    str.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/:?#]/)[0] ||
+    "unknown-host"
+  );
 }
 
 export function portOf(u) {
   var str = String(u || "").trim();
   if (!str) return null;
-  var isBareIpv6 = /^[0-9a-f:]+(%\w+)?$/i.test(str) && str.indexOf(":") !== str.lastIndexOf(":");
+  var isBareIpv6 =
+    /^[0-9a-f:]+(%\w+)?$/i.test(str) &&
+    str.indexOf(":") !== str.lastIndexOf(":");
   if (!isBareIpv6) {
     var m = /(?::(\d{1,5}))(?:[/?#]|$)/.exec(str);
     if (m) {
@@ -89,7 +102,9 @@ export function portOf(u) {
     }
   }
   try {
-    var url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(str) ? str : "http://" + str);
+    var url = new URL(
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(str) ? str : "http://" + str,
+    );
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(str)) {
       if (url.port) return +url.port;
       if (url.protocol === "https:") return 443;
@@ -183,7 +198,9 @@ function ymd(y, m, d) {
   if (!(Y >= 1995 && Y <= 2100 && M >= 1 && M <= 12 && D >= 1)) return null;
   var t = new Date(Date.UTC(Y, M - 1, D));
   if (t.getUTCMonth() !== M - 1 || t.getUTCDate() !== D) return null;
-  return Y + "-" + String(M).padStart(2, "0") + "-" + String(D).padStart(2, "0");
+  return (
+    Y + "-" + String(M).padStart(2, "0") + "-" + String(D).padStart(2, "0")
+  );
 }
 
 /* ISO date (yyyy-mm-dd) from many timestamp shapes; null when unusable */
@@ -506,7 +523,11 @@ export function parseNucleiObj(o) {
     cwe: [].concat(cl["cwe-id"] || []),
     dateHint: o.timestamp,
     host: o.host
-      ? hostOf(String(o.host).indexOf("://") > 0 ? String(o.host) : "http://" + o.host)
+      ? hostOf(
+          String(o.host).indexOf("://") > 0
+            ? String(o.host)
+            : "http://" + o.host,
+        )
       : hostOf(at),
     port: o.port || portOf(at),
     url: pathOf(at),
@@ -727,8 +748,7 @@ export function parseSarif(j) {
         props["security-severity"] != null
           ? props["security-severity"]
           : (res.properties || {})["security-severity"];
-      var ss =
-        rawSs != null && String(rawSs).trim() !== "" ? num(rawSs) : null;
+      var ss = rawSs != null && String(rawSs).trim() !== "" ? num(rawSs) : null;
       var loc =
         res.locations && res.locations[0] && res.locations[0].physicalLocation;
       var file = loc && loc.artifactLocation ? loc.artifactLocation.uri : "";
@@ -761,23 +781,23 @@ export function parseSarif(j) {
               " " +
               JSON.stringify(props.cwe || ""),
           ),
-          sev: ss !== null
-            ? normSev("", ss)
-            : lvl === "error"
-              ? "high"
-              : lvl === "warning"
-                ? "medium"
-                : lvl === "none"
-                  ? "info"
-                  : "low",
+          sev:
+            ss !== null
+              ? normSev("", ss)
+              : lvl === "error"
+                ? "high"
+                : lvl === "warning"
+                  ? "medium"
+                  : lvl === "none"
+                    ? "info"
+                    : "low",
           cvss: ss !== null ? ss : 0,
           cves: cvesIn(JSON.stringify(props.tags || [])),
           desc:
             ((res.message && (res.message.text || res.message.markdown)) ||
               (rule.shortDescription && rule.shortDescription.text) ||
               (rule.fullDescription && rule.fullDescription.text) ||
-              "") +
-            (file ? " (" + file + (line ? ":" + line : "") + ")" : ""),
+              "") + (file ? " (" + file + (line ? ":" + line : "") + ")" : ""),
           sol: (rule.help && rule.help.text) || "",
           url: file || undefined,
         }),
@@ -1146,19 +1166,18 @@ export function parseGrype(j) {
   return (j.matches || []).map(function (mt) {
     var v = mt.vulnerability || {},
       a = mt.artifact || {};
-    var cvssList = Array.isArray(v.cvss) ? v.cvss : (v.cvss ? [v.cvss] : []);
+    var cvssList = Array.isArray(v.cvss) ? v.cvss : v.cvss ? [v.cvss] : [];
     var relList = (mt.relatedVulnerabilities || []).reduce(function (t, r) {
-      var rcvss = Array.isArray(r.cvss) ? r.cvss : (r.cvss ? [r.cvss] : []);
+      var rcvss = Array.isArray(r.cvss) ? r.cvss : r.cvss ? [r.cvss] : [];
       return t.concat(rcvss);
     }, []);
-    var c = cvssList
-        .concat(relList)
-        .sort(function (x, y) {
-          return (
-            ((y.metrics && y.metrics.baseScore) || 0) -
-            ((x.metrics && x.metrics.baseScore) || 0)
-          );
-        })[0] || {};
+    var c =
+      cvssList.concat(relList).sort(function (x, y) {
+        return (
+          ((y.metrics && y.metrics.baseScore) || 0) -
+          ((x.metrics && x.metrics.baseScore) || 0)
+        );
+      })[0] || {};
     var ids = [v.id]
       .concat(
         (mt.relatedVulnerabilities || []).map(function (r) {
@@ -1168,7 +1187,9 @@ export function parseGrype(j) {
       .join(" ");
     var fix =
       v.fix && v.fix.versions
-        ? (Array.isArray(v.fix.versions) ? v.fix.versions.join(", ") : String(v.fix.versions))
+        ? Array.isArray(v.fix.versions)
+          ? v.fix.versions.join(", ")
+          : String(v.fix.versions)
         : "";
     return row({
       tool: "Grype",
@@ -1209,7 +1230,11 @@ export function parseOsv(j) {
       });
       (pk.vulnerabilities || []).forEach(function (v) {
         var g = grp[v.id] || {},
-          sevArr = Array.isArray(v.severity) ? v.severity : (v.severity ? [v.severity] : []),
+          sevArr = Array.isArray(v.severity)
+            ? v.severity
+            : v.severity
+              ? [v.severity]
+              : [],
           vec = (
             sevArr.filter(function (x) {
               return x && typeof x === "object" && /CVSS_V[34]/.test(x.type);
@@ -1282,17 +1307,25 @@ export function parseSnyk(j) {
           sev: normSev(v.severity, v.cvssScore),
           cvss: v.cvssScore,
           vector: v.CVSSv3 || undefined,
-          cves: cvesIn(Array.isArray(ids.CVE) ? ids.CVE.join(" ") : String(ids.CVE || "")),
+          cves: cvesIn(
+            Array.isArray(ids.CVE) ? ids.CVE.join(" ") : String(ids.CVE || ""),
+          ),
           cwe: ids.CWE || [],
           desc:
             strip(v.description || "").slice(0, 1200) +
-            (v.from ? " Path: " + (Array.isArray(v.from) ? v.from.join(" › ") : String(v.from)) : ""),
+            (v.from
+              ? " Path: " +
+                (Array.isArray(v.from) ? v.from.join(" › ") : String(v.from))
+              : ""),
           sol:
-            v.fixedIn && (Array.isArray(v.fixedIn) ? v.fixedIn.length : v.fixedIn)
+            v.fixedIn &&
+            (Array.isArray(v.fixedIn) ? v.fixedIn.length : v.fixedIn)
               ? "Upgrade " +
                 v.packageName +
                 " to " +
-                (Array.isArray(v.fixedIn) ? v.fixedIn.join(" or ") : String(v.fixedIn)) +
+                (Array.isArray(v.fixedIn)
+                  ? v.fixedIn.join(" or ")
+                  : String(v.fixedIn)) +
                 "."
               : v.isUpgradable || v.isPatchable
                 ? "Run snyk wizard / apply the suggested upgrade."
@@ -1362,7 +1395,9 @@ export function parseScanTextRaw(name, text) {
     low = name.toLowerCase();
   if (t[0] === "<") {
     if (/<!ENTITY/i.test(t) || /<!DOCTYPE[^>]+(SYSTEM|PUBLIC)/i.test(t)) {
-      throw new Error("XML entity declarations (DTD entities) and external DTDs are forbidden");
+      throw new Error(
+        "XML entity declarations (DTD entities) and external DTDs are forbidden",
+      );
     }
     var doc = new DOMParser().parseFromString(t, "application/xml");
     if (!doc.documentElement) throw new Error("the XML is malformed");
@@ -1371,12 +1406,15 @@ export function parseScanTextRaw(name, text) {
       pe &&
       (pe === doc.documentElement ||
         pe.namespaceURI === "http://www.w3.org/1999/xhtml" ||
-        pe.namespaceURI === "http://www.mozilla.org/newlayout/xml/parsererror.xml" ||
+        pe.namespaceURI ===
+          "http://www.mozilla.org/newlayout/xml/parsererror.xml" ||
         doc.documentElement.nodeName === "parsererror")
     ) {
       throw new Error("the XML is malformed");
     }
-    var root = (doc.documentElement.localName || doc.documentElement.nodeName).replace(/^.*:/, ""),
+    var root = (
+        doc.documentElement.localName || doc.documentElement.nodeName
+      ).replace(/^.*:/, ""),
       de = doc.documentElement;
     var docDate =
       isoDay(

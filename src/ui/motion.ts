@@ -10,13 +10,33 @@ export var BASE = 0.18;
 export var SLOW = 0.28;
 
 /* surfaces (modal, drawer, popover) settle without bounce */
-export var SURFACE = { type: "spring", stiffness: 420, damping: 36, mass: 0.9 } as const;
+export var SURFACE = {
+  type: "spring",
+  stiffness: 420,
+  damping: 36,
+  mass: 0.9,
+} as const;
 /* sliding indicators (tabs, segmented control) */
-export var GLIDE = { type: "spring", stiffness: 520, damping: 40, mass: 0.6 } as const;
+export var GLIDE = {
+  type: "spring",
+  stiffness: 520,
+  damping: 40,
+  mass: 0.6,
+} as const;
 /* small confirmations (copy check, flash arrows) may overshoot a little */
-export var POP = { type: "spring", stiffness: 640, damping: 22, mass: 0.7 } as const;
+export var POP = {
+  type: "spring",
+  stiffness: 640,
+  damping: 22,
+  mass: 0.7,
+} as const;
 /* height reveal (accordion, show more, tree) */
-export var HEIGHT = { type: "spring", stiffness: 380, damping: 40, mass: 0.8 } as const;
+export var HEIGHT = {
+  type: "spring",
+  stiffness: 380,
+  damping: 40,
+  mass: 0.8,
+} as const;
 export var LEAVE = { duration: FAST, ease: EASE_IN } as const;
 export var NONE = { duration: 0 } as const;
 

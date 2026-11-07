@@ -77,7 +77,9 @@ export function verifyRowsAuditChain(rows) {
 
 /* Verify live audit chains in database */
 async function verifyDatabaseAuditChains() {
-  const rows = await q("SELECT DISTINCT workspace FROM vl_audit ORDER BY workspace");
+  const rows = await q(
+    "SELECT DISTINCT workspace FROM vl_audit ORDER BY workspace",
+  );
   const wsNames = rows.map((w) => w.workspace);
   if (!wsNames.includes("SYSTEM")) wsNames.push("SYSTEM");
   if (!wsNames.includes("_system")) wsNames.push("_system");
@@ -130,29 +132,25 @@ export async function createBackup(opts = {}) {
 
   const secret = opts.secret || process.env.BACKUP_SECRET || null;
 
-  console.log(`[backup] Verifying cryptographic audit chains before snapshot...`);
+  console.log(
+    `[backup] Verifying cryptographic audit chains before snapshot...`,
+  );
   await verifyDatabaseAuditChains();
 
-  console.log(`[backup] Snapshotting database tables (${isPostgres ? "PostgreSQL" : "SQLite"})...`);
-  const [
-    workspaces,
-    users,
-    members,
-    settings,
-    stores,
-    evidence,
-    audit,
-    meta,
-  ] = await Promise.all([
-    q("SELECT * FROM vl_workspaces ORDER BY name"),
-    q("SELECT * FROM vl_users ORDER BY username"),
-    q("SELECT * FROM vl_workspace_members ORDER BY workspace, user_id"),
-    q("SELECT * FROM vl_settings ORDER BY key"),
-    q("SELECT * FROM vl_stores ORDER BY workspace, name"),
-    q("SELECT * FROM vl_evidence ORDER BY workspace, key"),
-    q("SELECT * FROM vl_audit ORDER BY workspace, seq ASC"),
-    q("SELECT * FROM vl_meta ORDER BY key"),
-  ]);
+  console.log(
+    `[backup] Snapshotting database tables (${isPostgres ? "PostgreSQL" : "SQLite"})...`,
+  );
+  const [workspaces, users, members, settings, stores, evidence, audit, meta] =
+    await Promise.all([
+      q("SELECT * FROM vl_workspaces ORDER BY name"),
+      q("SELECT * FROM vl_users ORDER BY username"),
+      q("SELECT * FROM vl_workspace_members ORDER BY workspace, user_id"),
+      q("SELECT * FROM vl_settings ORDER BY key"),
+      q("SELECT * FROM vl_stores ORDER BY workspace, name"),
+      q("SELECT * FROM vl_evidence ORDER BY workspace, key"),
+      q("SELECT * FROM vl_audit ORDER BY workspace, seq ASC"),
+      q("SELECT * FROM vl_meta ORDER BY key"),
+    ]);
 
   const timestamp = new Date().toISOString();
   const manifest = {
@@ -236,7 +234,9 @@ export async function createBackup(opts = {}) {
   if (hmacPath) {
     console.log(`  HMAC:       ${hmacPath} (signed)`);
   }
-  console.log(`  Inventory:  ${workspaces.length} workspaces, ${users.length} users, ${members.length} members, ${stores.length} stores, ${evidence.length} evidence sets, ${audit.length} audit entries.`);
+  console.log(
+    `  Inventory:  ${workspaces.length} workspaces, ${users.length} users, ${members.length} members, ${stores.length} stores, ${evidence.length} evidence sets, ${audit.length} audit entries.`,
+  );
 
   return { targetPath, shaPath, hmacPath, checksum, counts: manifest.counts };
 }
@@ -253,10 +253,15 @@ export async function verifyBackupFile(filePath, opts = {}) {
   /* Verify SHA-256 checksum file */
   const shaPath = filePath + ".sha256";
   if (existsSync(shaPath)) {
-    const content = readFileSync(shaPath, "utf8").trim().split(/\s+/)[0].toLowerCase();
+    const content = readFileSync(shaPath, "utf8")
+      .trim()
+      .split(/\s+/)[0]
+      .toLowerCase();
     const calc = sha256(gzBuf).toLowerCase();
     if (!safeTimingEq(content, calc)) {
-      throw new Error(`SHA-256 checksum mismatch! Expected ${content}, got ${calc}`);
+      throw new Error(
+        `SHA-256 checksum mismatch! Expected ${content}, got ${calc}`,
+      );
     }
     console.log(`[verify] SHA-256 checksum OK (${calc})`);
   } else if (!opts.allowMissingChecksum) {
@@ -264,7 +269,9 @@ export async function verifyBackupFile(filePath, opts = {}) {
       `Mandatory checksum companion file (${shaPath}) is missing! Backup integrity cannot be verified.`,
     );
   } else {
-    console.log(`[verify] SHA-256 checksum OK (${sha256(gzBuf).toLowerCase()}) [no .sha256 file]`);
+    console.log(
+      `[verify] SHA-256 checksum OK (${sha256(gzBuf).toLowerCase()}) [no .sha256 file]`,
+    );
   }
 
   /* Verify HMAC signature if present or requested */
@@ -281,9 +288,14 @@ export async function verifyBackupFile(filePath, opts = {}) {
   }
   if (secret && existsSync(hmacPath)) {
     const calcHmac = hmacSha256(gzBuf, secret).toLowerCase();
-    const content = readFileSync(hmacPath, "utf8").trim().split(/\s+/)[0].toLowerCase();
+    const content = readFileSync(hmacPath, "utf8")
+      .trim()
+      .split(/\s+/)[0]
+      .toLowerCase();
     if (!safeTimingEq(content, calcHmac)) {
-      throw new Error(`HMAC signature verification failed! Signature mismatch.`);
+      throw new Error(
+        `HMAC signature verification failed! Signature mismatch.`,
+      );
     }
     console.log(`[verify] HMAC-SHA256 signature OK (authenticated)`);
   }
@@ -326,8 +338,12 @@ export async function verifyBackupFile(filePath, opts = {}) {
     }
   }
 
-  console.log(`[verify] Structure OK: VAPTLens Full Instance Backup (timestamp: ${manifest.timestamp})`);
-  console.log(`[verify] Cryptographic audit chains verified across ${byWorkspace.size} workspaces (${auditEntries.length} entries total).`);
+  console.log(
+    `[verify] Structure OK: VAPTLens Full Instance Backup (timestamp: ${manifest.timestamp})`,
+  );
+  console.log(
+    `[verify] Cryptographic audit chains verified across ${byWorkspace.size} workspaces (${auditEntries.length} entries total).`,
+  );
   console.log(`[verify] Result: BACKUP INTEGRITY VERIFIED.`);
   return { ok: true, manifest };
 }
@@ -363,7 +379,10 @@ export async function restoreBackupFile(filePath, opts = {}) {
 
     /* 2. Restore meta */
     for (const m of meta) {
-      await t("INSERT INTO vl_meta (key, value) VALUES ($1, $2)", [m.key, m.value]);
+      await t("INSERT INTO vl_meta (key, value) VALUES ($1, $2)", [
+        m.key,
+        m.value,
+      ]);
     }
 
     /* 3. Restore users */
@@ -395,7 +414,10 @@ export async function restoreBackupFile(filePath, opts = {}) {
 
     /* 4. Restore settings */
     for (const s of settings) {
-      await t("INSERT INTO vl_settings (key, value) VALUES ($1, $2)", [s.key, s.value]);
+      await t("INSERT INTO vl_settings (key, value) VALUES ($1, $2)", [
+        s.key,
+        s.value,
+      ]);
     }
 
     /* 5. Restore workspaces */
@@ -418,7 +440,14 @@ export async function restoreBackupFile(filePath, opts = {}) {
     for (const s of stores) {
       await t(
         "INSERT INTO vl_stores (workspace, name, value, version, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5, $6)",
-        [s.workspace, s.name, s.value, +(s.version || 1), s.updated_at, s.updated_by],
+        [
+          s.workspace,
+          s.name,
+          s.value,
+          +(s.version || 1),
+          s.updated_at,
+          s.updated_by,
+        ],
       );
     }
 
@@ -426,7 +455,14 @@ export async function restoreBackupFile(filePath, opts = {}) {
     for (const e of evidence) {
       await t(
         "INSERT INTO vl_evidence (workspace, key, value, version, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5, $6)",
-        [e.workspace, e.key, e.value, +(e.version || 1), e.updated_at, e.updated_by],
+        [
+          e.workspace,
+          e.key,
+          e.value,
+          +(e.version || 1),
+          e.updated_at,
+          e.updated_by,
+        ],
       );
     }
 
@@ -457,7 +493,9 @@ export async function restoreBackupFile(filePath, opts = {}) {
   }
 
   console.log(`[restore] Database restored successfully from ${filePath}.`);
-  console.log(`[restore] Restored: ${workspaces.length} workspaces, ${users.length} users, ${members.length} members, ${stores.length} stores, ${evidence.length} evidence sets, ${audit.length} audit entries.`);
+  console.log(
+    `[restore] Restored: ${workspaces.length} workspaces, ${users.length} users, ${members.length} members, ${stores.length} stores, ${evidence.length} evidence sets, ${audit.length} audit entries.`,
+  );
   return { ok: true };
 }
 
@@ -495,7 +533,9 @@ export async function scheduleBackups(opts = {}) {
 
       /* Prune older backups (sorted descending by timestamp in filename) */
       const files = readdirSync(outDir)
-        .filter((f) => f.startsWith("vaptlens_backup_") && f.endsWith(".json.gz"))
+        .filter(
+          (f) => f.startsWith("vaptlens_backup_") && f.endsWith(".json.gz"),
+        )
         .map((f) => ({
           name: f,
           path: join(outDir, f),
@@ -508,7 +548,8 @@ export async function scheduleBackups(opts = {}) {
         for (const file of toDelete) {
           console.log(`[schedule] Pruning expired backup: ${file.name}`);
           unlinkSync(file.path);
-          if (existsSync(file.path + ".sha256")) unlinkSync(file.path + ".sha256");
+          if (existsSync(file.path + ".sha256"))
+            unlinkSync(file.path + ".sha256");
           if (existsSync(file.path + ".hmac")) unlinkSync(file.path + ".hmac");
         }
       }
@@ -533,7 +574,9 @@ export async function scheduleBackups(opts = {}) {
 /* CLI Entry Point */
 const isMain =
   process.argv[1] &&
-  import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
+  import.meta.url.endsWith(
+    process.argv[1].replace(/\\/g, "/").split("/").pop(),
+  );
 
 if (isMain) {
   const args = parseArgs(process.argv.slice(2));
@@ -546,7 +589,9 @@ if (isMain) {
     } else if (cmd === "verify") {
       const file = args._[1];
       if (!file) {
-        console.error("Usage: node scripts/backup.mjs verify <path-to-backup.json.gz> [--secret <key>]");
+        console.error(
+          "Usage: node scripts/backup.mjs verify <path-to-backup.json.gz> [--secret <key>]",
+        );
         process.exit(1);
       }
       await verifyBackupFile(file, args);
@@ -554,7 +599,9 @@ if (isMain) {
     } else if (cmd === "restore") {
       const file = args._[1];
       if (!file) {
-        console.error("Usage: node scripts/backup.mjs restore <path-to-backup.json.gz> [--secret <key>]");
+        console.error(
+          "Usage: node scripts/backup.mjs restore <path-to-backup.json.gz> [--secret <key>]",
+        );
         process.exit(1);
       }
       await restoreBackupFile(file, args);

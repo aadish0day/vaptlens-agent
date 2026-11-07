@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # Input
 
 Text input, by default the slicer's free-text search across hostnames, titles and CVE IDs.

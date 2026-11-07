@@ -1,6 +1,7 @@
 ---
 category: Filtering
 ---
+
 # Select
 
 Single-choice dropdown (listbox) with optional type-to-filter. Use `MultiSelect` for several values.
@@ -28,5 +29,15 @@ Single-choice dropdown (listbox) with optional type-to-filter. Use `MultiSelect`
 ## Example
 
 ```jsx
-<Select label="Owner" placeholder="Unassigned" filterable options={[{ value: 'srv', label: 'Server Team', description: '14 open' }, { value: 'app', label: 'Application Dev' }]} value={owner} onChange={setOwner} />
+<Select
+  label="Owner"
+  placeholder="Unassigned"
+  filterable
+  options={[
+    { value: "srv", label: "Server Team", description: "14 open" },
+    { value: "app", label: "Application Dev" },
+  ]}
+  value={owner}
+  onChange={setOwner}
+/>
 ```

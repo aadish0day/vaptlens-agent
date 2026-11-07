@@ -220,7 +220,11 @@ export function Upload(p) {
     });
   }
   var ok = files.filter(function (f) {
-    return !f.error && f.rows && (f.rows.length || (f.vex && f.vex.length) || f.tool || f.clean);
+    return (
+      !f.error &&
+      f.rows &&
+      (f.rows.length || (f.vex && f.vex.length) || f.tool || f.clean)
+    );
   });
   var vexAll = [].concat.apply(
     [],
@@ -322,7 +326,13 @@ export function Upload(p) {
     <V.Modal
       title="Upload scans"
       /* closing by backdrop/Esc/× with files staged asks first, so parsing and column mapping aren't lost by accident */
-      onCloseGuard={files.length ? "Discard " + files.length + " staged file(s) and their column mapping?" : null}
+      onCloseGuard={
+        files.length
+          ? "Discard " +
+            files.length +
+            " staged file(s) and their column mapping?"
+          : null
+      }
       subtitle="Drop one or many exports at once. Files are parsed in this tab; only the findings are saved to your VAPTLens server."
       onClose={p.onClose}
       width="760px"
@@ -354,7 +364,9 @@ export function Upload(p) {
                   : vexAll.length
                     ? "Apply " + vexAll.length + " VEX statements"
                     : ok.length
-                      ? "Import 0 findings from " + ok.length + (ok.length === 1 ? " file" : " files")
+                      ? "Import 0 findings from " +
+                        ok.length +
+                        (ok.length === 1 ? " file" : " files")
                       : "Nothing to import"}
               </V.Button>,
             ]

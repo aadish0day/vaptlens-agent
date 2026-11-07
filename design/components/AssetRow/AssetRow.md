@@ -1,6 +1,7 @@
 ---
 category: Data display
 ---
+
 # AssetRow
 
 One host in the Asset Inventory list: device type, OS, EOL, tier, owner team, open severity counts and risk score.

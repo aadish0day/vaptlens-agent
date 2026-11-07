@@ -243,8 +243,8 @@ export function Detail(p) {
     var t = note[0].trim();
     if (!t) return;
     var users = AUTH.directory.map(function (u) {
-        return u.username;
-      });
+      return u.username;
+    });
     var men = uniq(
       (t.match(/@([a-z0-9._-]{3,32})/gi) || [])
         .map(function (m) {

@@ -1,6 +1,7 @@
 ---
 category: Workflow
 ---
+
 # KanbanCard
 
 A finding card on the Remediation Board (To Do, In Progress, In Review, Remediated).

@@ -1,6 +1,7 @@
 ---
 category: Actions
 ---
+
 # Button
 
 Buttons for actions; `restricted` renders the RBAC-gated state instead of HTML `disabled`.

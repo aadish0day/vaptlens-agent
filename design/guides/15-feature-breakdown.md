@@ -9,7 +9,8 @@ VAPTLens is an enterprise-grade, zero-trust client-side VAPT (Vulnerability Asse
 ## 1. Data Ingestion, Scanner Presets & Normalization
 
 ### 1.1 Multi-Scanner Header Signature Auto-Detection
-*Source: `presets.ts`, `parseCsv.ts`*
+
+_Source: `presets.ts`, `parseCsv.ts`_
 
 The detection engine (`detectTool`) evaluates CSV header sets against signatures for 10 major industry scanners:
 
@@ -25,14 +26,16 @@ The detection engine (`detectTool`) evaluates CSV header sets against signatures
 10. **OWASP Dependency-Check**: Matched on Vulnerable Software, CVSSv2, CVSSv3, CWE, Notes, References.
 
 ### 1.2 Fuzzy Header Detection & Custom Column Mapper
-*Source: `ColumnMapper.tsx`, `presets.ts`*
+
+_Source: `ColumnMapper.tsx`, `presets.ts`_
 
 - **28-Token Fuzzy Matcher (`guessMapping`)**: When headers don't match a known preset, fuzzy token heuristics inspect headers for terms like host, ip, target, sev, risk, cvss, cve, alert, desc, sol, port, plugin, etc.
 - **Interactive Column Mapper Dialog**: Allows security engineers to map custom CSV columns to 12 canonical target fields (host, severity, cvss, name, url, cve, port, protocol, description, solution, pluginId, scanDate).
 - **User Preset Persistence**: Custom column mappings can be saved with user-defined names to localStorage (`vaptlens.mappings.v1`) and reused across future sessions with 1-click pill buttons.
 
 ### 1.3 Normalization Pipeline & Severity Derivation
-*Source: `presets.ts`, `aggregate.ts`*
+
+_Source: `presets.ts`, `aggregate.ts`_
 
 - **Universal 5-Level Severity Scale**: Normalizes diverse vendor scales into Critical, High, Medium, Low, and Info.
 - **Text & Numeric Mapping**: Maps labels like "crit", "moderate", "none" and numeric scales (5 → Critical, 4 → High, 3 → Medium, 1–2 → Low, < 1 → Info).
@@ -48,7 +51,8 @@ The detection engine (`detectTool`) evaluates CSV header sets against signatures
 ---
 
 ## 2. Core BI Aggregation Engine & Filtering Architecture
-*Source: `aggregate.ts`, `useDashboardStore.ts`*
+
+_Source: `aggregate.ts`, `useDashboardStore.ts`_
 
 The application features a custom multi-dimensional BI engine (`aggregate()`).
 
@@ -81,6 +85,7 @@ The application features a custom multi-dimensional BI engine (`aggregate()`).
 25. `publicExploit` (Public Exploit (PoC/Metasploit), No Public Exploit)
 
 ### 2.2 Aggregation Metrics (`computeMeasure`)
+
 - `count`: Total active vulnerability occurrences.
 - `avgCvss`: Mean CVSS score across matching findings.
 - `maxCvss`: Peak CVSS score in the group.
@@ -89,6 +94,7 @@ The application features a custom multi-dimensional BI engine (`aggregate()`).
 - **Fixed Metric Isolation**: Unless grouping explicitly by lifecycle, findings marked as Fixed are excluded to prevent resolved items from inflating active risk posture.
 
 ### 2.3 Cross-Filtering & Slicer Conjunction
+
 - **Bidirectional Cross-Filtering**: Clicking any chart bar, donut slice, treemap cell, scatter point, or host row instantly sets a global cross-filter that cascades across all other widgets and tables.
 - **Single-Select Replacement**: Clicking a new value on an existing field cleanly replaces it, preventing impossible Boolean intersections.
 - **Global Slicers (`SlicerPanel.tsx`)**: Free-text search, quick threat filters (CISA KEV, Ransomware, 0-Day, EOL, >6 Months), multi-select checkboxes for Severity, Tool, Host, Port, and scan date range presets (7 Days, 15 Days, 30 Weeks, 6 Months).
@@ -97,9 +103,11 @@ The application features a custom multi-dimensional BI engine (`aggregate()`).
 ---
 
 ## 3. Risk Scoring & Threat Intelligence Heuristics
-*Source: `risk.ts`, `aggregate.ts`*
+
+_Source: `risk.ts`, `aggregate.ts`_
 
 ### 3.1 Finding-Level Compounded Risk Formula
+
 Each vulnerability's risk score is computed dynamically via `findingRiskContribution()`:
 
 ```
@@ -109,6 +117,7 @@ Base Score = SEVERITY_WEIGHT[severity] + (CVSS ?? 0)
 (Base Weights: Critical = 10, High = 7, Medium = 5, Low = 3, Info = 1)
 
 Multipliers compound multiplicatively:
+
 - Exploitable: × 1.6
 - CISA KEV: × 1.5
 - Zero-Day: × 1.4
@@ -121,6 +130,7 @@ Multipliers compound multiplicatively:
 (A critical zero-day CISA KEV finding can reach a risk score of ≈ 193.54 vs. baseline 20.)
 
 ### 3.2 Host-Level Weighted Risk Score
+
 A host's cumulative risk score is the integer sum of active finding risk contributions:
 
 ```
@@ -128,6 +138,7 @@ HostRiskScore(h) = round( Σ f ∈ Active(h) findingRiskContribution(f) )
 ```
 
 ### 3.3 Threat Classification Heuristics
+
 - **Exploitability Engine (`computeExploitability`)**: Confidence scoring inspecting titles, descriptions, and solutions. Awards points for CVE existence (+2), CVSS ≥ 9.0 (+2), high-risk keywords like RCE, SQLi, deserialization, Metasploit, PoC (+2), and penalizes purely informational items (−2). Scores ≥ 3 classify as Exploitable.
 - **CISA KEV Detection**: Regex matching known weaponized campaigns (Log4Shell, EternalBlue, ProxyShell, Spring4Shell, MOVEit, CitrixBleed) or CVSS ≥ 9.0 + Exploitable.
 - **Ransomware Vectors**: Flags SMBv1, EternalBlue, unauthenticated RCE, default credentials, exposed RDP, and VPN vulnerabilities.
@@ -143,7 +154,8 @@ The top navigation bar provides access to 8 specialized operational views:
 `Dashboard` · `Asset Inventory` · `SLA & RACI` · `Prioritization Matrix` · `Remediation Board` · `Network Map` · `Re-Test Verification` · `Executive Report`
 
 ### Tab 1: Dashboard Canvas
-*Source: `DashboardCanvas.tsx`, `WidgetBuilder.tsx`, `TemplateGallery.tsx`*
+
+_Source: `DashboardCanvas.tsx`, `WidgetBuilder.tsx`, `TemplateGallery.tsx`_
 
 - **Draggable & Resizable Grid (react-grid-layout)**: 12-column freeform grid layout. Drag handles on headers, south-east resize handles, vertical compaction, layout persistence to localStorage (`vaptlens.layout.v1`). Auto-collapses to a single-column stack on mobile devices (< 768px).
 - **Top Breach Headlines Grid**: Fixed header row rendering TopCriticalBreachWidget (ranks top 10 exploitable breach risks with CISA KEV and Zero-day tags) and BreachBreakdownWidget (threat exposure meters).
@@ -165,7 +177,8 @@ The top navigation bar provides access to 8 specialized operational views:
   - TopCriticalBreachWidget & BreachBreakdownWidget: Active threat telemetry cards.
 
 ### Tab 2: Asset Inventory & Crown Jewels
-*Source: `AssetInventory.tsx`, `HostRiskLeaderboard.tsx`, `ExposureRegistry.tsx`*
+
+_Source: `AssetInventory.tsx`, `HostRiskLeaderboard.tsx`, `ExposureRegistry.tsx`_
 
 - **Automated Host Profiling**: Analyzes scan data to classify:
   - Asset Tiers: Tier 1 (Crown Jewel: ≥ 1 Critical finding, "prod" host, or database), Tier 2 (Production: ≥ 1 High finding), Tier 3 (Dev/Staging).
@@ -176,7 +189,8 @@ The top navigation bar provides access to 8 specialized operational views:
 - **Embedded Exposure Registry**: Catalog of End-of-Life (EOL) technologies and Zero-day exposures with affected host counts and critical totals.
 
 ### Tab 3: Governance, SLA & RACI Matrix
-*Source: `GovernanceSLA.tsx`, `raci.ts`, `TrendsDeep.tsx`*
+
+_Source: `GovernanceSLA.tsx`, `raci.ts`, `TrendsDeep.tsx`_
 
 - **SLA Threshold Engine**: Enforces corporate remediation timelines: Critical 14 Days · High 30 Days · Medium 90 Days · Low 180 Days · Info 360 Days.
 - **C.H.I. (Critical / High / Important) SLA Projection Table**: Summarizes active findings, breached count, at-risk count (≤ 7 days left), and average days remaining.
@@ -188,7 +202,8 @@ The top navigation bar provides access to 8 specialized operational views:
   - Multi-line chart tracking threat trajectories (CISA KEV, Zero-day, Ransomware, Exploitable).
 
 ### Tab 4: Prioritization Matrix
-*Source: `PrioritizationMatrix.tsx`*
+
+_Source: `PrioritizationMatrix.tsx`_
 
 - **2×2 Risk vs. Remediation Effort Grid**:
   - Effort Scorer (1.0 to 10.0): Evaluates fix complexity heuristics (e.g. registry tweaks/headers score Low Effort ≈ 2.0–3.0; OS migrations/re-architecting score High Effort ≈ 7.0–8.0).
@@ -200,14 +215,16 @@ The top navigation bar provides access to 8 specialized operational views:
 - **Interactive Triage Sidebar**: Selecting any quadrant filters the active triage queue, displays visual effort meters, and allows 1-click cross-filtering.
 
 ### Tab 5: Remediation Board (Kanban & Patch Pipeline)
-*Source: `RemediationBoard.tsx`*
+
+_Source: `RemediationBoard.tsx`_
 
 - **4-Column Kanban Workflow**: Columns for To Do, In Progress, In Review, and Remediated. Cards can be moved forward/backward via chevron buttons.
 - **5-Stage Enterprise Patch Pipeline**: Header progress tracker showing active counts across Unassigned → Assigned → In Progress → Pending Verification → Resolved.
 - **Governance Audit Trail Drawer**: Chronological log of team assignments, ticket creation events, and status transitions (stores up to 200 entries with ISO timestamps and user role tags).
 
 ### Tab 6: Subnet Network Topology Map
-*Source: `NetworkMap.tsx`*
+
+_Source: `NetworkMap.tsx`_
 
 - **Radial SVG Topology Graph**:
   - Central scanner engine core node (x: 320, y: 240).
@@ -218,7 +235,8 @@ The top navigation bar provides access to 8 specialized operational views:
 - **Node Intelligence Sidebar**: Clicking any host reveals its profile, device badge, finding counts, host filter toggle, and vulnerability list with clickable severity filters.
 
 ### Tab 7: Re-Test Verification & Differential Auditor
-*Source: `DeltaAnalysis.tsx`*
+
+_Source: `DeltaAnalysis.tsx`_
 
 - **Scan-to-Scan Differential Engine**: Select Baseline Scan A vs. Re-test Scan B to verify remediation efficacy.
 - **Finding Keying & Classification**: Matches on `${host}|${name.toLowerCase()}|${port}`:
@@ -230,10 +248,12 @@ The top navigation bar provides access to 8 specialized operational views:
   ```
   RiskDeltaPct = round( (Σ CVSS_B − Σ CVSS_A) / Σ CVSS_A × 100 ) %
   ```
+
 - **CSV Verification Export**: Generates and downloads RFC 4180-compliant audit CSV files (`vaptlens-retest-verification-*.csv`).
 
 ### Tab 8: Executive Report Builder & Exporters
-*Source: `ReportBuilder.tsx`, `exporter.ts`, `ExportMenu.tsx`*
+
+_Source: `ReportBuilder.tsx`, `exporter.ts`, `ExportMenu.tsx`_
 
 - **Executive Report Builder**: Interactive document editor with 3 themes (slate, navy, crimson) and 9 structured audit sections:
   1. Cover Page & Active Threat Index
@@ -255,7 +275,8 @@ The top navigation bar provides access to 8 specialized operational views:
 ## 5. Finding Table, Noise Grouping & Remediation Snippets
 
 ### 5.1 Interactive Vulnerability Table
-*Source: `VulnTable.tsx`*
+
+_Source: `VulnTable.tsx`_
 
 - **Multi-Column Sorting**: Sort by severity priority, host, lifecycle, title, CVSS, and tool.
 - **"Group Noise" Deduplication (`deduplicateFindings`)**: Collapses duplicate finding names across different URLs, tools, and ports into a consolidated row with an `{occurrenceCount}x merged` badge.
@@ -267,7 +288,8 @@ The top navigation bar provides access to 8 specialized operational views:
   - Inline remediation patch snippets.
 
 ### 5.2 Automated Remediation Snippets Engine
-*Source: `remediationSnippets.ts`*
+
+_Source: `remediationSnippets.ts`_
 
 Evaluates regex patterns on vulnerability titles to supply ready-to-deploy hardening configurations:
 
@@ -284,7 +306,8 @@ Evaluates regex patterns on vulnerability titles to supply ready-to-deploy harde
 ---
 
 ## 6. Role-Based Access Control (RBAC) & Governance
-*Source: `permissions.ts`, `RestrictedButton.tsx`*
+
+_Source: `permissions.ts`, `RestrictedButton.tsx`_
 
 VAPTLens simulates enterprise access control across 3 roles:
 

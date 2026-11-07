@@ -1,6 +1,7 @@
 ---
 category: Feedback
 ---
+
 # Banner
 
 An inline, persistent message at the top of a view or inside a card.

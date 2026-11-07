@@ -1,6 +1,7 @@
 ---
 category: Charts
 ---
+
 # Gauge
 
 Semicircle score gauge with coloured bands; shows the value and the band word.
