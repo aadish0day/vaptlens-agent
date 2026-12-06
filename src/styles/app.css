@@ -475,25 +475,24 @@ a {
   flex-direction: column;
 }
 .triage-row {
-  display: grid;
-  grid-template-columns: minmax(96px, auto) minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: nowrap;
   gap: var(--space-3);
   align-items: center;
+  min-width: 0;
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border);
 }
-.triage-row:has(> :nth-child(4)) {
-  grid-template-columns: minmax(96px, auto) minmax(0, 1fr) auto auto;
-}
 .triage-row > .vl-sev,
 .triage-row > .ssvc {
-  justify-self: start;
+  flex: 0 0 auto;
 }
 .triage-aside {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-3);
+  margin-left: auto;
   flex-shrink: 0;
 }
 .triage-aside .vl-effort {
@@ -502,6 +501,7 @@ a {
 }
 .triage-main {
   display: flex;
+  flex: 1 1 180px;
   flex-direction: column;
   gap: var(--space-0\.5);
   min-width: 0;
@@ -786,11 +786,12 @@ a {
   .settings-pop .vl-role {
     width: auto;
   }
-  .triage-row,
-  .triage-row:has(> :nth-child(4)) {
-    grid-template-columns: 1fr;
+  .triage-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
   .triage-aside {
+    margin-left: 0;
     justify-content: flex-start;
     flex-wrap: wrap;
   }

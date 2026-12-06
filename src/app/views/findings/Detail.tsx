@@ -153,12 +153,17 @@ export function Detail(p) {
     added?: string;
     ransom?: boolean;
   } | null {
+    var answered = 0;
     for (var i = 0; i < cveList.length; i++) {
       var cIntel = intelMap[cveList[i]];
-      if (cIntel && cIntel.kev && cIntel.kev.listed) {
-        return cIntel.kev;
+      if (cIntel && cIntel.kev && typeof cIntel.kev.listed === "boolean") {
+        answered++;
+        if (cIntel.kev.listed) return cIntel.kev;
       }
     }
+    /* if the server answered for every CVE, a negative is authoritative */
+    if (cveList.length && answered === cveList.length) return null;
+    /* otherwise fall back to the bundled KEV heuristic */
     if (f.kev) {
       return {
         listed: true,
@@ -1178,14 +1183,7 @@ export function Detail(p) {
 
                 {/* 4. CISA KEV */}
                 {(() => {
-                  var thisKev =
-                    activeIntel && activeIntel.kev
-                      ? activeIntel.kev.listed
-                        ? activeIntel.kev
-                        : null
-                      : cveList.length === 1
-                        ? kevInfo
-                        : null;
+                  var thisKev = kevInfo;
                   return (
                     <div
                       style={{
