@@ -7,14 +7,40 @@ import { addDays, applyFilters, jiraCsv } from "@/app/views/findings/utils";
 import { campaignStats } from "@/app/views/remediation/utils";
 import { TEAMS, days } from "@/lib/data";
 import { AS_OF, localDay } from "@/lib/engine";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import * as V from "@/ui";
 
 export function Campaigns(p) {
   var ctx = p.ctx,
     ed = useState(null),
-    ex = useState(null);
+    ex = useState(null),
+    err = useState<string | null>(null),
+    nameRef = useRef<HTMLInputElement | null>(null),
+    dueRef = useRef<HTMLInputElement | null>(null);
+  var matchingKeys = uniq(
+    applyFilters(ctx.active, ctx.filters, biCtx(ctx)).map(function (x) {
+      return x.key;
+    }),
+  );
   function save(c) {
+    if (!c.name || !c.name.trim()) {
+      err[1]("Campaign name is required.");
+      ctx.toast({ title: "Campaign name is required", tone: "danger" });
+      if (nameRef.current) nameRef.current.focus();
+      return;
+    }
+    if (!c.due || !String(c.due).trim()) {
+      err[1]("Due date is required.");
+      ctx.toast({ title: "Due date is required", tone: "danger" });
+      if (dueRef.current) dueRef.current.focus();
+      return;
+    }
+    if (!c.keys || !c.keys.length) {
+      err[1]("Add at least one finding before saving.");
+      ctx.toast({ title: "No findings in scope", tone: "danger" });
+      return;
+    }
+    err[1](null);
     ctx.setCampaigns(
       ctx.campaigns
         .filter(function (x) {
@@ -26,18 +52,13 @@ export function Campaigns(p) {
     ed[1](null);
   }
   function fromFilters() {
-    var f = ctx.filters,
-      rows = applyFilters(ctx.active, f, biCtx(ctx));
+    err[1](null);
     ed[1]({
       id: "c-" + Date.now().toString(36),
       name: "Campaign " + (ctx.campaigns.length + 1),
       owner: "SecOps",
       due: addDays(localDay(), 30),
-      keys: uniq(
-        rows.map(function (x) {
-          return x.key;
-        }),
-      ),
+      keys: matchingKeys,
       createdAt: nowIso(),
       createdBy: ctx.me.username,
       source: "dashboard filters",
@@ -53,7 +74,7 @@ export function Campaigns(p) {
           restrictedReason={RO_REASON}
           onClick={fromFilters}
         >
-          New from dashboard filters
+          {"New from dashboard filters (" + matchingKeys.length + ")"}
         </V.Button>
         <span className="up-help">
           Or create one from Top fixes or an attack-path choke point.
@@ -65,8 +86,13 @@ export function Campaigns(p) {
             <Field
               label="Name"
               input={{
+                ref: nameRef,
+                required: true,
                 value: ed[0].name,
+                "aria-invalid": !ed[0].name.trim() ? "true" : undefined,
+                "aria-describedby": err[0] ? "camp-form-err" : undefined,
                 onChange: function (e) {
+                  if (err[0]) err[1](null);
                   ed[1](
                     Object.assign({}, ed[0], {
                       name: e.target.value,
@@ -100,9 +126,14 @@ export function Campaigns(p) {
             <Field
               label="Due"
               input={{
+                ref: dueRef,
                 type: "date",
-                value: ed[0].due,
+                required: true,
+                value: ed[0].due || "",
+                "aria-invalid": !(ed[0].due || "").trim() ? "true" : undefined,
+                "aria-describedby": err[0] ? "camp-form-err" : undefined,
                 onChange: function (e) {
+                  if (err[0]) err[1](null);
                   ed[1](
                     Object.assign({}, ed[0], {
                       due: e.target.value,
@@ -115,10 +146,16 @@ export function Campaigns(p) {
               {ed[0].keys.length + " findings in scope"}
             </p>
           </div>
+          {err[0] || !(ed[0].due || "").trim() ? (
+            <p id="camp-form-err" className="up-help" role="alert">
+              {err[0] || "Due date is required."}
+            </p>
+          ) : null}
           <div className="row-wrap">
             <V.Button
               size="sm"
               onClick={function () {
+                err[1](null);
                 ed[1](null);
               }}
             >
@@ -127,7 +164,6 @@ export function Campaigns(p) {
             <V.Button
               size="sm"
               variant="primary"
-              disabled={!ed[0].name.trim() || !ed[0].keys.length}
               onClick={function () {
                 save(ed[0]);
               }}
@@ -173,8 +209,20 @@ export function Campaigns(p) {
                     <span className="camp-pct">{s.pct + "%"}</span>
                     {s.overdue ? (
                       <V.SlaPill status="breached" days={days(c.due, AS_OF)} />
-                    ) : s.pct === 100 || !s.open.length ? (
-                      <V.DiffBadge kind="fixed" label="Complete" />
+                    ) : s.pct === 100 ? (
+                      s.claimed > 0 ? (
+                        <V.DiffBadge
+                          kind="persistent"
+                          label="Awaiting re-scan"
+                        />
+                      ) : (
+                        <V.DiffBadge kind="fixed" label="Complete" />
+                      )
+                    ) : !s.open.length ? (
+                      <V.DiffBadge
+                        kind="accepted"
+                        label={s.excepted ? "Excepted" : "No open findings"}
+                      />
                     ) : (
                       <V.SlaPill
                         status={
@@ -233,6 +281,7 @@ export function Campaigns(p) {
                         type="button"
                         className="up-edit"
                         onClick={function () {
+                          err[1](null);
                           ed[1](Object.assign({}, c));
                         }}
                       >
@@ -244,7 +293,11 @@ export function Campaigns(p) {
                         type="button"
                         className="up-edit"
                         onClick={function () {
-                          var prev = ctx.campaigns;
+                          if (ed[0] && ed[0].id === c.id) {
+                            ed[1](null);
+                            err[1](null);
+                          }
+                          if (ex[0] === c.id) ex[1](null);
                           ctx.setCampaigns(
                             ctx.campaigns.filter(function (x) {
                               return x.id !== c.id;
@@ -263,7 +316,11 @@ export function Campaigns(p) {
                     )}
                     <span className="up-help">
                       {s.done +
-                        " verified fixed · " +
+                        " verified fixed" +
+                        (s.claimed
+                          ? " · " + s.claimed + " awaiting re-scan"
+                          : "") +
+                        " · " +
                         s.open.length +
                         " open" +
                         (s.excepted ? " · " + s.excepted + " excepted" : "") +
@@ -350,11 +407,6 @@ export function Campaigns(p) {
                                     ctx.dropToast(tidA);
                                   },
                                 },
-                              });
-                              return;
-                              ctx.toast({
-                                title:
-                                  add.length + " findings added to " + c.name,
                               });
                             }}
                           >

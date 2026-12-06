@@ -10,8 +10,9 @@ import {
   parseScanText,
   rowsFromTable,
 } from "@/lib/parsers";
-import { readFileText } from "@/lib/store";
-import React, { useEffect, useRef, useState } from "react";
+import { deduplicateFindings, redactFindings } from "@/lib/redaction";
+import { SCANS, TRIAGE, readFileText } from "@/lib/store";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as V from "@/ui";
 
 /* a scan can't be from the future: a misparsed or skewed date would age every finding (tomorrow allowed for time zones) */
@@ -27,7 +28,19 @@ export function Upload(p) {
     inp = useRef(null),
     md = useState("New scan batch");
   var dt = useState(null),
-    full = useState(false);
+    full = useState(false),
+    pv = useState(false),
+    srv = useState<{
+      busy: boolean;
+      scanId?: string;
+      msg?: string;
+      err?: string;
+    }>({
+      busy: false,
+    }),
+    trg = useState<{ busy: boolean; msg?: string; err?: string }>({
+      busy: false,
+    });
   var ps = useState(function () {
       try {
         return JSON.parse(localStorage.getItem("vaptlens.mappings.v1") || "[]");
@@ -248,6 +261,37 @@ export function Upload(p) {
   var total = ok.reduce(function (t, f) {
     return t + f.rows.length;
   }, 0);
+  var allStagedRows = useMemo(
+    function () {
+      var rows = [];
+      ok.forEach(function (f) {
+        rows = rows.concat(f.rows || []);
+      });
+      return rows;
+    },
+    [files],
+  );
+  var dedup = useMemo(
+    function () {
+      return allStagedRows.length
+        ? deduplicateFindings(allStagedRows)
+        : { unique: [], duplicates: [] as any[], total: 0 };
+    },
+    [allStagedRows],
+  );
+  var redacted = useMemo(
+    function () {
+      return dedup.unique.length
+        ? redactFindings(dedup.unique)
+        : {
+            findings: [],
+            stats: { total: 0, hosts: 0, ips: 0, emails: 0, users: 0 },
+            map: {},
+            reverseMap: {},
+          };
+    },
+    [dedup],
+  );
   var today = localDay();
   var detected =
     ok
@@ -316,6 +360,24 @@ export function Upload(p) {
       vexAll,
       aliasAll,
     );
+  }
+  function exportRedactedJson() {
+    var payload = {
+      generatedAt: new Date().toISOString(),
+      stats: redacted.stats,
+      findings: redacted.findings,
+    };
+    var blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "vaptlens-redacted-" + scanDate + ".json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   }
   function kb(n) {
     return n > 1048576
@@ -620,6 +682,151 @@ export function Upload(p) {
             })}
           </div>
           {busy[0] ? <V.Skeleton variant="rows" rows={1} /> : null}
+          {total ? (
+            <div className="up-mode">
+              <span className="vl-label">
+                Module 1 Normalization &amp; Privacy
+              </span>
+              <div className="up-help">
+                {total +
+                  " normalized findings · " +
+                  dedup.unique.length +
+                  " unique (" +
+                  dedup.duplicates.length +
+                  " duplicates across scans)"}
+              </div>
+              <div className="up-help">
+                {"Privacy redaction ready: " +
+                  redacted.stats.hosts +
+                  " hosts, " +
+                  redacted.stats.ips +
+                  " IPs, " +
+                  redacted.stats.emails +
+                  " emails, " +
+                  redacted.stats.users +
+                  " users masked with stable pseudonyms (e.g. HOST-XXXX)."}
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+                <V.Button
+                  size="sm"
+                  onClick={function () {
+                    pv[1](function (v) {
+                      return !v;
+                    });
+                  }}
+                >
+                  {pv[0] ? "Hide preview" : "Preview redacted"}
+                </V.Button>
+                <V.Button size="sm" onClick={exportRedactedJson}>
+                  Export redacted JSON
+                </V.Button>
+                <V.Button
+                  size="sm"
+                  disabled={srv[0].busy || !redacted.findings.length}
+                  onClick={function () {
+                    var tools = uniq(
+                      ok.map(function (f) {
+                        return f.tool;
+                      }),
+                    );
+                    srv[1]({ busy: true });
+                    SCANS.upload({
+                      scanner: tools.join(" + ") || "Custom",
+                      label: "Scan " + scanDate,
+                      scanDate: scanDate,
+                      duplicateCount: dedup.duplicates.length,
+                      redactionStats: redacted.stats,
+                      findings: redacted.findings,
+                    })
+                      .then(function (res) {
+                        srv[1]({
+                          busy: false,
+                          scanId: res.scanId,
+                          msg:
+                            "Uploaded " +
+                            res.findingCount +
+                            " redacted findings (scan " +
+                            res.scanId.slice(0, 8) +
+                            ").",
+                        });
+                      })
+                      .catch(function (e) {
+                        srv[1]({
+                          busy: false,
+                          err:
+                            (e && e.message) ||
+                            "Failed to upload redacted findings.",
+                        });
+                      });
+                  }}
+                >
+                  {srv[0].busy ? "Sending…" : "Send redacted to server"}
+                </V.Button>
+                {srv[0].scanId ? (
+                  <V.Button
+                    size="sm"
+                    variant="primary"
+                    disabled={trg[0].busy}
+                    onClick={function () {
+                      trg[1]({ busy: true });
+                      TRIAGE.run({ scanId: srv[0].scanId })
+                        .then(function (res) {
+                          var rev = res.needsReviewCount || 0;
+                          var ver = (res.completedCount || 0) - rev;
+                          trg[1]({
+                            busy: false,
+                            msg:
+                              "AI Triage complete (run " +
+                              String(res.runId || "").slice(0, 8) +
+                              "): " +
+                              ver +
+                              " verified, " +
+                              rev +
+                              " needs human review.",
+                          });
+                        })
+                        .catch(function (e) {
+                          trg[1]({
+                            busy: false,
+                            err: (e && e.message) || "AI Triage failed.",
+                          });
+                        });
+                    }}
+                  >
+                    {trg[0].busy ? "Triaging…" : "Run AI Triage"}
+                  </V.Button>
+                ) : null}
+              </div>
+              {srv[0].msg ? (
+                <div className="up-help">{srv[0].msg}</div>
+              ) : srv[0].err ? (
+                <div className="up-err">{srv[0].err}</div>
+              ) : null}
+              {trg[0].msg ? (
+                <div className="up-help">{trg[0].msg}</div>
+              ) : trg[0].err ? (
+                <div className="up-err">{trg[0].err}</div>
+              ) : null}
+              {pv[0] ? (
+                <pre
+                  style={{
+                    maxHeight: 220,
+                    overflow: "auto",
+                    fontFamily: "var(--font-mono, monospace)",
+                    fontSize: 11,
+                    lineHeight: 1.45,
+                    padding: 10,
+                    marginTop: 6,
+                    borderRadius: 6,
+                    border: "1px solid var(--border, rgba(128,128,128,0.25))",
+                    background: "var(--bg-subtle, rgba(0,0,0,0.04))",
+                  }}
+                >
+                  {JSON.stringify(redacted.findings.slice(0, 3), null, 2)}
+                </pre>
+              ) : null}
+            </div>
+          ) : null}
           {total ? (
             <div className="up-mode up-when">
               <label className="wb-field">

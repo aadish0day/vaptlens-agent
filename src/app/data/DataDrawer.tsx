@@ -9,7 +9,10 @@ import {
   runSelfTests,
 } from "@/lib/engine";
 import {
+  INTEL,
+  IntelStatus,
   WS,
+  api,
   exportWorkspace,
   importWorkspace,
   readFileText,
@@ -25,9 +28,80 @@ export function DataDrawer(p) {
     fin = useRef(null),
     fk = useRef(null),
     fe = useRef(null),
+    fex = useRef<HTMLInputElement>(null),
     fr = useRef(null);
   var ib = useState(""),
-    st = useState(null);
+    st = useState(null),
+    intelSt = useState<IntelStatus | null>(null),
+    intelSyncing = useState<string | null>(null);
+
+  function refreshIntelStatus() {
+    INTEL.status()
+      .then(function (st) {
+        intelSt[1](st);
+      })
+      .catch(function () {});
+  }
+
+  useEffect(
+    function () {
+      if (tb[0] === "Threat intel") refreshIntelStatus();
+    },
+    [tb[0]],
+  );
+
+  function syncFeed(feed?: string) {
+    intelSyncing[1](feed || "all");
+    INTEL.sync(feed)
+      .then(function (res) {
+        p.toast({
+          title: feed ? "Syncing " + feed.toUpperCase() : "Syncing all feeds",
+          message:
+            res.message ||
+            "Threat intelligence feeds are synchronizing in the background.",
+          tone: "info",
+        });
+        setTimeout(refreshIntelStatus, 2000);
+      })
+      .catch(function (e) {
+        p.toast({
+          title: "Sync failed",
+          message: e.message,
+          tone: "danger",
+        });
+      })
+      .finally(function () {
+        intelSyncing[1](null);
+      });
+  }
+
+  function importExploitDb(file: File) {
+    if (!file) return;
+    ib[1]("Reading " + file.name + "…");
+    readFileText(file)
+      .then(function (t) {
+        return api("/api/intel/sync", {
+          method: "POST",
+          body: { feed: "exploitdb", fileContent: t, data: t },
+        });
+      })
+      .then(function () {
+        ib[1]("");
+        p.toast({
+          title: "Exploit-DB CSV loaded",
+          message: "Local Exploit-DB database updated.",
+        });
+        refreshIntelStatus();
+      })
+      .catch(function (e) {
+        ib[1]("");
+        p.toast({
+          title: "Couldn't load " + file.name,
+          message: e.message,
+          tone: "danger",
+        });
+      });
+  }
   function importFeed(kind, file) {
     if (!file) return;
     ib[1]("Reading " + file.name + "…");
@@ -540,38 +614,91 @@ export function DataDrawer(p) {
         ) : null}
         {sec === "Threat intel" ? (
           <div className="stack">
-            <p className="up-help">
-              Download the feeds yourself and drop them here. They're parsed in
-              this browser and cached here; VAPTLens never fetches anything from
-              the internet. Every finding is re-scored when a feed loads.
-            </p>
+            <div
+              className="row-wrap"
+              style={{
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+              }}
+            >
+              <p className="up-help" style={{ margin: 0, flex: 1 }}>
+                Local vulnerability intelligence pipeline: CISA KEV, FIRST EPSS,
+                Exploit-DB, and NVD local cache. Automatic on-demand
+                synchronization with offline file drop fallbacks.
+              </p>
+              <V.Button
+                size="sm"
+                variant="primary"
+                icon="refresh-cw"
+                restricted={p.readOnly}
+                restrictedReason={RO_REASON}
+                disabled={intelSyncing[0] !== null}
+                onClick={function () {
+                  syncFeed();
+                }}
+              >
+                {intelSyncing[0] === "all"
+                  ? "Syncing all feeds…"
+                  : "Sync All Feeds"}
+              </V.Button>
+            </div>
             <div className="intel">
+              {/* CISA KEV */}
               <div className="intel-row">
                 <div className="up-main">
                   <span className="up-name">
-                    CISA Known Exploited Vulnerabilities
+                    CISA Known Exploited Vulnerabilities (KEV)
                   </span>
                   <span className="up-meta">
-                    {p.intel.kevCount
-                      ? p.intel.kevCount +
-                        " CVEs · catalog " +
-                        p.intel.kevVersion +
-                        " · loaded " +
-                        fmtTime(p.intel.kevLoaded)
-                      : "Using the bundled list (~45 CVEs). Load known_exploited_vulnerabilities.json from cisa.gov for the full catalog."}
+                    {(() => {
+                      var ist = intelSt[0];
+                      var kevCount =
+                        (ist && ist.kev && ist.kev.count) || p.intel.kevCount || 0;
+                      var kevVersion =
+                        (ist && ist.kev && ist.kev.version) ||
+                        p.intel.kevVersion ||
+                        "";
+                      var kevDate =
+                        (ist && ist.kev && ist.kev.updated_at) ||
+                        p.intel.kevLoaded ||
+                        "";
+                      return kevCount
+                        ? kevCount.toLocaleString() +
+                            " CVEs" +
+                            (kevVersion ? " · catalog " + kevVersion : "") +
+                            " · last synced " +
+                            (kevDate ? fmtTime(kevDate) : "bundled")
+                        : "Using bundled list (~45 CVEs). Sync online or load JSON for full catalog.";
+                    })()}
                   </span>
                 </div>
-                <V.Button
-                  size="sm"
-                  icon="upload"
-                  restricted={p.readOnly}
-                  restrictedReason={RO_REASON}
-                  onClick={function () {
-                    fk.current.click();
-                  }}
-                >
-                  Load KEV JSON
-                </V.Button>
+                <div className="row-wrap">
+                  <V.Button
+                    size="sm"
+                    variant="secondary"
+                    icon="refresh-cw"
+                    restricted={p.readOnly}
+                    restrictedReason={RO_REASON}
+                    disabled={intelSyncing[0] !== null}
+                    onClick={function () {
+                      syncFeed("kev");
+                    }}
+                  >
+                    {intelSyncing[0] === "kev" ? "Syncing…" : "Sync KEV"}
+                  </V.Button>
+                  <V.Button
+                    size="sm"
+                    icon="upload"
+                    restricted={p.readOnly}
+                    restrictedReason={RO_REASON}
+                    onClick={function () {
+                      if (fk.current) fk.current.click();
+                    }}
+                  >
+                    Load KEV JSON
+                  </V.Button>
+                </div>
                 <input
                   ref={fk}
                   type="file"
@@ -583,31 +710,57 @@ export function DataDrawer(p) {
                   }}
                 />
               </div>
+
+              {/* FIRST EPSS */}
               <div className="intel-row">
                 <div className="up-main">
-                  <span className="up-name">FIRST EPSS scores</span>
+                  <span className="up-name">FIRST EPSS Scores</span>
                   <span className="up-meta">
-                    {p.intel.epssCount
-                      ? p.intel.epssCount.toLocaleString() +
-                        " CVEs · scored " +
-                        p.intel.epssDate +
-                        (p.intel.epssModel
-                          ? " · model " + p.intel.epssModel
-                          : "")
-                      : "Not loaded. Get epss_scores-current.csv.gz from first.org/epss/data (.gz is fine)."}
+                    {(() => {
+                      var ist = intelSt[0];
+                      var epssCount =
+                        (ist && ist.epss && ist.epss.count) ||
+                        p.intel.epssCount ||
+                        0;
+                      var epssDate =
+                        (ist && ist.epss && ist.epss.updated_at) ||
+                        p.intel.epssLoaded ||
+                        p.intel.epssDate ||
+                        "";
+                      return epssCount
+                        ? epssCount.toLocaleString() +
+                            " CVEs scored · last synced " +
+                            (epssDate ? fmtTime(epssDate) : "—")
+                        : "Not loaded. Sync online or load epss_scores-current.csv.gz.";
+                    })()}
                   </span>
                 </div>
-                <V.Button
-                  size="sm"
-                  icon="upload"
-                  restricted={p.readOnly}
-                  restrictedReason={RO_REASON}
-                  onClick={function () {
-                    fe.current.click();
-                  }}
-                >
-                  Load EPSS CSV
-                </V.Button>
+                <div className="row-wrap">
+                  <V.Button
+                    size="sm"
+                    variant="secondary"
+                    icon="refresh-cw"
+                    restricted={p.readOnly}
+                    restrictedReason={RO_REASON}
+                    disabled={intelSyncing[0] !== null}
+                    onClick={function () {
+                      syncFeed("epss");
+                    }}
+                  >
+                    {intelSyncing[0] === "epss" ? "Syncing…" : "Sync EPSS"}
+                  </V.Button>
+                  <V.Button
+                    size="sm"
+                    icon="upload"
+                    restricted={p.readOnly}
+                    restrictedReason={RO_REASON}
+                    onClick={function () {
+                      if (fe.current) fe.current.click();
+                    }}
+                  >
+                    Load EPSS CSV
+                  </V.Button>
+                </div>
                 <input
                   ref={fe}
                   type="file"
@@ -618,6 +771,198 @@ export function DataDrawer(p) {
                     e.target.value = "";
                   }}
                 />
+              </div>
+
+              {/* Exploit-DB */}
+              <div className="intel-row">
+                <div className="up-main">
+                  <span className="up-name">Exploit-DB Mapping</span>
+                  <span className="up-meta">
+                    {(() => {
+                      var ist = intelSt[0];
+                      var edbCount =
+                        (ist && ist.exploitdb && ist.exploitdb.count) || 0;
+                      var edbDate =
+                        (ist && ist.exploitdb && ist.exploitdb.updated_at) ||
+                        "";
+                      return edbCount
+                        ? edbCount.toLocaleString() +
+                            " exploits indexed · last synced " +
+                            (edbDate ? fmtTime(edbDate) : "pre-seeded")
+                        : "Pre-seeded with bundled mappings. Sync online or load files_exploits.csv.";
+                    })()}
+                  </span>
+                </div>
+                <div className="row-wrap">
+                  <V.Button
+                    size="sm"
+                    variant="secondary"
+                    icon="refresh-cw"
+                    restricted={p.readOnly}
+                    restrictedReason={RO_REASON}
+                    disabled={intelSyncing[0] !== null}
+                    onClick={function () {
+                      syncFeed("exploitdb");
+                    }}
+                  >
+                    {intelSyncing[0] === "exploitdb"
+                      ? "Syncing…"
+                      : "Sync Exploit-DB"}
+                  </V.Button>
+                  <V.Button
+                    size="sm"
+                    icon="upload"
+                    restricted={p.readOnly}
+                    restrictedReason={RO_REASON}
+                    onClick={function () {
+                      if (fex.current) fex.current.click();
+                    }}
+                  >
+                    Load Exploit-DB CSV
+                  </V.Button>
+                </div>
+                <input
+                  ref={fex}
+                  type="file"
+                  accept=".csv,text/csv"
+                  hidden={true}
+                  onChange={function (e) {
+                    if (e.target.files && e.target.files[0]) {
+                      importExploitDb(e.target.files[0]);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+              </div>
+
+              {/* NIST NVD */}
+              <div className="intel-row">
+                <div className="up-main">
+                  <span className="up-name">NIST NVD (National Vulnerability Database)</span>
+                  <span className="up-meta">
+                    {(() => {
+                      var ist = intelSt[0];
+                      var count =
+                        (ist &&
+                          ((ist.nvd && ist.nvd.count) ??
+                            (ist.cveCache && ist.cveCache.count))) ||
+                        0;
+                      var status =
+                        (ist && ist.nvd && ist.nvd.status) || "Local cache active";
+                      return (
+                        count.toLocaleString() +
+                        " CVEs cached locally · Status: " +
+                        status +
+                        " · on-demand NIST 2.0 API cache with CVSS & CWE enrichment"
+                      );
+                    })()}
+                  </span>
+                </div>
+                <div className="row-wrap">
+                  <V.Button
+                    size="sm"
+                    variant="secondary"
+                    icon="refresh-cw"
+                    disabled={intelSyncing[0] !== null}
+                    onClick={function () {
+                      syncFeed("nvd");
+                    }}
+                  >
+                    {intelSyncing[0] === "nvd" ? "Syncing…" : "Sync NVD"}
+                  </V.Button>
+                  <a
+                    className="vl-btn vl-btn-ghost vl-btn-sm"
+                    href="https://nvd.nist.gov/"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ textDecoration: "none" }}
+                  >
+                    Open NVD ↗
+                  </a>
+                </div>
+              </div>
+
+              {/* MITRE CVE */}
+              <div className="intel-row">
+                <div className="up-main">
+                  <span className="up-name">MITRE CVE (Canonical Vulnerability Records)</span>
+                  <span className="up-meta">
+                    {(() => {
+                      var ist = intelSt[0];
+                      var status =
+                        (ist && ist.mitre && ist.mitre.status) ||
+                        "Upstream Canonical (Active)";
+                      return (
+                        "Canonical vulnerability naming system · Status: " +
+                        status +
+                        " · Official CVE Numbering Authority (CNA) registry"
+                      );
+                    })()}
+                  </span>
+                </div>
+                <div className="row-wrap">
+                  <V.Button
+                    size="sm"
+                    variant="secondary"
+                    icon="refresh-cw"
+                    disabled={intelSyncing[0] !== null}
+                    onClick={function () {
+                      syncFeed("mitre");
+                    }}
+                  >
+                    {intelSyncing[0] === "mitre" ? "Checking…" : "Lookup MITRE"}
+                  </V.Button>
+                  <a
+                    className="vl-btn vl-btn-ghost vl-btn-sm"
+                    href="https://cve.mitre.org/"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ textDecoration: "none" }}
+                  >
+                    Open MITRE ↗
+                  </a>
+                </div>
+              </div>
+
+              {/* Google OSV.dev */}
+              <div className="intel-row">
+                <div className="up-main">
+                  <span className="up-name">Google OSV.dev (Open Source Vulnerabilities)</span>
+                  <span className="up-meta">
+                    {(() => {
+                      var ist = intelSt[0];
+                      var status =
+                        (ist && ist.osv && ist.osv.status) || "Live & Operational";
+                      return (
+                        "Distributed open-source vulnerability database · Real-time API query status: " +
+                        status +
+                        " (npm, PyPI, Go, Maven, Rust, Linux)"
+                      );
+                    })()}
+                  </span>
+                </div>
+                <div className="row-wrap">
+                  <V.Button
+                    size="sm"
+                    variant="secondary"
+                    icon="refresh-cw"
+                    disabled={intelSyncing[0] !== null}
+                    onClick={function () {
+                      syncFeed("osv");
+                    }}
+                  >
+                    {intelSyncing[0] === "osv" ? "Checking…" : "Check OSV.dev"}
+                  </V.Button>
+                  <a
+                    className="vl-btn vl-btn-ghost vl-btn-sm"
+                    href="https://osv.dev/"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ textDecoration: "none" }}
+                  >
+                    Open OSV.dev ↗
+                  </a>
+                </div>
               </div>
             </div>
             <div className="intel">

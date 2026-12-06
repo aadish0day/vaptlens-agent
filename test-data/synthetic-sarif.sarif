@@ -6,14 +6,17 @@
       "tool": {
         "driver": {
           "name": "CodeQL",
+          "version": "2.16.0",
+          "informationUri": "https://codeql.github.com",
           "rules": [
             {
               "id": "js/sql-injection",
               "properties": {
-                "security-severity": "9.3",
-                "cwe": ["CWE-89"]
+                "security-severity": "9.8",
+                "cwe": ["CWE-89"],
+                "tags": ["security", "external/cwe/cwe-89", "CVE-2015-3306"]
               },
-              "shortDescription": { "text": "Database query built from user-controlled sources" }
+              "shortDescription": { "text": "Database query built from user-controlled sources (SQL injection to Shell)" }
             },
             {
               "id": "js/informational-audit-metric",
@@ -29,12 +32,12 @@
         {
           "ruleId": "js/sql-injection",
           "level": "error",
-          "message": { "text": "Untrusted input reaches SQL query." },
+          "message": { "text": "Untrusted input reaches SQL query allowing remote database extraction and shell upload." },
           "locations": [
             {
               "physicalLocation": {
-                "artifactLocation": { "uri": "server/db.js" },
-                "region": { "startLine": 45 }
+                "artifactLocation": { "uri": "backend/orders.php" },
+                "region": { "startLine": 45, "startColumn": 12 }
               }
             }
           ]
@@ -47,7 +50,7 @@
             {
               "physicalLocation": {
                 "artifactLocation": { "uri": "server/metric.js" },
-                "region": { "startLine": 12 }
+                "region": { "startLine": 12, "startColumn": 1 }
               }
             }
           ]

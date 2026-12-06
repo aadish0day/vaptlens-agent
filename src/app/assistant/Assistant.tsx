@@ -1,5 +1,5 @@
 import { Md } from "@/app/assistant/Md";
-import { sampleNs } from "@/app/assistant/utils";
+import { formatAssistantMode, sampleNs } from "@/app/assistant/utils";
 import { SEV_LABEL, uniq } from "@/app/lib/common";
 import { SEV } from "@/lib/data";
 import { AS_OF, canonHost, reEsc, threatIndex } from "@/lib/engine";
@@ -9,6 +9,7 @@ import * as V from "@/ui";
 export function Assistant(p) {
   var ctx = p.ctx,
     ns = useState(undefined),
+    activeMeta = useState(null),
     mask = useState(true),
     turns = useState([]),
     box = useState(""),
@@ -18,10 +19,13 @@ export function Assistant(p) {
     ctl = useRef(null);
   useEffect(function () {
     sampleNs().then(function (s) {
+      var meta = s && s.meta ? s.meta : null;
+      activeMeta[1](meta);
       ns[1](
         s
           ? {
               fn: s,
+              meta: meta,
             }
           : null,
       );
@@ -278,6 +282,7 @@ export function Assistant(p) {
     ns[0]
       .fn(msgs, {
         cache: false,
+        mask: mask[0],
         signal: ctl.current.signal,
         onText: function (u) {
           live[1](u.text);
@@ -285,6 +290,15 @@ export function Assistant(p) {
       })
       .then(
         function (r) {
+          if (r && (r.provider || r.mode)) {
+            activeMeta[1](
+              Object.assign({}, activeMeta[0] || {}, {
+                provider: r.provider || (activeMeta[0] && activeMeta[0].provider),
+                model: r.model !== undefined ? r.model : activeMeta[0] && activeMeta[0].model,
+                mode: r.mode || r.provider || (activeMeta[0] && activeMeta[0].mode),
+              }),
+            );
+          }
           turns[1](
             nt.concat([
               {
@@ -297,9 +311,15 @@ export function Assistant(p) {
           );
           live[1]("");
           busy[1](false);
+          var who =
+            (r && r.provider) ||
+            (activeMeta[0] && activeMeta[0].provider) ||
+            "assistant";
           ctx.log(
             "ASSISTANT",
-            "Asked Claude: " +
+            "Asked AI (" +
+              who +
+              "): " +
               q2.slice(0, 80) +
               (mask[0] ? " (hosts masked)" : " (hosts sent)"),
           );
@@ -329,6 +349,8 @@ export function Assistant(p) {
             ns[1](null);
             return;
           }
+          var isClaudeAi =
+            activeMeta[0] && activeMeta[0].source === "claude.ai";
           err[1](
             {
               rate_limited:
@@ -336,9 +358,13 @@ export function Assistant(p) {
               prompt_too_large:
                 "The data was too large to send. Filter the dashboard and try again.",
               refused:
-                "Claude declined that request. Try asking it differently.",
-              session_expired: "Sign in to claude.ai again, then retry.",
-            }[e.code] || "Something went wrong reaching Claude. Try again.",
+                "The AI provider declined that request. Try asking it differently.",
+              session_expired: isClaudeAi
+                ? "Sign in to claude.ai again, then retry."
+                : "Your session expired. Sign in again, then retry.",
+            }[e.code] ||
+              (e && e.message) ||
+              "Something went wrong reaching the AI Assistant. Try again.",
           );
         },
       );
@@ -436,9 +462,8 @@ export function Assistant(p) {
       {ns[0] === undefined ? (
         <V.Skeleton variant="rows" rows={2} />
       ) : ns[0] === null ? (
-        <V.Banner tone="info" title="AI Assistant isn't available in this view">
-          Open VAPTLens Agent inside claude.ai or configure an LLM key.
-          Everything else works without it.
+        <V.Banner tone="info" title="AI Assistant is currently unavailable">
+          Connect to the VAPTLens server (with Ollama or an LLM API key configured) to use the interactive assistant. Everything else works without it.
         </V.Banner>
       ) : (
         <div className="stack ask">
@@ -446,7 +471,10 @@ export function Assistant(p) {
             {"Findings and attack paths are processed securely with privacy-preserving redaction. " +
               (mask[0]
                 ? "Hostnames and IPs are replaced with HOST-n and restored in the answer."
-                : "Hostnames and IPs will be sent as-is.")}
+                : "Hostnames and IPs will be sent as-is.") +
+              (activeMeta[0]
+                ? " Active engine: " + formatAssistantMode(activeMeta[0]) + "."
+                : "")}
           </V.Banner>
           <V.Toggle
             label={"Mask hostnames & IPs"}

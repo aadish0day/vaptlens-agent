@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { cx } from "@/ui/core";
 import { motion } from "motion/react";
 import { GLIDE, NONE, useReduced } from "@/ui/motion";
@@ -10,41 +10,56 @@ export function Tabs(props) {
   var val = props.value != null ? props.value : st[0];
   var reduced = useReduced();
   var layoutId = React.useId();
+  var btnRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   function select(lbl) {
     st[1](lbl);
     if (props.onChange) props.onChange(lbl);
   }
 
+  function focusTab(idx) {
+    var t = tabs[idx];
+    if (!t) return;
+    select(t.label);
+    var btn = btnRefs.current[idx];
+    if (btn) btn.focus();
+  }
+
   function onKeyDown(e) {
     var curIdx = tabs.findIndex(function (t) {
       return t.label === val;
     });
-    if (curIdx < 0) return;
+    if (curIdx < 0 || !tabs.length) return;
     if (e.key === "ArrowRight") {
       e.preventDefault();
-      var next = tabs[(curIdx + 1) % tabs.length];
-      if (next) select(next.label);
+      focusTab((curIdx + 1) % tabs.length);
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
-      var prev = tabs[(curIdx - 1 + tabs.length) % tabs.length];
-      if (prev) select(prev.label);
+      focusTab((curIdx - 1 + tabs.length) % tabs.length);
     } else if (e.key === "Home") {
       e.preventDefault();
-      if (tabs[0]) select(tabs[0].label);
+      focusTab(0);
     } else if (e.key === "End") {
       e.preventDefault();
-      if (tabs[tabs.length - 1]) select(tabs[tabs.length - 1].label);
+      focusTab(tabs.length - 1);
     }
   }
 
   return (
-    <div className="vl-tabs" role="tablist" onKeyDown={onKeyDown}>
-      {tabs.map(function (t) {
+    <div
+      className="vl-tabs"
+      role="tablist"
+      aria-label={props.label}
+      onKeyDown={onKeyDown}
+    >
+      {tabs.map(function (t, i) {
         var on = t.label === val;
         return (
           <button
             key={t.label}
+            ref={function (el) {
+              btnRefs.current[i] = el;
+            }}
             type="button"
             role="tab"
             aria-selected={on}

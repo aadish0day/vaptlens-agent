@@ -1,3 +1,3 @@
-{"template-id":"cve-2021-44228","info":{"name":"Apache Log4j RCE","severity":"critical","classification":{"cve-id":["CVE-2021-44228"],"cvss-score":10.0}},"host":"10.0.0.1:8080","matched-at":"http://10.0.0.1:8080/login"}
+{"template-id":"proftpd-mod-copy","info":{"name":"ProFTPD 1.3.5 Mod_Copy Arbitrary File Copy (RCE)","severity":"critical","classification":{"cve-id":["CVE-2015-3306"],"cvss-score":9.8}},"host":"192.168.29.253:21","matched-at":"tcp://192.168.29.253:21"}
 CORRUPTED_LINE_FROM_PROXY_FAILURE_OR_PARTIAL_WRITE
-{"template-id":"git-config","info":{"name":"Git Config Exposure","severity":"medium"},"host":"https://app.internal","matched-at":"https://app.internal/.git/config"}
+{"template-id":"samba-usermap-script","info":{"name":"Samba 3.0.x usermap_script Command Execution","severity":"critical","classification":{"cve-id":["CVE-2007-2447"],"cvss-score":9.8}},"host":"192.168.29.253:445","matched-at":"smb://192.168.29.253:445"}

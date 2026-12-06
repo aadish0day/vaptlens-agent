@@ -60,7 +60,7 @@ import {
   sourcesOf,
   threatIndex,
 } from "@/lib/engine";
-import { AUDIT, AUDIT_CAP, IDB, P, api } from "@/lib/store";
+import { AUDIT, AUDIT_CAP, IDB, INTEL, P, api } from "@/lib/store";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom";
 import * as V from "@/ui";
@@ -397,7 +397,7 @@ export function App(props) {
     },
     [route],
   );
-  /* the assistant only exists inside claude.ai: show "Ask" only where it works */
+  /* show "Ask" whenever claude.ai or the VAPTLens server assistant is available */
   var ak = useState(false),
     askOk = ak[0];
   useEffect(function () {
@@ -491,15 +491,25 @@ export function App(props) {
       window.removeEventListener("keydown", k);
     };
   }, []);
+  var engSaveRef = useRef<Promise<any>>(Promise.resolve(true));
   useEffect(
     function () {
-      if (engagement) P.save("engagement", engagement);
+      if (engagement) engSaveRef.current = P.save("engagement", engagement);
     },
     [engagement],
   );
   useEffect(
     function () {
-      P.save("report", report);
+      var cancelled = false;
+      var target = report;
+      Promise.resolve(engSaveRef.current)
+        .catch(function () {})
+        .then(function () {
+          if (!cancelled) P.save("report", target);
+        });
+      return function () {
+        cancelled = true;
+      };
     },
     [report],
   );
@@ -1314,6 +1324,7 @@ export function App(props) {
         Object.assign({}, engagement, {
           status: "In review",
           approvedAt: "",
+          approvedBy: "",
         }),
       );
       log(
@@ -2738,6 +2749,28 @@ export function App(props) {
               })
             )
               rulesPending.current = true;
+            /* collect all unique CVEs from imported findings and enrich in the background */
+            var allCves: string[] = [];
+            rowsR.forEach(function (x) {
+              if (Array.isArray(x.cves)) {
+                x.cves.forEach(function (c) {
+                  if (c && allCves.indexOf(c) < 0) allCves.push(c);
+                });
+              }
+            });
+            if (allCves.length) {
+              for (var ci = 0; ci < allCves.length; ci += 100) {
+                (function (chunk) {
+                  try {
+                    INTEL.lookup(chunk).catch(function (err) {
+                      console.warn("Background CVE intel lookup failed:", err);
+                    });
+                  } catch (err) {
+                    console.warn("Background CVE intel lookup invocation error:", err);
+                  }
+                })(allCves.slice(ci, ci + 100));
+              }
+            }
             setUploadOpen(false);
             log(
               "IMPORT",

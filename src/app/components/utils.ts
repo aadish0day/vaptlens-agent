@@ -42,7 +42,7 @@ export function inboxItems(ctx) {
     ? Object.keys(latestRows)
         .filter(function (k) {
           var g0 = ctx.gov[k];
-          return g0 && g0.state === "requested";
+          return g0 && (g0.state === "requested" || !!g0.pendingRenewal);
         })
         .map(function (k) {
           return latestRows[k];
@@ -65,15 +65,17 @@ export function inboxItems(ctx) {
     });
     var asked =
       g0.requestedBy === me0 ||
-      (g0.by === me0 && (g0.state === "requested" || g0.rejectedBy));
-    if (asked && g0.state === "requested")
+      (g0.by === me0 &&
+        (g0.state === "requested" || !!g0.pendingRenewal || g0.rejectedBy));
+    if (asked && (g0.state === "requested" || !!g0.pendingRenewal))
       mine.push({
         key: k,
         f: f,
         st: "pending",
+        pendingRenewal: !!g0.pendingRenewal,
         at: g0.at,
       });
-    else if (asked && g0.rejectedBy && !g0.state)
+    else if (asked && g0.rejectedBy)
       mine.push({
         key: k,
         f: f,

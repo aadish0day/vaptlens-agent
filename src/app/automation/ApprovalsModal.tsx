@@ -12,7 +12,7 @@ export function ApprovalsModal(p) {
         f.batch === ctx.latest &&
         f.lifecycle !== "Fixed" &&
         g0 &&
-        g0.state === "requested"
+        (g0.state === "requested" || !!g0.pendingRenewal)
       );
     });
   function decide(f, ok, why?) {
@@ -56,10 +56,17 @@ export function ApprovalsModal(p) {
                     {f.name + " · " + hostLabel(f)}
                   </span>
                   <span className="up-meta">
-                    {(g0.by || "?") +
-                      (g0.requestedState === "fp"
-                        ? " says false positive: "
-                        : " asks to accept until " + (g0.until || "—") + ": ") +
+                    {(g0.requestedBy || g0.by || "?") +
+                      (g0.pendingRenewal
+                        ? " — renewal requested until " +
+                          (g0.requestedUntil || g0.until || "—") +
+                          (g0.until ? " (currently " + g0.until + ")" : "") +
+                          ": "
+                        : g0.requestedState === "fp"
+                          ? " says false positive: "
+                          : " asks to accept until " +
+                            (g0.requestedUntil || g0.until || "—") +
+                            ": ") +
                       (g0.reason || "")}
                   </span>
                 </div>

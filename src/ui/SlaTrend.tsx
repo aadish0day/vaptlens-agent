@@ -3,7 +3,7 @@ import React from "react";
 /* ---------- SlaTrend ---------- */
 export function SlaTrend(props) {
   var m = props.months || [];
-  var cur = m.length ? m[m.length - 1].pct : 0;
+  var cur = m.length ? m[m.length - 1].pct : 100;
   function band(p) {
     return p >= 80 ? "ok" : p >= 50 ? "warn" : "danger";
   }
@@ -23,10 +23,10 @@ export function SlaTrend(props) {
         </span>
       </div>
       <div className="vl-slatrend-bars">
-        {m.map(function (x) {
+        {m.map(function (x, i) {
           return (
             <div
-              key={x.label}
+              key={x.id || x.label + "-" + i}
               className="vl-slatrend-col"
               title={x.label + ": " + x.pct + "%"}
             >

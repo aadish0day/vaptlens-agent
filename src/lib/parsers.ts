@@ -792,7 +792,13 @@ export function parseSarif(j) {
                     ? "info"
                     : "low",
           cvss: ss !== null ? ss : 0,
-          cves: cvesIn(JSON.stringify(props.tags || [])),
+          cves: cvesIn(
+            JSON.stringify(props.tags || []) +
+              " " +
+              (res.ruleId || "") +
+              " " +
+              ((res.message && (res.message.text || res.message.markdown)) || ""),
+          ),
           desc:
             ((res.message && (res.message.text || res.message.markdown)) ||
               (rule.shortDescription && rule.shortDescription.text) ||

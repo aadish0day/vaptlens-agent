@@ -1,6 +1,7 @@
 {
   "_comment": "CISA KEV subset bundled offline; shared by the app (src/lib/data.ts) and the API server's two-person rule",
   "ids": [
+    "CVE-2015-3306",
     "CVE-2017-0144",
     "CVE-2017-0145",
     "CVE-2019-0708",

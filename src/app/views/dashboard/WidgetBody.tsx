@@ -19,12 +19,12 @@ export function WidgetBody(p) {
     bi = dc.bi,
     ctx = dc.ctx,
     f = dc.f;
-  var own = c.group,
-    src = c.history || TIME_DIMS[c.group] ? p.hist : p.rows;
+  var own = c.chart === "heatmap" ? "host" : c.group,
+    src = c.history || TIME_DIMS[own] ? p.hist : p.rows;
   /* a chart ignores the cross-filter on its own dimension so it keeps showing every category */
   if (own && f.cross[own] != null)
     src = applyFilters(
-      c.history || TIME_DIMS[c.group]
+      c.history || TIME_DIMS[own]
         ? ctx.data.filter(function (x) {
             return x.lifecycle !== "Fixed";
           })
@@ -32,7 +32,7 @@ export function WidgetBody(p) {
       f,
       bi,
       own,
-      !!(c.history || TIME_DIMS[c.group]),
+      !!(c.history || TIME_DIMS[own]),
     );
   var xf =
     own &&
@@ -57,7 +57,21 @@ export function WidgetBody(p) {
   switch (c.chart) {
     case "kpi":
       return (
-        <div className="w-kpi">
+        <div
+          className="w-kpi"
+          role="button"
+          tabIndex={0}
+          style={{ cursor: "pointer" }}
+          onClick={function () {
+            if (ctx.showFindings) ctx.showFindings();
+          }}
+          onKeyDown={function (e) {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              if (ctx.showFindings) ctx.showFindings();
+            }
+          }}
+        >
           <span className="w-kpi-v">
             {computeMeasure(p.rows, c.measure || "count")}
           </span>
@@ -79,6 +93,8 @@ export function WidgetBody(p) {
       return (
         <V.SlaBreachCard
           breakdown={bd}
+          sla={ctx.sla}
+          slaTier={ctx.slaTier}
           onSelect={function (s) {
             dc.setCross("severity", SEV_LABEL[s]);
           }}
@@ -105,6 +121,8 @@ export function WidgetBody(p) {
           return b.score - a.score;
         })
         .slice(0, 5);
+      if (!hs.length)
+        return <V.EmptyState title="No findings match the current filters." />;
       return (
         <div className="stack">
           {hs.map(function (x) {
@@ -131,7 +149,7 @@ export function WidgetBody(p) {
     case "exposure":
       return (
         <V.ExposureBars
-          total={Math.max(1, p.rows.length)}
+          total={p.rows.length}
           items={exposureItems(p.rows)}
         />
       );
@@ -172,9 +190,9 @@ export function WidgetBody(p) {
         src,
         {
           group: c.group || "host",
-          measure: "count",
-          topN: c.topN || 6,
-          sort: "desc",
+          measure: c.measure || "count",
+          topN: c.topN || undefined,
+          sort: c.sort || "desc",
         },
         bi,
       );
@@ -242,14 +260,49 @@ export function WidgetBody(p) {
             }),
           ),
         );
+        var postureCross = {
+          Exploitable: ["isExploitable", "Exploitable"],
+          KEV: ["cisaKev", "CISA KEV"],
+          "Zero-day": ["isZeroDay", "Zero-day"],
+          Ransomware: ["ransomwareVector", "Ransomware threat"],
+          EOL: ["isEol", "EOL/Obsolete"],
+          "SLA breach": ["slaStatus", "Breached"],
+        };
+        var postureSel = ax.filter(function (label) {
+          var pair = postureCross[label];
+          return pair && f.cross[pair[0]] === pair[1];
+        });
         return (
-          <V.RadarChart axes={ax} series={ser} max={Math.ceil(mx / 2) * 2} />
+          <V.RadarChart
+            axes={ax}
+            series={ser}
+            max={Math.ceil(mx / 2) * 2}
+            selected={postureSel}
+            onSelect={function (axis) {
+              if (!axis) {
+                ax.forEach(function (label) {
+                  var pair = postureCross[label];
+                  if (pair && f.cross[pair[0]] === pair[1])
+                    dc.setCross(pair[0], null);
+                });
+                return;
+              }
+              var pair = postureCross[axis];
+              if (!pair) return;
+              dc.setCross(
+                pair[0],
+                f.cross[pair[0]] === pair[1] ? null : pair[1],
+              );
+            }}
+          />
         );
       }
       var agR = aggregate(src, c, bi);
       var mxR = Math.max.apply(null, [1].concat(agR.values));
       return (
         <V.RadarChart
+          selected={sel}
+          onSelect={onSel}
           axes={agR.labels.slice(0, 8)}
           series={[
             {
@@ -273,7 +326,7 @@ export function WidgetBody(p) {
             ? computeMeasure(src, c.measure)
             : undefined
         }
-        data={a.labels.slice(0, 6).map(function (l, i) {
+        data={a.labels.map(function (l, i) {
           return {
             label: l,
             value: a.values[i],
@@ -303,6 +356,8 @@ export function WidgetBody(p) {
       <V.LineChart
         id={"w" + Math.random().toString(36).slice(2, 6)}
         area={c.chart === "area"}
+        selected={sel}
+        onSelect={onSel}
         labels={a.labels}
         series={
           a.series || [

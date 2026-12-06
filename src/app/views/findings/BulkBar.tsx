@@ -105,7 +105,7 @@ export function BulkBar(p) {
     patchAll(function (k, g0) {
       return {
         ticket: asg[k],
-        status: g0.status || "To Do",
+        status: g0.status && g0.status !== "To Do" ? g0.status : "In Progress",
         assigned: true,
       };
     }, ks);

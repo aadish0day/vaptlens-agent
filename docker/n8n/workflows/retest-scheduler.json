@@ -1,0 +1,613 @@
+{
+  "name": "VAPTLens Retest Scheduler",
+  "description": "Runs daily and on-demand via webhook to check VAPTLens for due or still-open retests and emails assigned analysts for verification.",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### Triggers & Schema Validation\nSupports daily scheduled checks and authenticated POST `/webhook/vaptlens-retest` triggers with Set IIFE validation.",
+        "height": 448,
+        "width": 832,
+        "color": 5
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000001",
+      "name": "Note: Triggers and Validation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [192, 64]
+    },
+    {
+      "parameters": {
+        "content": "### Retest Check & Analyst Email\nQueries `/api/retests/check`, splits due/still-open findings, and emails each assigned analyst with retry protection.",
+        "height": 288,
+        "width": 1072,
+        "color": 4
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000002",
+      "name": "Note: Retest Check and Notify",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1088, 64]
+    },
+    {
+      "parameters": {
+        "content": "### Structured 400 / 502 & Error Capture\nReturns 400 on invalid webhook input, 502 on upstream/SMTP errors for webhook callers, and captures sanitized errors for scheduled runs.",
+        "height": 336,
+        "width": 1072,
+        "color": 3
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Note: Error Responses",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1088, 368]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000010",
+      "name": "Schedule Trigger (Daily)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 176]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "sched-body",
+              "name": "body",
+              "value": "={{ { mode: 'scheduled', includeUpcomingDays: 3 } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000011",
+      "name": "Prepare Scheduled Check",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [528, 176]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vaptlens-retest",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000012",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [240, 368],
+      "webhookId": "vaptlens-retest-scheduler-webhook",
+      "notes": "Authenticated via n8n Header Auth credential (httpHeaderAuth).",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_WEBHOOK_HEADER_AUTH_ID",
+          "name": "VAPTLens Webhook Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "validate-retest-result",
+              "name": "result",
+              "value": "={{ (() => {\n  const rawBody = $json.body;\n  const body = (rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)) ? rawBody : null;\n  const errors = [];\n  const REQUIRED_SCHEMA = {\n    type: \"object\",\n    properties: {\n      mode: { type: \"string\", enum: [\"manual\", \"scheduled\", \"finding\"], description: \"Retest check mode (optional, defaults to manual)\" },\n      findingId: { type: \"string\", minLength: 1, description: \"Specific finding ID when mode is finding\" },\n      analystEmail: { type: \"string\", pattern: \"^\\\\S+@\\\\S+\\\\.\\\\S+$\", description: \"Optional analyst email override\" },\n      includeUpcomingDays: { type: \"integer\", minimum: 0, maximum: 90, description: \"Days ahead to include in due check (0-90)\" }\n    },\n    required: [],\n    additionalProperties: false\n  };\n\n  if (!body) {\n    errors.push({ p: \"body\", m: \"Request body must be a JSON object\", d: \"JSON payload for retest check\" });\n  } else {\n    if (\"mode\" in body && [\"manual\", \"scheduled\", \"finding\"].indexOf(body.mode) === -1) {\n      errors.push({ p: \"mode\", m: \"Must be one of: manual, scheduled, finding\", d: REQUIRED_SCHEMA.properties.mode.description });\n    }\n    if (body.mode === \"finding\" && (!(\"findingId\" in body) || typeof body.findingId !== \"string\" || body.findingId.trim().length < 1)) {\n      errors.push({ p: \"findingId\", m: \"Required non-empty string when mode is \\\"finding\\\"\", d: REQUIRED_SCHEMA.properties.findingId.description });\n    } else if (\"findingId\" in body && (typeof body.findingId !== \"string\" || body.findingId.trim().length < 1)) {\n      errors.push({ p: \"findingId\", m: \"Must be a non-empty string\", d: REQUIRED_SCHEMA.properties.findingId.description });\n    }\n    if (\"analystEmail\" in body && (typeof body.analystEmail !== \"string\" || !/^\\S+@\\S+\\.\\S+$/.test(body.analystEmail))) {\n      errors.push({ p: \"analystEmail\", m: \"Must be a valid email address\", d: REQUIRED_SCHEMA.properties.analystEmail.description });\n    }\n    if (\"includeUpcomingDays\" in body) {\n      const d = body.includeUpcomingDays;\n      if (typeof d !== \"number\" || !Number.isFinite(d) || Math.floor(d) !== d || d < 0 || d > 90) {\n        errors.push({ p: \"includeUpcomingDays\", m: \"Must be an integer between 0 and 90\", d: REQUIRED_SCHEMA.properties.includeUpcomingDays.description });\n      }\n    }\n  }\n\n  if (errors.length === 0) return { valid: true, validationError: null };\n  const lines = errors.map(function (e) { return \"• \" + e.p + \": \" + e.m + (e.d ? \" - \" + e.d : \"\"); });\n  const validationError = \"Validation failed (\" + errors.length + \" issue\" + (errors.length > 1 ? \"s\" : \"\") + \"):\\n\" + lines.join(\"\\n\");\n  const details = {};\n  for (let i = 0; i < errors.length; i++) {\n    const e = errors[i];\n    if (!(e.p in details)) details[e.p] = e.m;\n  }\n  return { valid: false, validationError: validationError, details: details, requiredSchema: REQUIRED_SCHEMA };\n})() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000013",
+      "name": "Validate Schema",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [528, 368],
+      "notes": "Set IIFE schema validator returning { valid, validationError, details, requiredSchema }."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "retest-valid-check",
+              "leftValue": "={{ $json.result.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000014",
+      "name": "If Params Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [816, 368]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://sync:8787/api/retests/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Validate Schema').isExecuted ? ($('Validate Schema').first().json.body || {}) : $('Prepare Scheduled Check').first().json.body) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000015",
+      "name": "Check Retests Due",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1136, 176],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Queries VAPTLens /api/retests/check using httpHeaderAuth; retries transient failures 3x.",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_API_HEADER_AUTH_ID",
+          "name": "VAPTLens API Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "due-findings-check",
+              "leftValue": "={{ Array.isArray($json.dueFindings) ? $json.dueFindings.length : ($json.dueCount ?? 0) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000016",
+      "name": "If Due or Still Open",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1408, 176]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "dueFindings",
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000017",
+      "name": "Split Due Findings",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [1680, 128]
+    },
+    {
+      "parameters": {
+        "fromEmail": "vaptlens-noreply@example.com",
+        "toEmail": "={{ $json.analystEmail || ($('Validate Schema').isExecuted ? $('Validate Schema').first().json.body?.analystEmail : '') }}",
+        "subject": "={{ '[VAPTLens Retest Due] ' + ($json.title || $json.findingId || 'Finding Verification Required') }}",
+        "emailFormat": "html",
+        "html": "={{ (() => {\n  const item = $json || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens Retest Verification Reminder</h2>',\n    '<p>The following finding is due for retest or remains open after its remediation deadline:</p>',\n    '<p><strong>Finding:</strong> ' + esc(item.title || item.findingId) + (item.findingId ? ' (<code>' + esc(item.findingId) + '</code>)' : '') + '</p>',\n    item.severity ? '<p><strong>Severity:</strong> ' + esc(item.severity) + '</p>' : '',\n    item.status ? '<p><strong>Current Status:</strong> ' + esc(item.status) + '</p>' : '',\n    item.dueDate ? '<p><strong>Remediation Due Date:</strong> ' + esc(item.dueDate) + '</p>' : '',\n    item.asset ? '<p><strong>Asset:</strong> ' + esc(item.asset) + '</p>' : '',\n    item.retestUrl && /^https?:\\/\\//i.test(item.retestUrl) ? '<p><a href=\"' + esc(item.retestUrl) + '\">Open Retest Verification in VAPTLens</a></p>' : ''\n  ].join('\\n');\n})() }}",
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000018",
+      "name": "Send Analyst Retest Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1952, 128],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Emails assigned analyst per due/still-open finding; retries transient SMTP errors (3x / 5000ms).",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_VAPTLENS_SMTP_ID",
+          "name": "VAPTLens SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-webhook-success",
+              "leftValue": "={{ $('Validate Schema').isExecuted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000019",
+      "name": "If Webhook Triggered (Success)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [2224, 176]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  status: 'checked',\n  dueCount: Array.isArray($('Check Retests Due').first().json.dueFindings) ? $('Check Retests Due').first().json.dueFindings.length : ($('Check Retests Due').first().json.dueCount ?? 0),\n  checkedAt: $now.toISO()\n}) }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000020",
+      "name": "Respond 200 Retests Checked",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2496, 128]
+    },
+    {
+      "parameters": {},
+      "id": "c1b2c3d4-0003-4000-8000-000000000021",
+      "name": "Scheduled Retest Run Complete",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [2496, 272]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  error: 'validation_error',\n  message: $json.result.validationError,\n  details: $json.result.details,\n  request_schema: $json.result.requiredSchema\n}) }}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000022",
+      "name": "Respond 400 Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1136, 480]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-webhook-error",
+              "leftValue": "={{ $('Validate Schema').isExecuted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000023",
+      "name": "If Webhook Triggered (Error)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1680, 480]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  error: 'upstream_error',\n  message: 'Failed to check retests or send analyst notification email'\n}) }}",
+        "options": {
+          "responseCode": 502,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000024",
+      "name": "Respond 502 Upstream Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1952, 432],
+      "notes": "Sanitized 502 response; prevents leaking SMTP secrets or internal error stacks."
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "retest-err-status",
+              "name": "status",
+              "value": "error",
+              "type": "string"
+            },
+            {
+              "id": "retest-err-code",
+              "name": "error",
+              "value": "retest_check_failed",
+              "type": "string"
+            },
+            {
+              "id": "retest-err-node",
+              "name": "failedNode",
+              "value": "={{ $json.error?.node?.name || 'unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "retest-err-at",
+              "name": "failedAt",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "c1b2c3d4-0003-4000-8000-000000000025",
+      "name": "Capture Scheduled Retest Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1952, 576]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (Daily)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Scheduled Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Scheduled Check": {
+      "main": [
+        [
+          {
+            "node": "Check Retests Due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Schema",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Schema": {
+      "main": [
+        [
+          {
+            "node": "If Params Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Params Valid": {
+      "main": [
+        [
+          {
+            "node": "Check Retests Due",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Retests Due": {
+      "main": [
+        [
+          {
+            "node": "If Due or Still Open",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If Webhook Triggered (Error)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Due or Still Open": {
+      "main": [
+        [
+          {
+            "node": "Split Due Findings",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If Webhook Triggered (Success)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Due Findings": {
+      "main": [
+        [
+          {
+            "node": "Send Analyst Retest Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Analyst Retest Email": {
+      "main": [
+        [
+          {
+            "node": "If Webhook Triggered (Success)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If Webhook Triggered (Error)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Webhook Triggered (Success)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Retests Checked",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Scheduled Retest Run Complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Webhook Triggered (Error)": {
+      "main": [
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Capture Scheduled Retest Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "vaptlens-agent-template"
+  },
+  "tags": []
+}

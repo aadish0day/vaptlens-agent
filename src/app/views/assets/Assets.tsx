@@ -12,6 +12,9 @@ export function Assets(ctx) {
   var hp0 = hostProfiles(ctx),
     max = 1000,
     bf = useState("All"),
+    hq = useState(""),
+    tf = useState("All"),
+    ef = useState("All"),
     ain = useRef(null),
     lim = useState(200);
   var busAll = uniq(
@@ -19,12 +22,33 @@ export function Assets(ctx) {
       return x.bu || "Unassigned";
     }),
   ).sort();
-  var hp =
-    bf[0] === "All"
-      ? hp0
-      : hp0.filter(function (x) {
-          return (x.bu || "Unassigned") === bf[0];
-        });
+  var q = hq[0].trim().toLowerCase();
+  var hp = hp0.filter(function (x) {
+    if (bf[0] !== "All" && (x.bu || "Unassigned") !== bf[0]) return false;
+    if (tf[0] !== "All" && "Tier " + x.tier !== tf[0]) return false;
+    if (ef[0] !== "All") {
+      var exp = (x.exposure || "").toLowerCase();
+      if (ef[0] === "Internet-facing" && exp !== "internet") return false;
+      if (ef[0] === "Internal" && exp !== "internal") return false;
+      if (ef[0] === "Isolated" && exp !== "isolated") return false;
+    }
+    if (q) {
+      var hay = [
+        x.host,
+        x.owner,
+        x.device,
+        x.os,
+        x.bu,
+        (x.tags || []).join(" "),
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (hay.indexOf(q) < 0) return false;
+    }
+    return true;
+  });
+  var hasFilter =
+    bf[0] !== "All" || tf[0] !== "All" || ef[0] !== "All" || !!q;
   var buStats = busAll
     .map(function (b) {
       var r = hp0.filter(function (x) {
@@ -53,19 +77,41 @@ export function Assets(ctx) {
       return b.score - a.score;
     });
   var reg = [];
+  var zdBy = {};
   ctx.active
     .filter(function (x) {
       return x.zeroday;
     })
     .forEach(function (x) {
-      reg.push({
-        kind: "zeroday",
-        name: x.name,
-        detail: x.cves.join(", ") || "No CVE yet",
-        hosts: 1,
-        criticals: x.sev === "critical" ? 1 : 0,
+      var disp = String(x.name || "")
+        .replace(/\s+/g, " ")
+        .trim();
+      var k = disp.toLowerCase();
+      if (!zdBy[k]) {
+        zdBy[k] = {
+          name: disp,
+          hosts: [],
+          cves: [],
+          crit: 0,
+        };
+      }
+      zdBy[k].hosts.push(x.host);
+      (x.cves || []).forEach(function (c) {
+        if (c) zdBy[k].cves.push(c);
       });
+      if (x.sev === "critical") zdBy[k].crit++;
     });
+  Object.keys(zdBy).forEach(function (k) {
+    var z = zdBy[k],
+      cves = uniq(z.cves);
+    reg.push({
+      kind: "zeroday",
+      name: z.name,
+      detail: cves.join(", ") || "No CVE yet",
+      hosts: uniq(z.hosts).length,
+      criticals: z.crit,
+    });
+  });
   var eolBy = {};
   ctx.active
     .filter(function (x) {
@@ -157,6 +203,15 @@ export function Assets(ctx) {
               var got = parseAssetCsv(t, ctx),
                 n = Object.assign({}, ctx.assets),
                 k = Object.keys(got);
+              if (k.length === 0) {
+                ctx.toast({
+                  title: "No assets found in CSV",
+                  message:
+                    "Check that the file has a host column and at least one valid row.",
+                  tone: "info",
+                });
+                return;
+              }
               k.forEach(function (hh) {
                 n[hh] = Object.assign({}, n[hh] || {}, got[hh]);
               });
@@ -169,7 +224,10 @@ export function Assets(ctx) {
                   " assets imported (owner, business unit, tier, exposure)",
               );
               ctx.toast({
-                title: k.length + " assets imported",
+                title:
+                  k.length === 1
+                    ? "1 asset imported"
+                    : k.length + " assets imported",
                 message: "Risk, SSVC and attack paths recalculated.",
               });
             })
@@ -218,7 +276,11 @@ export function Assets(ctx) {
       </V.WidgetCard>
       <section className="grid-side">
         <V.WidgetCard
-          title="Hosts"
+          title={
+            hasFilter
+              ? "Hosts · " + hp.length + " of " + hp0.length
+              : "Hosts"
+          }
           draggable={false}
           actions={
             hp.length > lim[0] ? (
@@ -233,28 +295,93 @@ export function Assets(ctx) {
             ) : null
           }
         >
-          <div className="table-bleed scroll-x">
-            <div className="asset-list">
-              {hp.slice(0, lim[0]).map(function (x) {
-                return (
-                  <V.AssetRow
-                    key={x.host}
-                    host={x.host}
-                    device={x.device}
-                    os={x.os}
-                    eol={x.eol}
-                    tier={x.tier}
-                    owner={x.owner}
-                    counts={x.counts}
-                    score={x.score}
-                    onClick={function () {
-                      ctx.openHost(x.host);
-                    }}
-                  />
-                );
-              })}
+          <div
+            className="row-wrap"
+            style={{ marginBottom: "var(--space-3)" }}
+          >
+            <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+              <V.SearchInput
+                label="Filter hosts"
+                placeholder="Search host, owner, device, OS, BU, tags…"
+                value={hq[0]}
+                onChange={function (v) {
+                  hq[1](v);
+                  lim[1](200);
+                }}
+              />
             </div>
+            <V.SegmentedControl
+              label="Tier"
+              options={["All", "Tier 1", "Tier 2", "Tier 3"]}
+              value={tf[0]}
+              onChange={function (v) {
+                tf[1](v);
+                lim[1](200);
+              }}
+            />
+            <V.SegmentedControl
+              label="Exposure"
+              options={["All", "Internet-facing", "Internal", "Isolated"]}
+              value={ef[0]}
+              onChange={function (v) {
+                ef[1](v);
+                lim[1](200);
+              }}
+            />
           </div>
+          {hp.length ? (
+            <div className="table-bleed scroll-x" style={{ marginTop: 0 }}>
+              <div className="asset-list">
+                {hp.slice(0, lim[0]).map(function (x) {
+                  return (
+                    <V.AssetRow
+                      key={x.host}
+                      host={x.host}
+                      device={x.device}
+                      os={x.os}
+                      eol={x.eol}
+                      tier={x.tier}
+                      owner={x.owner}
+                      counts={x.counts}
+                      score={x.score}
+                      onClick={function () {
+                        ctx.openHost(x.host);
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <V.EmptyState
+              title={
+                hp0.length
+                  ? "No hosts match the current filters."
+                  : "No hosts in this workspace yet."
+              }
+              hint={
+                hp0.length
+                  ? "Try clearing the search query or changing the BU, Tier, or Exposure filters."
+                  : "Upload a scan or import a CMDB assets CSV to populate the inventory."
+              }
+              action={
+                hasFilter ? (
+                  <V.Button
+                    size="sm"
+                    onClick={function () {
+                      bf[1]("All");
+                      hq[1]("");
+                      tf[1]("All");
+                      ef[1]("All");
+                      lim[1](200);
+                    }}
+                  >
+                    Reset filters
+                  </V.Button>
+                ) : null
+              }
+            />
+          )}
         </V.WidgetCard>
         <div className="stack">
           <V.WidgetCard title="Host risk leaderboard" draggable={false}>
@@ -302,7 +429,11 @@ export function Assets(ctx) {
         title={"Exposure registry · EOL & Zero-day"}
         draggable={false}
       >
-        <V.ExposureRegistry items={reg} />
+        <V.ExposureRegistry
+          items={reg}
+          emptyTitle="No EOL or zero-day exposures in active findings."
+          emptyHint="Zero-day vulnerabilities and end-of-life software detected across active assets appear here."
+        />
       </V.WidgetCard>
     </div>
   );

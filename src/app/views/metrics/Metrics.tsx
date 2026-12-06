@@ -7,14 +7,14 @@ import { EMPTY_FILTERS } from "@/app/lib/filters";
 import { Goals } from "@/app/views/metrics/Goals";
 import { GroupedBarChart } from "@/lib/dash";
 import { SEV, days } from "@/lib/data";
-import { AS_OF, MTTR_TARGET, forecastOf, localDay } from "@/lib/engine";
+import { AS_OF, MTTR_TARGET, forecastOf, localDay, threatIndex } from "@/lib/engine";
 import React, { useState } from "react";
 import * as V from "@/ui";
 
 /* ================= Metrics & KPIs ================= */
 export function Metrics(ctx) {
   var m = ctx.metrics,
-    sevs = ["critical", "high", "medium", "low"],
+    sevs = SEV,
     dg = useState(null),
     fc = forecastOf(m, ctx.batches);
   var expiring = Object.keys(ctx.gov)
@@ -60,10 +60,24 @@ export function Metrics(ctx) {
     ctx.setFilters(Object.assign({}, EMPTY_FILTERS, f0));
     ctx.showFindings();
   }
+  var regressionsCount = count(Object.keys(ctx.eng.findings || {}), function (k) {
+    var g0 = (ctx.gov || {})[k] || {};
+    if (g0.state === "fp") return false;
+    var fi = ctx.eng.findings[k];
+    return (
+      !!g0.regressions ||
+      !!(g0.fixed && ctx.isRegression && ctx.isRegression(g0, fi))
+    );
+  });
+  var funnel = funnelOf(ctx);
+  var threat = threatIndex(ctx.active || []);
   var csv = toCsv(
     [
       ["metric", "value"],
+      ["Threat index (0-100)", threat],
+      ["Open active findings", (ctx.active || []).length],
       ["MTTR all (days)", m.mttrAll],
+      ["MTTR fix cycles", m.cycles],
     ]
       .concat(
         SEV.map(function (s) {
@@ -73,16 +87,49 @@ export function Metrics(ctx) {
       .concat([
         ["SLA compliance incl. open breaches (%)", m.slaCompliance],
         ["SLA compliance on closed only (%)", m.slaClosedCompliance],
+        ["Open past SLA", m.openBreached],
         ["Recurrence rate (%)", m.recurrence],
-        ["Risk acceptance rate (%)", m.acceptanceRate],
+        ["Reopened findings", m.reopened],
+        ["Regressions", regressionsCount],
         ["Scan coverage (%)", m.coverage],
+        ["Hosts in latest scan", m.hostsLatest],
+        ["Known hosts (180d)", m.hostsKnown],
+        ["Coverage gaps (stale hosts)", m.stale.length],
+        ["Risk acceptance rate (%)", m.acceptanceRate],
+        ["Accepted risks", m.accepted],
+        ["False positives", m.fp],
+        ["Exceptions expiring (14d)", expiring.length],
+        ["KEV past due", m.kevOverdue],
         ["Open findings", m.open],
         ["Closed (verified)", m.closed],
         ["Remediated, pending verification", m.manualPending],
-        ["Accepted", m.accepted],
-        ["False positives", m.fp],
         ["Open CVSS sum", m.cvssSum],
       ])
+      .concat(
+        fc
+          ? [
+              ["Forecast net per scan", fc.net],
+              ["Forecast inflow per scan", fc.inflow],
+              ["Forecast outflow per scan", fc.outflow],
+              ["Forecast clear in (scans)", fc.clearIn],
+            ]
+          : [],
+      )
+      .concat(
+        m.buckets.map(function (b) {
+          return [
+            "Open backlog age " + b.label,
+            b.values.reduce(function (a, v) {
+              return a + (v || 0);
+            }, 0),
+          ];
+        }),
+      )
+      .concat(
+        funnel.map(function (st) {
+          return ["Funnel: " + st.label, st.value];
+        }),
+      )
       .concat(
         m.flow.map(function (f) {
           return [
@@ -185,13 +232,15 @@ export function Metrics(ctx) {
             " are fixed per scan (about every " +
             fc.gapDays +
             " days). " +
-            (fc.clearIn
-              ? "At this rate the backlog is cleared in about " +
-                fc.clearIn +
-                " scans (~" +
-                fc.clearIn * fc.gapDays +
-                " days)."
-              : "At this rate it won't clear; add capacity or cut inflow.")}
+            (fc.clearIn === 0
+              ? "Backlog is already clear (0 open findings)."
+              : fc.clearIn != null
+                ? "At this rate the backlog is cleared in about " +
+                  fc.clearIn +
+                  " scans (~" +
+                  fc.clearIn * fc.gapDays +
+                  " days)."
+                : "At this rate it won't clear; add capacity or cut inflow.")}
         </V.Banner>
       ) : null}
       <section className="kpis kpis-6">
@@ -261,6 +310,7 @@ export function Metrics(ctx) {
           m.acceptanceRate > 20 ? "critical" : null,
           "shield",
           function () {
+            ctx.setFilters(Object.assign({}, EMPTY_FILTERS));
             ctx.showFindings("Parked");
           },
         )}
@@ -306,9 +356,7 @@ export function Metrics(ctx) {
         )}
         {kpi(
           "Regressions",
-          count(Object.keys(ctx.gov), function (k) {
-            return (ctx.gov[k] || {}).regressions;
-          }),
+          regressionsCount,
           "marked remediated, then found again",
           null,
           "refresh",
@@ -360,9 +408,28 @@ export function Metrics(ctx) {
               {sevs.map(function (s) {
                 var v = m.mttr[s];
                 return (
-                  <tr key={s}>
+                  <tr
+                    key={s}
+                    className="link-row"
+                    onClick={function (e: any) {
+                      if (e.target.closest("button, a, input, select")) return;
+                      goF({ sev: [SEV_LABEL[s]] });
+                    }}
+                  >
                     <td>
-                      <V.SeverityBadge severity={s} />
+                      <button
+                        type="button"
+                        className="link-btn"
+                        style={{ textDecoration: "none" }}
+                        aria-label={
+                          "Filter findings by " + SEV_LABEL[s] + " severity"
+                        }
+                        onClick={function () {
+                          goF({ sev: [SEV_LABEL[s]] });
+                        }}
+                      >
+                        <V.SeverityBadge severity={s} />
+                      </button>
                     </td>
                     <td className="vl-mono">{v == null ? "—" : v + "d"}</td>
                     <td className="vl-mono">{MTTR_TARGET[s] + "d"}</td>
@@ -386,27 +453,60 @@ export function Metrics(ctx) {
           </table>
           <p className="up-help">
             Targets follow common guidance: Critical 15d, High 30d, Medium 90d,
-            Low 180d.
+            Low 180d, Info 360d. Click a severity to filter findings.
           </p>
         </V.WidgetCard>
         <V.WidgetCard title="Open backlog by age" draggable={false}>
-          <V.StackedBarChart
-            static={true}
-            labels={m.buckets.map(function (b) {
-              return b.label;
+          <div className="vl-static">
+            <V.StackedBarChart
+              static={true}
+              labels={m.buckets.map(function (b) {
+                return b.label;
+              })}
+              series={sevs.map(function (s, i) {
+                return {
+                  label: SEV_LABEL[s],
+                  severity: s,
+                  color: sevColor[s],
+                  values: m.buckets.map(function (b) {
+                    return b.values[i];
+                  }),
+                };
+              })}
+              height={220}
+            />
+          </div>
+          <div
+            className="row-wrap"
+            role="group"
+            aria-label="Filter open findings by severity"
+          >
+            {sevs.map(function (s, i) {
+              var nSev = m.buckets.reduce(function (a, b) {
+                return a + (b.values[i] || 0);
+              }, 0);
+              return (
+                <V.Button
+                  key={s}
+                  size="sm"
+                  variant="ghost"
+                  aria-label={
+                    "Filter open findings by " +
+                    SEV_LABEL[s] +
+                    " (" +
+                    nSev +
+                    ")"
+                  }
+                  onClick={function () {
+                    goF({ sev: [SEV_LABEL[s]] });
+                  }}
+                >
+                  <V.SeverityBadge severity={s} />
+                  <span className="vl-mono">{nSev}</span>
+                </V.Button>
+              );
             })}
-            series={sevs.map(function (s, i) {
-              return {
-                label: SEV_LABEL[s],
-                severity: s,
-                color: sevColor[s],
-                values: m.buckets.map(function (b) {
-                  return b.values[i];
-                }),
-              };
-            })}
-            height={220}
-          />
+          </div>
         </V.WidgetCard>
       </section>
       <section className="grid-2">
@@ -416,6 +516,7 @@ export function Metrics(ctx) {
         >
           <V.LineChart
             id="burn"
+            static={true}
             labels={m.flow
               .map(function (f) {
                 return f.label;
@@ -469,34 +570,36 @@ export function Metrics(ctx) {
           title="Flow per scan · new, fixed, reopened"
           draggable={false}
         >
-          <GroupedBarChart
-            labels={m.flow.map(function (f) {
-              return f.label;
-            })}
-            series={[
-              {
-                label: "New",
-                color: "var(--status-danger)",
-                values: m.flow.map(function (f) {
-                  return f.added;
-                }),
-              },
-              {
-                label: "Fixed",
-                color: "var(--status-ok)",
-                values: m.flow.map(function (f) {
-                  return f.fixed;
-                }),
-              },
-              {
-                label: "Reopened",
-                color: "var(--status-warn)",
-                values: m.flow.map(function (f) {
-                  return f.reopened;
-                }),
-              },
-            ]}
-          />
+          <div className="vl-static">
+            <GroupedBarChart
+              labels={m.flow.map(function (f) {
+                return f.label;
+              })}
+              series={[
+                {
+                  label: "New",
+                  color: "var(--status-danger)",
+                  values: m.flow.map(function (f) {
+                    return f.added;
+                  }),
+                },
+                {
+                  label: "Fixed",
+                  color: "var(--status-ok)",
+                  values: m.flow.map(function (f) {
+                    return f.fixed;
+                  }),
+                },
+                {
+                  label: "Reopened",
+                  color: "var(--status-warn)",
+                  values: m.flow.map(function (f) {
+                    return f.reopened;
+                  }),
+                },
+              ]}
+            />
+          </div>
         </V.WidgetCard>
       </section>
       <V.WidgetCard
@@ -556,7 +659,7 @@ export function Metrics(ctx) {
           title="Remediation funnel · every finding ever seen"
           draggable={false}
         >
-          <V.FunnelChart label="Remediation funnel" stages={funnelOf(ctx)} />
+          <V.FunnelChart label="Remediation funnel" stages={funnel} />
           <p className="up-help">
             Each step shows how many findings got that far and the share kept
             from the step before. Drop-offs show where work stalls.
@@ -600,7 +703,7 @@ export function funnelOf(ctx) {
           !!g0.ticket ||
           (g0.status && g0.status !== "To Do") ||
           !!g0.fixed ||
-          f.lifecycle === "Fixed"
+          f.state === "fixed"
         );
       }),
       color: "var(--chart-2)",
@@ -608,7 +711,7 @@ export function funnelOf(ctx) {
     {
       label: "Ticketed",
       value: n(function (g0, f) {
-        return !!g0.ticket || !!g0.fixed || f.lifecycle === "Fixed";
+        return !!g0.ticket || !!g0.fixed || f.state === "fixed";
       }),
       color: "var(--chart-3)",
     },
@@ -616,7 +719,7 @@ export function funnelOf(ctx) {
       label: "Fixed (claimed)",
       value: n(function (g0, f) {
         return (
-          !!g0.fixed || g0.status === "Remediated" || f.lifecycle === "Fixed"
+          !!g0.fixed || g0.status === "Remediated" || f.state === "fixed"
         );
       }),
       color: "var(--chart-4)",
@@ -624,7 +727,7 @@ export function funnelOf(ctx) {
     {
       label: "Verified by re-scan",
       value: n(function (g0, f) {
-        return f.lifecycle === "Fixed";
+        return f.state === "fixed";
       }),
       color: "var(--status-ok)",
     },

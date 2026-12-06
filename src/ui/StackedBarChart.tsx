@@ -17,7 +17,7 @@ export function StackedBarChart(props) {
     }, 0);
   });
   var nice = Math.ceil(Math.max.apply(null, totals.concat([1])) / 4) * 4;
-  var bw = (W - padL) / labels.length,
+  var bw = (W - padL) / Math.max(1, labels.length),
     w = Math.min(48, bw * 0.6),
     sel = useSel(props);
   return (
@@ -34,7 +34,7 @@ export function StackedBarChart(props) {
             acc = 0;
           return (
             <g
-              key={l}
+              key={l + "-" + i}
               className={cx(
                 "vl-bar",
                 sel[0] != null && sel[0] !== l && "is-dim",

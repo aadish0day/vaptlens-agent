@@ -3,20 +3,31 @@ import { PageHead } from "@/app/components/PageHead";
 import { openRow } from "@/app/components/utils";
 import { RO_REASON, SEV_LABEL, count } from "@/app/lib/common";
 import { saveFile, toCsv } from "@/app/lib/export";
-import { EMPTY_FILTERS } from "@/app/lib/filters";
+import { EMPTY_FILTERS, batchLabelMap } from "@/app/lib/filters";
 import { SlaMatrix } from "@/app/views/metrics/SlaMatrix";
 import { SlaCalendar } from "@/app/views/sla/SlaCalendar";
 import { slaRange } from "@/app/views/sla/utils";
 import { SEV, SLA_DAYS, days } from "@/lib/data";
 import { AS_OF, SLA_DEFAULTS, localDay } from "@/lib/engine";
 import { AUDIT } from "@/lib/store";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import * as V from "@/ui";
 
 export function Sla(ctx) {
   var a = ctx.active,
     se = useState(null),
-    vr = useState(null);
+    vr = useState(null),
+    auditLen = (ctx.audit && ctx.audit.length) || 0,
+    auditHead =
+      auditLen && ctx.audit[0]
+        ? ctx.audit[0].hash || ctx.audit[0].at || auditLen
+        : "";
+  useEffect(
+    function () {
+      vr[1](null);
+    },
+    [auditLen, auditHead],
+  );
   var bd = {};
   ["critical", "high", "medium", "low", "info"].forEach(function (s) {
     bd[s] = count(a, function (x) {
@@ -50,6 +61,7 @@ export function Sla(ctx) {
     .filter(function (x) {
       return x.active;
     });
+  var batchLabels = batchLabelMap(ctx.batches);
   /* the trend uses the same rules as today's number: exempt findings excluded, tier SLA, KEV due dates */
   var months = ctx.batches.map(function (b) {
     var r = ctx.data.filter(function (x) {
@@ -69,19 +81,23 @@ export function Sla(ctx) {
         (x.kevDue && x.kevDue < b.date)
       );
     });
+    var lbl = (batchLabels[b.id] || b.label || "").replace(" 20", " ’");
     return {
-      label: b.label.replace(" 20", " ’"),
+      id: b.id,
+      label: lbl,
       pct: r.length ? Math.round((100 * (r.length - br)) / r.length) : 100,
     };
   });
-  var cur = Math.round(
-    (100 *
-      (a.length -
-        count(a, function (x) {
-          return x.breached;
-        }))) /
-      Math.max(1, a.length),
-  );
+  var cur = a.length
+    ? Math.round(
+        (100 *
+          (a.length -
+            count(a, function (x) {
+              return x.breached;
+            }))) /
+          a.length,
+      )
+    : 100;
   if (months.length) months[months.length - 1].pct = cur;
   var raci = {};
   a.forEach(function (x) {
@@ -90,10 +106,17 @@ export function Sla(ctx) {
     raci[gg.team][gg.raci] = (raci[gg.team][gg.raci] || 0) + 1;
     raci["SecOps"] = raci["SecOps"] || {};
     if (gg.team !== "SecOps") raci["SecOps"].I = (raci["SecOps"].I || 0) + 1;
-    if (x.sev === "critical") {
+    if (x.sev === "critical" && !(gg.team === "SecOps" && gg.raci === "A")) {
       raci["SecOps"].A = (raci["SecOps"].A || 0) + 1;
     }
   });
+  var breachedList = a
+    .filter(function (x) {
+      return x.breached;
+    })
+    .sort(function (p, q) {
+      return p.daysLeft - q.daysLeft;
+    });
   var unassignedCrit = a.filter(function (x) {
     return x.sev === "critical" && !ctx.g(x).assigned;
   });
@@ -149,15 +172,43 @@ export function Sla(ctx) {
     };
   });
   function dispatch() {
-    var asg = {};
+    var asg = {},
+      teams = {},
+      uniqTeams = [];
     unassignedCrit.forEach(function (x) {
+      var gg = ctx.g(x),
+        tm = gg.team || "Server Team";
       asg[x.key] = ctx.nextTicket();
+      teams[x.key] = tm;
+      if (uniqTeams.indexOf(tm) < 0) uniqTeams.push(tm);
     });
+    var MAX_DETAIL = 3500;
+    var parts = unassignedCrit.map(function (x) {
+      return asg[x.key] + " " + x.name;
+    });
+    var detail = "";
+    for (var i = 0; i < parts.length; i++) {
+      var next = (detail ? detail + "; " : "") + parts[i];
+      var rem = parts.length - i - 1;
+      var suffix = rem > 0 ? "… (+" + rem + " more)" : "";
+      if (next.length + suffix.length > MAX_DETAIL) {
+        if (!detail) {
+          var truncSuffix = rem > 0 ? "… (+" + rem + " more)" : "…";
+          detail =
+            parts[i].slice(0, Math.max(0, MAX_DETAIL - truncSuffix.length)) +
+            truncSuffix;
+        } else {
+          detail += "… (+" + (parts.length - i) + " more)";
+        }
+        break;
+      }
+      detail = next;
+    }
     ctx.govUndoable(
       Object.keys(asg),
       function (k) {
         return {
-          team: "Server Team",
+          team: teams[k],
           assigned: true,
           ticket: asg[k],
           status: "To Do",
@@ -165,14 +216,12 @@ export function Sla(ctx) {
       },
       {
         title: unassignedCrit.length + " tickets dispatched",
-        message: "Unassigned Critical findings → Server Team",
+        message:
+          "Unassigned Critical findings → " +
+          (uniqTeams.length === 1 ? uniqTeams[0] : "owner teams"),
       },
       "TICKET",
-      unassignedCrit
-        .map(function (x) {
-          return asg[x.key] + " " + x.name;
-        })
-        .join("; "),
+      detail,
     );
   }
   return (
@@ -238,7 +287,12 @@ export function Sla(ctx) {
               onClick={function () {
                 se[1]({
                   base: Object.assign({}, SLA_DEFAULTS),
-                  tier: {},
+                  tier: {
+                    1: {
+                      critical: 7,
+                      high: 15,
+                    },
+                  },
                 });
               }}
             >
@@ -297,6 +351,8 @@ export function Sla(ctx) {
       <section className="grid-sla">
         <V.SlaBreachCard
           breakdown={bd}
+          sla={ctx.sla}
+          slaTier={ctx.slaTier}
           onSelect={function (s) {
             ctx.setFilters(
               Object.assign({}, EMPTY_FILTERS, {
@@ -315,40 +371,67 @@ export function Sla(ctx) {
         >
           <V.SlaTrend months={months} />
         </V.WidgetCard>
-        <V.WidgetCard title="Breached findings" draggable={false}>
-          <div className="stack">
-            {a
-              .filter(function (x) {
-                return x.breached;
-              })
-              .sort(function (p, q) {
-                return p.daysLeft - q.daysLeft;
-              })
-              .map(function (x) {
-                return (
-                  <div
-                    {...Object.assign(
-                      {
-                        key: x.id,
+        <V.WidgetCard
+          title="Breached findings"
+          draggable={false}
+          actions={
+            breachedList.length > 50 ? (
+              <V.Button
+                size="sm"
+                variant="ghost"
+                onClick={function () {
+                  ctx.setFilters(
+                    Object.assign({}, EMPTY_FILTERS, {
+                      cross: {
+                        slaStatus: "Breached",
                       },
-                      openRow(ctx, x.key, "breach-item"),
-                    )}
-                  >
-                    <V.SeverityBadge severity={x.sev} />
-                    <span className="breach-name">{x.name}</span>
-                    <V.SlaPill status="breached" days={-x.daysLeft} />
-                  </div>
-                );
-              })}
-            {a.some(function (x) {
-              return x.breached;
-            }) ? null : (
-              <V.EmptyState
-                title="No findings are past their SLA."
-                hint="Breached findings appear here, soonest overdue first."
-              />
-            )}
-          </div>
+                    }),
+                  );
+                  ctx.showFindings();
+                }}
+              >
+                {"View all " + breachedList.length + " in Findings"}
+              </V.Button>
+            ) : null
+          }
+        >
+          {breachedList.length ? (
+            <>
+              <div
+                className="stack"
+                style={{ maxHeight: 320, overflowY: "auto" }}
+              >
+                {breachedList.slice(0, 50).map(function (x) {
+                  return (
+                    <div
+                      {...Object.assign(
+                        {
+                          key: x.id,
+                        },
+                        openRow(ctx, x.key, "breach-item"),
+                      )}
+                    >
+                      <V.SeverityBadge severity={x.sev} />
+                      <span className="breach-name">{x.name}</span>
+                      <V.SlaPill status="breached" days={-x.daysLeft} />
+                    </div>
+                  );
+                })}
+              </div>
+              {breachedList.length > 50 ? (
+                <p className="up-help">
+                  {"Showing top 50 of " +
+                    breachedList.length +
+                    " overdue findings."}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <V.EmptyState
+              title="No findings are past their SLA."
+              hint="Breached findings appear here, soonest overdue first."
+            />
+          )}
         </V.WidgetCard>
       </section>
       <V.WidgetCard title="C.H.I. SLA projection" draggable={false}>
@@ -359,7 +442,19 @@ export function Sla(ctx) {
       <section className="grid-2">
         <V.WidgetCard title="RACI matrix · active findings" draggable={false}>
           <div className="scroll-x">
-            <V.RaciMatrix data={raci} />
+            <V.RaciMatrix
+              data={raci}
+              onSelect={function (team) {
+                ctx.setFilters(
+                  Object.assign({}, EMPTY_FILTERS, {
+                    cross: {
+                      team: team,
+                    },
+                  }),
+                );
+                ctx.showFindings();
+              }}
+            />
           </div>
         </V.WidgetCard>
         <V.WidgetCard
@@ -450,7 +545,7 @@ export function Sla(ctx) {
             <V.StackedBarChart
               static={true}
               labels={ctx.batches.map(function (b) {
-                return b.label;
+                return batchLabels[b.id] || b.label;
               })}
               series={aging}
               height={200}
@@ -461,7 +556,7 @@ export function Sla(ctx) {
           <V.LineChart
             static={true}
             labels={ctx.batches.map(function (b) {
-              return b.label;
+              return batchLabels[b.id] || b.label;
             })}
             series={traj}
             height={200}

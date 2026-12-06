@@ -12,30 +12,96 @@ import {
 import React, { useState } from "react";
 import * as V from "@/ui";
 
+var DIM_OPTS = DIMS.map(function (d) {
+  return [d[0], d[1]];
+});
+
+function isValidDim(g) {
+  return Boolean(
+    g &&
+      DIMS.some(function (d) {
+        return d[0] === g;
+      }),
+  );
+}
+
+var NO_GROUP_CHARTS = ["kpi", "slabreach", "hostrisk", "exposure", "heatmap"];
+
+function normalizeCfg(cfg0) {
+  var cfg = Object.assign({}, cfg0 || {});
+  if (cfg.chart === "histogram") {
+    cfg.group = "cvssBucket";
+  } else if (cfg.chart === "heatmap") {
+    cfg.group = "host";
+  } else if (cfg.chart === "radar") {
+    if (cfg.group !== "posture" && !isValidDim(cfg.group)) {
+      cfg.group = "severity";
+    }
+  } else {
+    if (cfg.group === "posture") {
+      cfg.group = "severity";
+    } else if (
+      NO_GROUP_CHARTS.indexOf(cfg.chart) < 0 &&
+      !isValidDim(cfg.group)
+    ) {
+      cfg.group = "severity";
+    }
+  }
+  if (cfg.colorBy && cfg.colorBy === cfg.group) {
+    delete cfg.colorBy;
+  }
+  return cfg;
+}
+
+function noop() {}
+
 export function WidgetBuilder(p) {
-  var w = useState(p.widget),
+  var w = useState(function () {
+      return Object.assign({}, p.widget, {
+        cfg: normalizeCfg(p.widget && p.widget.cfg),
+      });
+    }),
     cur = w[0],
     setW = w[1],
     c = cur.cfg;
-  function setC(k, v) {
-    var n = Object.assign({}, cur, {
-      cfg: Object.assign({}, c),
+  var pc = useState({}),
+    previewCross = pc[0],
+    setPreviewCross = pc[1];
+  function previewSetCross(field, val) {
+    setPreviewCross(function (prev) {
+      var next = Object.assign({}, prev);
+      if (val == null) delete next[field];
+      else next[field] = val;
+      return next;
     });
-    if (v === "" || v == null) delete n.cfg[k];
-    else n.cfg[k] = v;
-    setW(n);
+  }
+  var previewDc = {
+    ctx: Object.assign({}, p.dc && p.dc.ctx, {
+      openHost: noop,
+      showFindings: noop,
+      openFinding: noop,
+      setFilters: noop,
+    }),
+    bi: p.dc && p.dc.bi,
+    f: Object.assign({}, p.dc && p.dc.f, {
+      cross: previewCross,
+    }),
+    setCross: previewSetCross,
+  };
+  function setC(k, v) {
+    setW(function (prev) {
+      var nextCfg = Object.assign({}, prev.cfg);
+      if (v === "" || v == null) delete nextCfg[k];
+      else nextCfg[k] = v;
+      return Object.assign({}, prev, {
+        cfg: normalizeCfg(nextCfg),
+      });
+    });
   }
   var needsGroup =
-    ["kpi", "slabreach", "hostrisk", "exposure", "heatmap"].indexOf(c.chart) <
-      0 && !(c.chart === "radar" && c.group === "posture");
+    NO_GROUP_CHARTS.indexOf(c.chart) < 0 &&
+    !(c.chart === "radar" && c.group === "posture");
   var fixedGroup = c.chart === "histogram";
-  if (fixedGroup && c.group !== "cvssBucket")
-    setTimeout(function () {
-      setC("group", "cvssBucket");
-    }, 0);
-  var dimOpts = DIMS.map(function (d) {
-    return [d[0], d[1]];
-  });
   return (
     <V.Modal
       title={p.widget.title ? "Edit widget" : "Widget builder"}
@@ -67,11 +133,12 @@ export function WidgetBuilder(p) {
               placeholder={autoTitle(c)}
               value={cur.title || ""}
               onChange={function (e) {
-                setW(
-                  Object.assign({}, cur, {
-                    title: e.target.value,
-                  }),
-                );
+                var title = e.target.value;
+                setW(function (prev) {
+                  return Object.assign({}, prev, {
+                    title: title,
+                  });
+                });
               }}
             />
           </label>
@@ -88,8 +155,14 @@ export function WidgetBuilder(p) {
             <Sel
               id="wb-group"
               label="Group by"
-              value={fixedGroup ? "cvssBucket" : c.group}
-              options={dimOpts}
+              value={
+                fixedGroup
+                  ? "cvssBucket"
+                  : isValidDim(c.group)
+                    ? c.group
+                    : DIM_OPTS[0][0]
+              }
+              options={DIM_OPTS}
               onChange={function (v) {
                 setC("group", v);
               }}
@@ -112,7 +185,7 @@ export function WidgetBuilder(p) {
               label="Split by (colour)"
               value={c.colorBy || ""}
               options={[["", "None"]].concat(
-                dimOpts.filter(function (d) {
+                DIM_OPTS.filter(function (d) {
                   return d[0] !== c.group;
                 }),
               )}
@@ -166,7 +239,7 @@ export function WidgetBuilder(p) {
               }}
             />
           ) : null}
-          {ORDERS[c.group] || TIME_DIMS[c.group] ? (
+          {needsGroup && (ORDERS[c.group] || TIME_DIMS[c.group]) ? (
             <p className="up-help">
               {(DIM_LABEL[c.group] || "") + " keeps its natural order."}
             </p>
@@ -174,7 +247,7 @@ export function WidgetBuilder(p) {
         </div>
         <div className="wb-preview">
           <V.WidgetCard title={cur.title || autoTitle(c)} draggable={false}>
-            <WidgetBody cfg={c} rows={p.rows} hist={p.hist} dc={p.dc} />
+            <WidgetBody cfg={c} rows={p.rows} hist={p.hist} dc={previewDc} />
           </V.WidgetCard>
         </div>
       </div>

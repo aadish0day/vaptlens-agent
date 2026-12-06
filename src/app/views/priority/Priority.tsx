@@ -1,15 +1,20 @@
 import { PageHead } from "@/app/components/PageHead";
 import { openRow } from "@/app/components/utils";
-import { count, hostLabel } from "@/app/lib/common";
-import { SSVC_TONE } from "@/app/views/findings/utils";
-import React, { useState } from "react";
+import { RO_REASON, hostLabel } from "@/app/lib/common";
+import { biCtx } from "@/app/lib/filters";
+import { SSVC_TONE, applyFilters } from "@/app/views/findings/utils";
+import { createRedactor, redactFindings } from "@/lib/redaction";
+import {
+  APPROVALS,
+  ApprovalStateResponse,
+  TRIAGE,
+  TriageRunResponse,
+} from "@/lib/store";
+import React, { useEffect, useMemo, useState } from "react";
 import * as V from "@/ui";
 
 /* ================= 4. Prioritization ================= */
 export function Priority(ctx) {
-  var a = ctx.active.slice().sort(function (x, y) {
-    return y.risk - x.risk;
-  });
   var RT = 40,
     ET = 6;
   function quad(x) {
@@ -23,10 +28,246 @@ export function Priority(ctx) {
         ? "deferrable"
         : "mundane";
   }
+  var useDashFilters = useState(true);
+  var activeAll = ctx.active || [];
+  var a = useMemo(
+    function () {
+      var rows =
+        useDashFilters[0] && ctx.filters
+          ? applyFilters(activeAll, ctx.filters, biCtx(ctx))
+          : activeAll.slice();
+      return rows.slice().sort(function (x, y) {
+        return y.risk - x.risk;
+      });
+    },
+    [activeAll, ctx.filters, ctx.batches, useDashFilters[0]],
+  );
   var q = useState("quickwins");
-  var list = a.filter(function (x) {
-    return quad(x) === q[0];
+  var exposure = useState("internal");
+  var sensitivity = useState("medium");
+  var aiBusy = useState(false);
+  var aiErr = useState("");
+  var aiRun = useState<TriageRunResponse | null>(null);
+  var evalBusy = useState(false);
+  var evalReport = useState<any[] | null>(null);
+  var openTraceId = useState<string | null>(null);
+  var apBusy = useState<Record<string, boolean>>({});
+  var approverEmail = useState("manager@example.com");
+  var secondaryEmail = useState("sec-lead@example.com");
+  var wfState = useState<ApprovalStateResponse>({
+    approvals: [],
+    tickets: [],
+    retests: [],
+    executions: [],
   });
+  var wfMsg = useState("");
+
+  var findingById = useMemo(
+    function () {
+      var map: Record<string, any> = {};
+      var addRows = function (rows: any[]) {
+        for (var i = 0; i < rows.length; i++) {
+          var x = rows[i];
+          if (!x) continue;
+          if (x.key && !map[x.key]) map[x.key] = x;
+          if (x.id && !map[x.id]) map[x.id] = x;
+        }
+      };
+      addRows(ctx.active || []);
+      addRows(ctx.data || []);
+      return map;
+    },
+    [ctx.active, ctx.data],
+  );
+
+  var tracesByFinding = useMemo(
+    function () {
+      var map: Record<string, any[]> = {};
+      var traces = (aiRun[0] && aiRun[0].traces) || [];
+      for (var i = 0; i < traces.length; i++) {
+        var t = traces[i];
+        var id = t.findingId || t.finding_id || "";
+        if (!id) continue;
+        if (!map[id]) map[id] = [];
+        map[id].push(t);
+      }
+      return map;
+    },
+    [aiRun[0]],
+  );
+
+  var quadCounts = useMemo(
+    function () {
+      var c: Record<string, number> = {
+        quickwins: 0,
+        strategic: 0,
+        mundane: 0,
+        deferrable: 0,
+      };
+      for (var i = 0; i < a.length; i++) {
+        c[quad(a[i])]++;
+      }
+      return c;
+    },
+    [a],
+  );
+
+  var list = useMemo(
+    function () {
+      return a.filter(function (x) {
+        return quad(x) === q[0];
+      });
+    },
+    [a, q[0]],
+  );
+
+  function refreshApprovals() {
+    APPROVALS.list()
+      .then(function (data) {
+        wfState[1](data);
+      })
+      .catch(function () {});
+  }
+
+  useEffect(function () {
+    TRIAGE.list()
+      .then(function (runs) {
+        if (Array.isArray(runs) && runs.length && runs[0].id) {
+          return TRIAGE.get(runs[0].id).then(function (detail) {
+            aiRun[1](detail);
+          });
+        }
+      })
+      .catch(function () {});
+    refreshApprovals();
+  }, []);
+
+  function runMultiAgentTriage() {
+    var top = a.slice(0, 25);
+    if (!top.length) return;
+    aiBusy[1](true);
+    aiErr[1]("");
+    var redacted = redactFindings(top, { aliases: ctx.aliases || {} });
+    TRIAGE.run({
+      findings: redacted.findings,
+      assetContext: { exposure: exposure[0], sensitivity: sensitivity[0] },
+      threshold: 40,
+      maxRetries: 2,
+    })
+      .then(function (res) {
+        aiRun[1](res);
+        aiBusy[1](false);
+      })
+      .catch(function (e) {
+        aiErr[1]((e && e.message) || "Multi-agent triage failed.");
+        aiBusy[1](false);
+      });
+  }
+
+  function runPromptEval() {
+    evalBusy[1](true);
+    aiErr[1]("");
+    var dataset = a.length
+      ? redactFindings(a.slice(0, 5), { aliases: ctx.aliases || {} }).findings.map(
+          function (f) {
+            return { finding: f, expectedCves: f.cves || [] };
+          },
+        )
+      : [
+          {
+            finding: {
+              id: "eval-synth-1",
+              title: "Apache Log4j2 Remote Code Execution",
+              severity: "critical",
+              cvss: 10.0,
+              cves: ["CVE-2021-44228"],
+              asset_ref: "HOST-EVAL-1",
+              description: "Log4j2 JNDI lookup allows arbitrary code execution.",
+              solution: "Upgrade Apache Log4j2 to 2.17.1 or later.",
+            },
+            expectedCves: ["CVE-2021-44228"],
+          },
+          {
+            finding: {
+              id: "eval-synth-2",
+              title: "OpenSSH Prefix Truncation (Terrapin)",
+              severity: "medium",
+              cvss: 5.9,
+              cves: ["CVE-2023-48795"],
+              asset_ref: "HOST-EVAL-2",
+              description: "OpenSSH handshake prefix truncation vulnerability.",
+              solution: "Upgrade OpenSSH to 9.6p1 or disable affected ciphers.",
+            },
+            expectedCves: ["CVE-2023-48795"],
+          },
+        ];
+    TRIAGE.evaluatePrompts({ dataset: dataset })
+      .then(function (res) {
+        evalReport[1](res && Array.isArray(res.report) ? res.report : []);
+        evalBusy[1](false);
+      })
+      .catch(function (e) {
+        aiErr[1]((e && e.message) || "Prompt strategy evaluation failed.");
+        evalBusy[1](false);
+      });
+  }
+  function requestApproval(r: any, fid: string, finding: any) {
+    if (apBusy[0][fid]) return;
+    apBusy[1](function (prev) {
+      return Object.assign({}, prev, { [fid]: true });
+    });
+    var redactor = createRedactor({ aliases: ctx.aliases || {} });
+    var rawHost = r.asset_ref || r.host || (finding && finding.host) || "";
+    var assetRef = rawHost ? redactor.registerHost(rawHost) || "HOST-?" : "HOST-?";
+    var rawTitle =
+      (finding && finding.name) ||
+      (r.remediation && r.remediation.summary) ||
+      "Finding " + fid;
+    var title = redactor.redactText(String(rawTitle)) || "Finding " + fid;
+    var severity =
+      r.severity ||
+      (finding && finding.sev) ||
+      (r.risk_score >= 85
+        ? "critical"
+        : r.risk_score >= 60
+          ? "high"
+          : r.risk_score >= 30
+            ? "medium"
+            : "low");
+    APPROVALS.request({
+      findingId: fid,
+      triageRunId: aiRun[0]?.runId || aiRun[0]?.run?.id,
+      title: title,
+      severity: severity,
+      riskScore: r.risk_score,
+      ssvcDecision: r.ssvc_decision,
+      assetRef: assetRef,
+      aiReasoning: r.justification,
+      approverEmail: approverEmail[0],
+      secondaryApproverEmail: secondaryEmail[0],
+    })
+      .then(function (res) {
+        wfMsg[1](
+          "Approval requested (" +
+            res.approvalId.slice(0, 8) +
+            " · " +
+            res.dispatchStatus +
+            ").",
+        );
+        refreshApprovals();
+      })
+      .catch(function (e) {
+        wfMsg[1]((e && e.message) || "Failed to request approval.");
+      })
+      .finally(function () {
+        apBusy[1](function (prev) {
+          var next = Object.assign({}, prev);
+          delete next[fid];
+          return next;
+        });
+      });
+  }
+
   var names = {
     quickwins: "Quick Wins",
     strategic: "Strategic",
@@ -55,9 +296,7 @@ export function Priority(ctx) {
                   <V.QuadrantTile
                     key={k}
                     kind={k}
-                    count={count(a, function (x) {
-                      return quad(x) === k;
-                    })}
+                    count={quadCounts[k] || 0}
                     selected={q[0] === k}
                     onClick={function () {
                       q[1](k);
@@ -70,8 +309,40 @@ export function Priority(ctx) {
           <span className="axis-x">Effort →</span>
         </div>
         <V.WidgetCard
-          title={"Triage queue · " + names[q[0]] + " · " + list.length}
+          title={
+            "Triage queue · " +
+            names[q[0]] +
+            " · " +
+            list.length +
+            (useDashFilters[0] && a.length !== activeAll.length
+              ? " (filtered from " + activeAll.length + ")"
+              : "")
+          }
           draggable={false}
+          actions={
+            ctx.filters ? (
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: 12,
+                  color: "var(--ink-muted)",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={useDashFilters[0]}
+                  onChange={function (e) {
+                    useDashFilters[1](e.target.checked);
+                  }}
+                />
+                Apply dashboard filters
+              </label>
+            ) : null
+          }
         >
           {list.length ? (
             <div className="triage">
@@ -97,10 +368,12 @@ export function Priority(ctx) {
                             : "")}
                       </span>
                     </div>
-                    <span className={"ssvc ssvc-" + SSVC_TONE[x.ssvc.decision]}>
-                      {x.ssvc.decision}
-                    </span>
-                    <V.EffortMeter value={x.effort} />
+                    <div className="triage-aside">
+                      <span className={"ssvc ssvc-" + SSVC_TONE[x.ssvc.decision]}>
+                        {x.ssvc.decision}
+                      </span>
+                      <V.EffortMeter value={x.effort} />
+                    </div>
                   </div>
                 );
               })}
@@ -110,6 +383,347 @@ export function Priority(ctx) {
           )}
         </V.WidgetCard>
       </section>
+      <V.WidgetCard
+        title="Multi-Agent AI Triage & Reasoning Trace"
+        draggable={false}
+      >
+        <div
+          style={{
+            display: "flex",
+            gap: 10,
+            flexWrap: "wrap",
+            alignItems: "center",
+            marginBottom: 12,
+          }}
+        >
+          <label className="wb-field" style={{ minWidth: 140 }}>
+            <span className="vl-label">Exposure</span>
+            <select
+              className="wb-select"
+              value={exposure[0]}
+              onChange={function (e) {
+                exposure[1](e.target.value);
+              }}
+            >
+              <option value="internet">Internet-facing</option>
+              <option value="dmz">DMZ</option>
+              <option value="internal">Internal</option>
+              <option value="isolated">Isolated</option>
+            </select>
+          </label>
+          <label className="wb-field" style={{ minWidth: 140 }}>
+            <span className="vl-label">Sensitivity</span>
+            <select
+              className="wb-select"
+              value={sensitivity[0]}
+              onChange={function (e) {
+                sensitivity[1](e.target.value);
+              }}
+            >
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </label>
+          <V.Button
+            size="sm"
+            variant="primary"
+            restricted={ctx.readOnly}
+            restrictedReason={RO_REASON}
+            disabled={aiBusy[0] || !a.length}
+            onClick={runMultiAgentTriage}
+          >
+            {aiBusy[0]
+              ? "Running 4-Agent Pipeline…"
+              : "Run Multi-Agent Triage (top " + Math.min(25, a.length) + " redacted)"}
+          </V.Button>
+          <V.Button
+            size="sm"
+            restricted={ctx.readOnly}
+            restrictedReason={RO_REASON}
+            disabled={evalBusy[0]}
+            onClick={runPromptEval}
+          >
+            {evalBusy[0] ? "Evaluating Prompts…" : "Prompt Strategy Eval (Sec 7.3)"}
+          </V.Button>
+          {aiErr[0] ? <span className="up-err">{aiErr[0]}</span> : null}
+        </div>
+        {wfMsg[0] ? (
+          <div className="up-help" role="status" style={{ marginBottom: 10 }}>
+            {wfMsg[0]}
+          </div>
+        ) : null}
+        {evalReport[0] && evalReport[0].length ? (
+          <div className="scroll-x" style={{ marginBottom: 12 }}>
+            <table className="ledger" style={{ fontSize: 12 }}>
+              <thead>
+                <tr>
+                  <th>Strategy</th>
+                  <th>Total</th>
+                  <th>Hallucinated CVE Rate</th>
+                  <th>Incorrect Fix Rate</th>
+                  <th>Abstention Rate</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evalReport[0].map(function (row, idx) {
+                  return (
+                    <tr key={row.strategy || idx}>
+                      <td className="vl-mono">{row.strategy}</td>
+                      <td className="vl-mono">{row.total}</td>
+                      <td className="vl-mono">
+                        {((Number(row.hallucinatedCveRate) || 0) * 100).toFixed(1) + "%"}
+                      </td>
+                      <td className="vl-mono">
+                        {((Number(row.incorrectFixRate) || 0) * 100).toFixed(1) + "%"}
+                      </td>
+                      <td className="vl-mono">
+                        {((Number(row.abstentionRate) || 0) * 100).toFixed(1) + "%"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        {aiRun[0] && aiRun[0].results && aiRun[0].results.length ? (
+          <div className="triage">
+            {aiRun[0].results.map(function (r) {
+              var fid = r.findingId || r.finding_id || "";
+              var finding = findingById[fid];
+              var traces = tracesByFinding[fid] || [];
+              var expanded = openTraceId[0] === fid;
+              var rowTitle =
+                (finding && finding.name) ||
+                (r.remediation && r.remediation.title) ||
+                "";
+              return (
+                <div
+                  key={fid}
+                  style={{
+                    borderBottom: "1px solid var(--border, rgba(128,128,128,0.2))",
+                    padding: "8px 0",
+                  }}
+                >
+                  <div className="triage-row">
+                    <span className={"ssvc ssvc-" + (SSVC_TONE[r.ssvc_decision] || "track")}>
+                      {r.priority_tier + " · " + r.ssvc_decision}
+                    </span>
+                    <div className="triage-main">
+                      <span className="triage-t">
+                        {finding && finding.key && ctx.openFinding ? (
+                          <button
+                            type="button"
+                            className="inline-link"
+                            style={{ textAlign: "left", fontWeight: 600, marginRight: 6 }}
+                            onClick={function () {
+                              ctx.openFinding(finding.key);
+                            }}
+                          >
+                            {rowTitle || fid}
+                          </button>
+                        ) : rowTitle ? (
+                          <span style={{ fontWeight: 600, marginRight: 6 }}>{rowTitle}</span>
+                        ) : null}
+                        {(finding ? hostLabel(finding) + " · " : "") +
+                          "Risk " +
+                          r.risk_score +
+                          "/100 · " +
+                          (r.verified
+                            ? "Verified"
+                            : r.needs_review
+                              ? "Needs Human Review"
+                              : "Pending") +
+                          (r.retries ? " · " + r.retries + " retry" : "")}
+                      </span>
+                      <span className="triage-m">{r.justification}</span>
+                    </div>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <V.Button
+                        size="sm"
+                        onClick={function () {
+                          openTraceId[1](function (cur) {
+                            return cur === fid ? null : fid;
+                          });
+                        }}
+                      >
+                        {expanded
+                          ? "Hide trace"
+                          : "Reasoning trace (" + traces.length + ")"}
+                      </V.Button>
+                      <V.Button
+                        size="sm"
+                        restricted={ctx.readOnly}
+                        restrictedReason={RO_REASON}
+                        disabled={!!apBusy[0][fid]}
+                        onClick={function () {
+                          requestApproval(r, fid, finding);
+                        }}
+                      >
+                        {apBusy[0][fid] ? "Requesting…" : "Request Approval (n8n)"}
+                      </V.Button>
+                    </div>
+                  </div>
+                  {expanded ? (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        padding: 10,
+                        borderRadius: 6,
+                        background: "var(--bg-subtle, rgba(0,0,0,0.04))",
+                        fontSize: 12,
+                      }}
+                    >
+                      {r.remediation && r.remediation.summary ? (
+                        <div style={{ marginBottom: 8 }}>
+                          <strong>Remediation ({r.remediation.status || "ok"}): </strong>
+                          {r.remediation.summary}
+                        </div>
+                      ) : null}
+                      {traces.map(function (t, ti) {
+                        return (
+                          <div
+                            key={ti}
+                            style={{
+                              padding: "4px 0",
+                              fontFamily: "var(--font-mono, monospace)",
+                              fontSize: 11,
+                            }}
+                          >
+                            {"[" +
+                              t.agent.toUpperCase() +
+                              " · attempt " +
+                              t.attempt +
+                              "] " +
+                              t.provider +
+                              "/" +
+                              t.model +
+                              " → " +
+                              (t.passed ? "PASS" : "FAIL") +
+                              " (" +
+                              (t.latencyMs ?? t.latency_ms ?? 0) +
+                              " ms)"}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <V.EmptyState title="No AI triage run yet. Click 'Run Multi-Agent Triage' to enrich, prioritize, draft fixes, and cross-verify." />
+        )}
+      </V.WidgetCard>
+      <V.WidgetCard
+        title="n8n Approval, Ticketing & Workflow Execution Trail"
+        draggable={false}
+      >
+        <div
+          style={{
+            display: "flex",
+            gap: 10,
+            flexWrap: "wrap",
+            alignItems: "center",
+            marginBottom: 12,
+          }}
+        >
+          <label className="wb-field" style={{ minWidth: 200 }}>
+            <span className="vl-label">Manager Email</span>
+            <input
+              className="wb-select"
+              value={approverEmail[0]}
+              onChange={function (e) {
+                approverEmail[1](e.target.value);
+              }}
+            />
+          </label>
+          <label className="wb-field" style={{ minWidth: 200 }}>
+            <span className="vl-label">Secondary Approver</span>
+            <input
+              className="wb-select"
+              value={secondaryEmail[0]}
+              onChange={function (e) {
+                secondaryEmail[1](e.target.value);
+              }}
+            />
+          </label>
+          <V.Button
+            size="sm"
+            restricted={ctx.readOnly}
+            restrictedReason={RO_REASON}
+            onClick={function () {
+              APPROVALS.escalate()
+                .then(function (r) {
+                  wfMsg[1](
+                    "Escalation check: " +
+                      r.remindedCount +
+                      " reminded, " +
+                      r.escalatedCount +
+                      " escalated.",
+                  );
+                  refreshApprovals();
+                })
+                .catch(function (e) {
+                  wfMsg[1]((e && e.message) || "Escalation check failed.");
+                });
+            }}
+          >
+            Check SLA Escalations
+          </V.Button>
+          {wfMsg[0] ? (
+            <span className="up-help" role="status">
+              {wfMsg[0]}
+            </span>
+          ) : null}
+        </div>
+        {wfState[0].approvals.length ? (
+          <div className="triage">
+            {wfState[0].approvals.map(function (ap) {
+              var tkt = wfState[0].tickets.find(function (t) {
+                return t.approval_id === ap.id;
+              });
+              return (
+                <div key={ap.id} className="triage-row">
+                  <span className="ssvc ssvc-track">{ap.status.toUpperCase()}</span>
+                  <div className="triage-main">
+                    <span className="triage-t">
+                      {ap.title +
+                        (tkt ? " · Ticket " + tkt.external_ref : "") +
+                        (ap.rejection_disposition
+                          ? " · " + ap.rejection_disposition
+                          : "")}
+                    </span>
+                    <span className="triage-m">
+                      {"Approver: " +
+                        ap.approver_email +
+                        " · Risk " +
+                        ap.risk_score +
+                        (ap.decision_reason ? " · Reason: " + ap.decision_reason : "")}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+            {wfState[0].executions.length ? (
+              <div
+                style={{
+                  marginTop: 8,
+                  fontSize: 11,
+                  fontFamily: "var(--font-mono, monospace)",
+                }}
+              >
+                {"Workflow Executions Recorded: " + wfState[0].executions.length}
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <V.EmptyState title="No n8n approval workflows triggered yet." />
+        )}
+      </V.WidgetCard>
     </div>
   );
 }

@@ -22,7 +22,9 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]
 FROM node:24-alpine AS sync
 WORKDIR /app
 RUN npm install --no-save --no-audit --no-fund pg@8.23.1
-COPY --chmod=0444 server/server.mjs server/kev-bundled.json ./
+COPY --chmod=0444 server/server.mjs server/intel.mjs server/kev-bundled.json server/exploitdb-bundled.json ./
+COPY --chmod=0555 server/agents ./agents
+COPY --chmod=0555 server/workflows ./workflows
 COPY --chmod=0555 scripts/backup.mjs ./scripts/backup.mjs
 RUN mkdir -p /data/backups && chown -R node:node /data
 USER node

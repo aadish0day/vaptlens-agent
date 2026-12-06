@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ChartLegend } from "@/ui/ChartLegend";
-import { chartFrame, seriesColor } from "@/ui/core";
+import { chartFrame, kbd, seriesColor, useSel } from "@/ui/core";
 
 const h = React.createElement;
 
@@ -21,6 +21,11 @@ export function LineChart(props) {
   });
   var nice = Math.ceil(mx / 4) * 4 || 4;
   var hov = useState(null);
+  var sel = useSel(props);
+  var interactive = !props.static;
+  var selIdx = sel[0] != null ? labels.indexOf(sel[0]) : -1;
+  var step =
+    labels.length > 1 ? (W - padL - 16) / (labels.length - 1) : W - padL - 16;
   function X(i) {
     return padL + 8 + (i * (W - padL - 16)) / Math.max(1, labels.length - 1);
   }
@@ -82,6 +87,8 @@ export function LineChart(props) {
         </defs>
         {chartFrame(W, H, padL, padB, padT, nice, [0, 0.25, 0.5, 0.75, 1])}
         {labels.map(function (l, i) {
+          var isSel = sel[0] === l,
+            isDim = sel[0] != null && !isSel;
           return (
             <text
               key={"x" + i}
@@ -89,12 +96,28 @@ export function LineChart(props) {
               x={X(i)}
               y={H - 8}
               textAnchor="middle"
+              style={{
+                fill: isSel ? "var(--chart-selected)" : undefined,
+                fontWeight: isSel ? 700 : undefined,
+                opacity: isDim ? "var(--opacity-dimmed)" : undefined,
+              }}
             >
               {l}
             </text>
           );
         })}
-        {hov[0] != null ? (
+        {selIdx >= 0 ? (
+          <line
+            x1={X(selIdx)}
+            x2={X(selIdx)}
+            y1={padT}
+            y2={H - padB}
+            stroke="var(--chart-selected)"
+            strokeWidth={1.5}
+            strokeDasharray="3 3"
+          />
+        ) : null}
+        {hov[0] != null && hov[0] !== selIdx ? (
           <line
             className="vl-crosshair"
             x1={X(hov[0])}
@@ -132,15 +155,23 @@ export function LineChart(props) {
                 strokeDasharray={s.dashed ? "5 4" : null}
               />
               {s.values.map(function (v, j) {
-                return v == null ? null : (
+                if (v == null) return null;
+                var isSelPt = sel[0] === labels[j],
+                  isDimPt = sel[0] != null && !isSelPt;
+                return (
                   <circle
                     key={j}
                     cx={X(j)}
                     cy={Y(v)}
-                    r={hov[0] === j ? 4.5 : 2.5}
+                    r={isSelPt ? 5 : hov[0] === j ? 4.5 : 2.5}
                     fill={seriesColor(s, i)}
-                    stroke="var(--surface-100)"
-                    strokeWidth={1.5}
+                    stroke={
+                      isSelPt ? "var(--chart-selected)" : "var(--surface-100)"
+                    }
+                    strokeWidth={isSelPt ? 2.5 : 1.5}
+                    style={
+                      isDimPt ? { opacity: "var(--opacity-dimmed)" } : undefined
+                    }
                   />
                 );
               })}
@@ -148,18 +179,65 @@ export function LineChart(props) {
           );
         })}
         {labels.map(function (l, i) {
+          var left = i === 0 ? padL : X(i) - step / 2,
+            right = i === labels.length - 1 ? W : X(i) + step / 2,
+            tip =
+              l +
+              ": " +
+              series
+                .map(function (s) {
+                  return (
+                    s.label + " " + (s.values[i] != null ? s.values[i] : "n/a")
+                  );
+                })
+                .join(", ");
           return (
             <rect
               key={"hit" + i}
-              x={X(i) - 12}
+              x={left}
               y={padT}
-              width={24}
-              height={H - padB - padT}
+              width={Math.max(1, right - left)}
+              height={H - padT}
               fill="transparent"
+              style={interactive ? { cursor: "pointer" } : undefined}
+              role={interactive ? "button" : undefined}
+              tabIndex={interactive ? 0 : undefined}
+              aria-pressed={interactive ? sel[0] === l : undefined}
+              aria-label={interactive ? tip : undefined}
               onMouseEnter={function () {
                 hov[1](i);
               }}
-            />
+              onFocus={
+                interactive
+                  ? function () {
+                      hov[1](i);
+                    }
+                  : undefined
+              }
+              onBlur={
+                interactive
+                  ? function () {
+                      hov[1](null);
+                    }
+                  : undefined
+              }
+              onClick={
+                interactive
+                  ? function () {
+                      sel[1](l);
+                    }
+                  : undefined
+              }
+              onKeyDown={
+                interactive
+                  ? kbd(function () {
+                      sel[1](l);
+                    })
+                  : undefined
+              }
+            >
+              <title>{tip}</title>
+            </rect>
           );
         })}
       </svg>

@@ -4,8 +4,17 @@ import React from "react";
 export function RiskMeter(props) {
   var max = props.max || 100;
   var pct = Math.max(0, Math.min(100, (props.score / max) * 100));
-  var band =
-    pct >= 75 ? "critical" : pct >= 50 ? "high" : pct >= 25 ? "medium" : "low";
+  var band = props.band
+    ? String(props.band).toLowerCase() === "severe"
+      ? "critical"
+      : String(props.band).toLowerCase()
+    : pct >= 85
+      ? "critical"
+      : pct >= 70
+        ? "high"
+        : pct >= 50
+          ? "medium"
+          : "low";
   return (
     <div className="vl-risk">
       <div className="vl-risk-top">

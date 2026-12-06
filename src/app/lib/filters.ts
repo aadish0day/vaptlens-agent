@@ -6,6 +6,7 @@ export var EMPTY_FILTERS = {
   tools: [],
   hosts: [],
   ports: [],
+  bus: [],
   since: "All",
   kev: false,
   kevOverdue: false,
@@ -25,11 +26,51 @@ export var SINCE_DAYS = {
   "6 months": 183,
 };
 
+export function batchLabelMap(batches) {
+  var list = Array.isArray(batches) ? batches : [],
+    counts = {},
+    out = {},
+    used = {};
+  list.forEach(function (b) {
+    if (!b) return;
+    var base =
+      b.label != null && b.label !== "" ? String(b.label) : "Batch " + b.id;
+    counts[base] = (counts[base] || 0) + 1;
+  });
+  list.forEach(function (b) {
+    if (!b) return;
+    var base =
+      b.label != null && b.label !== "" ? String(b.label) : "Batch " + b.id;
+    var label = base;
+    if (counts[base] > 1) {
+      var extra = [];
+      if (b.date && base.indexOf(String(b.date)) < 0)
+        extra.push(String(b.date));
+      if (b.tools && base.indexOf(String(b.tools)) < 0)
+        extra.push(String(b.tools));
+      label =
+        base +
+        " #" +
+        b.id +
+        (extra.length ? " (" + extra.join(" · ") + ")" : "");
+    }
+    if (used[label]) {
+      var n = 2;
+      while (used[label + " (" + n + ")"]) n++;
+      label = label + " (" + n + ")";
+    }
+    used[label] = 1;
+    out[b.id] = label;
+  });
+  return out;
+}
+
 export function biCtx(ctx) {
-  var batchLabel = {},
+  var batches = (ctx && ctx.batches) || [],
+    batchLabel = batchLabelMap(batches),
     batchDate = {};
-  ctx.batches.forEach(function (b) {
-    batchLabel[b.id] = b.label;
+  batches.forEach(function (b) {
+    if (!b) return;
     batchDate[b.id] = b.date;
   });
   return {
@@ -42,13 +83,26 @@ export function biCtx(ctx) {
       return ctx.g(f).tags;
     },
     batchOrder: function (key) {
-      return ctx.batches.map(function (b) {
+      var seen = {},
+        out = [];
+      batches.forEach(function (b) {
+        if (!b) return;
+        var lbl;
         if (key === "scanMonth") {
-          var p = b.date.split("-");
-          return MONTHS[+p[1] - 1] + " " + p[0];
+          if (!b.date) lbl = "n/a";
+          else {
+            var p = String(b.date).split("-");
+            lbl = (MONTHS[+p[1] - 1] || "") + " " + p[0];
+          }
+        } else {
+          lbl = batchLabel[b.id];
         }
-        return b.label;
+        if (lbl && !seen[lbl]) {
+          seen[lbl] = 1;
+          out.push(lbl);
+        }
       });
+      return out;
     },
   };
 }

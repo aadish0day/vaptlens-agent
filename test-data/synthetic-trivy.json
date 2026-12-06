@@ -1,36 +1,117 @@
 {
   "SchemaVersion": 2,
-  "ArtifactName": "backend-api:latest",
+  "ArtifactName": "metasploitable-1:hardy",
   "ArtifactType": "container_image",
-  "CreatedAt": "2026-03-15T10:00:00Z",
+  "Metadata": {
+    "OS": {
+      "Family": "ubuntu",
+      "Name": "8.04"
+    },
+    "ImageConfig": {
+      "architecture": "i386",
+      "os": "linux"
+    }
+  },
   "Results": [
     {
-      "Target": "backend-api:latest (debian 12.5)",
+      "Target": "metasploitable-1:hardy (ubuntu 8.04)",
       "Class": "os-pkgs",
-      "Type": "debian",
+      "Type": "ubuntu",
       "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2015-3306",
+          "PkgName": "proftpd",
+          "InstalledVersion": "1.3.1-17ubuntu1",
+          "FixedVersion": "1.3.5-1.1",
+          "Status": "fixed",
+          "Severity": "CRITICAL",
+          "Title": "proftpd: mod_copy unauthenticated remote command execution",
+          "Description": "The mod_copy module in ProFTPD 1.3.5 allows remote attackers to read and write to arbitrary files via the site cpfr and site cpto commands.",
+          "SeveritySource": "nvd",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2015-3306",
+          "CweIDs": ["CWE-284"],
+          "CVSS": {
+            "nvd": {
+              "V3Score": 9.8,
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+            }
+          }
+        },
+        {
+          "VulnerabilityID": "CVE-2007-2447",
+          "PkgName": "samba",
+          "InstalledVersion": "3.0.28a-1ubuntu4.7",
+          "FixedVersion": "3.0.25a-1",
+          "Status": "fixed",
+          "Severity": "CRITICAL",
+          "Title": "samba: MS-RPC Remote Shell Command Execution",
+          "Description": "The MS-RPC functionality in smbd in Samba 3.0.0 through 3.0.25rc3 allows remote attackers to execute arbitrary commands via shell metacharacters.",
+          "SeveritySource": "nvd",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2007-2447",
+          "CweIDs": ["CWE-78"],
+          "CVSS": {
+            "nvd": {
+              "V3Score": 9.8,
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+            }
+          }
+        },
+        {
+          "VulnerabilityID": "CVE-2008-0166",
+          "PkgName": "openssl",
+          "InstalledVersion": "0.9.8g-4ubuntu3.8",
+          "FixedVersion": "0.9.8g-9ubuntu1",
+          "Status": "fixed",
+          "Severity": "HIGH",
+          "Title": "openssl: Predictable Random Number Generator in Debian/Ubuntu packages",
+          "Description": "OpenSSL generates predictable random numbers due to an incorrect patch in Debian/Ubuntu packages, compromising generated SSH host keys and SSL certificates.",
+          "SeveritySource": "nvd",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2008-0166",
+          "CweIDs": ["CWE-310"],
+          "CVSS": {
+            "nvd": {
+              "V3Score": 7.8,
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+            }
+          }
+        },
+        {
+          "VulnerabilityID": "CVE-2014-3566",
+          "PkgName": "openssl",
+          "InstalledVersion": "0.9.8g-4ubuntu3.8",
+          "FixedVersion": "0.9.8g-9ubuntu3",
+          "Status": "fixed",
+          "Severity": "HIGH",
+          "Title": "openssl: SSL 3.0 POODLE Information Disclosure",
+          "Description": "The SSL protocol 3.0 uses an insecure padding scheme, which allows remote attackers to obtain plaintext via a padding-oracle attack.",
+          "SeveritySource": "nvd",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2014-3566",
+          "CweIDs": ["CWE-310"],
+          "CVSS": {
+            "nvd": {
+              "V3Score": 7.5,
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+            }
+          }
+        },
         {
           "VulnerabilityID": "CVE-2023-48795",
           "PkgName": "openssh-server",
-          "InstalledVersion": "1:9.2p1-2+deb12u1",
-          "FixedVersion": "1:9.2p1-2+deb12u2",
+          "InstalledVersion": "1:4.7p1-8ubuntu1.2",
+          "FixedVersion": "1:9.6p1-1",
+          "Status": "fixed",
           "Severity": "MEDIUM",
-          "Title": "Terrapin attack on SSH protocol",
-          "Description": "Prefix truncation attack in SSH transport protocol.",
+          "Title": "openssh: Terrapin Prefix Truncation Attack",
+          "Description": "The SSH protocol prefix truncation vulnerability allows man-in-the-middle attackers to bypass integrity checks.",
+          "SeveritySource": "nvd",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2023-48795",
+          "CweIDs": ["CWE-354"],
           "CVSS": {
             "nvd": {
               "V3Score": 5.9,
               "V3Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
             }
           }
-        },
-        {
-          "VulnerabilityID": "CVE-2024-0001",
-          "PkgName": "dummy-unknown-pkg",
-          "InstalledVersion": "0.1",
-          "Severity": "UNKNOWN",
-          "Title": "Unknown severity vulnerability",
-          "Description": "Package with unknown severity test."
         }
       ]
     }

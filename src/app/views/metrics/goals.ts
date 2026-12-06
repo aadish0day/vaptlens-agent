@@ -61,13 +61,16 @@ export function goalStatus(g, ctx) {
             ),
           )
         : null;
-  var st = met
-    ? "Met"
-    : overdue || g.type === "continuous"
-      ? "Missed"
-      : elapsed != null && done / 100 < elapsed - 0.15
-        ? "At risk"
-        : "On track";
+  var st =
+    v == null
+      ? "No data"
+      : met
+        ? "Met"
+        : overdue || g.type === "continuous"
+          ? "Missed"
+          : elapsed != null && done / 100 < elapsed - 0.15
+            ? "At risk"
+            : "On track";
   return {
     value: v,
     pct: met ? 100 : done,

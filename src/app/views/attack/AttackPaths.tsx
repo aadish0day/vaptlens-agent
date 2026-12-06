@@ -5,20 +5,32 @@ import {
   openRemTab,
   sameCampaign,
 } from "@/app/lib/campaigns";
-import { nowIso } from "@/app/lib/common";
+import { RO_REASON, nowIso } from "@/app/lib/common";
 import { EMPTY_FILTERS } from "@/app/lib/filters";
-import { TACTIC_ORDER } from "@/app/views/attack/utils";
+import { TACTIC_ORDER, activeCampaignFor } from "@/app/views/attack/utils";
 import { addDays } from "@/app/views/findings/utils";
 import { localDay } from "@/lib/engine";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import * as V from "@/ui";
+import { kbd } from "@/ui/core";
 
 /* ---------- Attack Paths view ---------- */
 export function AttackPaths(ctx) {
   var g = ctx.attack,
     sp = useState(0),
     pm = useState(false),
-    selP = g.paths[sp[0]] || null;
+    limit = pm[0] ? 60 : 8,
+    visCount = Math.min(g.paths.length, limit),
+    activeIdx = visCount > 0 ? Math.min(sp[0], visCount - 1) : 0,
+    selP = g.paths[activeIdx] || null;
+  useEffect(
+    function () {
+      if (g.paths.length <= 8 && pm[0]) pm[1](false);
+      var maxIdx = Math.max(0, visCount - 1);
+      if (sp[0] > maxIdx) sp[1](maxIdx);
+    },
+    [g.paths.length, visCount, pm[0], sp[0]],
+  );
   var W = 1100,
     colX = [70, 360, 700, 1010],
     H = 0;
@@ -76,7 +88,7 @@ export function AttackPaths(ctx) {
           on: false,
         });
       e.n++;
-      if (pi === sp[0]) e.on = true;
+      if (pi === activeIdx) e.on = true;
       prev = s.host;
     });
   });
@@ -133,6 +145,15 @@ export function AttackPaths(ctx) {
       },
     });
   }
+  function filterChoke(c) {
+    ctx.setFilters(
+      Object.assign({}, EMPTY_FILTERS, {
+        hosts: [c.host],
+        q: c.finding ? c.finding.name : "",
+      }),
+    );
+    ctx.showFindings();
+  }
   return (
     <div className="page">
       <PageHead
@@ -147,7 +168,7 @@ export function AttackPaths(ctx) {
               });
             }}
           >
-            Explain with Claude
+            Explain with AI
           </V.Button>
         }
       />
@@ -155,7 +176,10 @@ export function AttackPaths(ctx) {
         <V.KpiCard
           label="Entry points"
           value={g.entry.length}
-          sub="internet-facing hosts with a way in · filter"
+          sub={
+            "internet-facing hosts with a way in" +
+            (g.entry.length ? " · filter" : "")
+          }
           icon="globe"
           tone={g.entry.length ? "critical" : "ok"}
           onClick={
@@ -218,7 +242,7 @@ export function AttackPaths(ctx) {
                 className="ap-svg"
                 viewBox={"0 0 " + W + " " + H}
                 width="100%"
-                role="img"
+                role="group"
                 aria-label="Attack graph from the internet to crown jewels"
               >
                 {["Internet", "Entry points", "Pivots", "Crown jewels"].map(
@@ -302,7 +326,20 @@ export function AttackPaths(ctx) {
                   var P0 = pos[hh],
                     n = ctx.attack.hosts[hh],
                     jew = n.tier === 1,
-                    reach = g.reached.indexOf(hh) >= 0;
+                    reach = g.reached.indexOf(hh) >= 0,
+                    roleLabel = jew
+                      ? reach
+                        ? "Crown jewel (reachable)"
+                        : "Crown jewel"
+                      : col[hh] === 1
+                        ? "Entry point"
+                        : "Pivot host",
+                    nodeLabel =
+                      hh +
+                      ", " +
+                      roleLabel +
+                      (onHosts[hh] ? ", on selected attack path" : "") +
+                      " — open host triage";
                   return (
                     <g
                       key={hh}
@@ -318,9 +355,11 @@ export function AttackPaths(ctx) {
                       }}
                       role="button"
                       tabIndex={0}
-                      onKeyDown={function (e) {
-                        if (e.key === "Enter") ctx.openHost(hh);
-                      }}
+                      aria-label={nodeLabel}
+                      aria-pressed={!!onHosts[hh]}
+                      onKeyDown={kbd(function () {
+                        ctx.openHost(hh);
+                      })}
                     >
                       {jew ? (
                         <rect
@@ -334,7 +373,12 @@ export function AttackPaths(ctx) {
                       ) : (
                         <circle cx={P0.x} cy={P0.y} r={13} />
                       )}
-                      <text x={P0.x} y={P0.y + 30} textAnchor="middle">
+                      <text
+                        x={P0.x}
+                        y={P0.y + 30}
+                        textAnchor="middle"
+                        aria-hidden="true"
+                      >
                         {hh.length > 20 ? hh.slice(0, 19) + "…" : hh}
                       </text>
                     </g>
@@ -355,6 +399,7 @@ export function AttackPaths(ctx) {
             >
               <div className="stack-tight">
                 {g.chokes.slice(0, 8).map(function (c, i) {
+                  var inCamp = activeCampaignFor(ctx, [c.key]);
                   return (
                     <div
                       {...Object.assign(
@@ -376,6 +421,13 @@ export function AttackPaths(ctx) {
                             " · risk " +
                             c.finding.risk}
                         </span>
+                        {inCamp ? (
+                          <span title={"Covered by campaign: " + inCamp.name}>
+                            <V.StatusIndicator status="info">
+                              In campaign
+                            </V.StatusIndicator>
+                          </span>
+                        ) : null}
                       </div>
                       <span
                         className="choke-cut"
@@ -386,17 +438,34 @@ export function AttackPaths(ctx) {
                         </b>
                         {" of paths"}
                       </span>
-                      {ctx.readOnly ? null : (
-                        <button
-                          type="button"
-                          className="up-edit"
+                      <div className="row-wrap">
+                        <V.Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={
+                            "Filter findings to " +
+                            c.host +
+                            " " +
+                            c.finding.name
+                          }
+                          onClick={function () {
+                            filterChoke(c);
+                          }}
+                        >
+                          Filter
+                        </V.Button>
+                        <V.Button
+                          size="sm"
+                          variant="secondary"
+                          restricted={ctx.readOnly}
+                          restrictedReason={RO_REASON}
                           onClick={function () {
                             campaignFrom(c);
                           }}
                         >
                           Campaign
-                        </button>
-                      )}
+                        </V.Button>
+                      </div>
                     </div>
                   );
                 })}
@@ -404,12 +473,13 @@ export function AttackPaths(ctx) {
             </V.WidgetCard>
             <V.WidgetCard title={"Paths · " + g.paths.length} draggable={false}>
               <div className="ap-paths">
-                {g.paths.slice(0, pm[0] ? 60 : 8).map(function (p, i) {
+                {g.paths.slice(0, limit).map(function (p, i) {
                   return (
                     <button
                       key={p.id}
                       type="button"
-                      className={"ap-path" + (i === sp[0] ? " is-on" : "")}
+                      className={"ap-path" + (i === activeIdx ? " is-on" : "")}
+                      aria-pressed={i === activeIdx}
                       onClick={function () {
                         sp[1](i);
                       }}
@@ -448,7 +518,9 @@ export function AttackPaths(ctx) {
                     type="button"
                     className="up-edit"
                     onClick={function () {
-                      pm[1](!pm[0]);
+                      var next = !pm[0];
+                      pm[1](next);
+                      if (!next && sp[0] >= 8) sp[1](0);
                     }}
                   >
                     {pm[0] ? "Show fewer" : "Show all " + g.paths.length}
@@ -462,6 +534,17 @@ export function AttackPaths(ctx) {
         <V.Banner
           tone="info"
           title="No path from the internet to a Tier 1 asset"
+          action={
+            <V.Button
+              size="sm"
+              variant="secondary"
+              onClick={function () {
+                ctx.go("assets");
+              }}
+            >
+              Go to Asset Inventory
+            </V.Button>
+          }
         >
           {g.entry.length
             ? "There are entry points, but no lateral-movement finding reaches a crown jewel."

@@ -23,6 +23,7 @@ export function EngagementModal(p) {
           className="wb-select"
           type={type || "text"}
           placeholder={ph || ""}
+          disabled={ctx.readOnly}
           value={e[k] || ""}
           onChange={function (ev) {
             set(k, ev.target.value);
@@ -56,14 +57,15 @@ export function EngagementModal(p) {
             var prevE = ctx.engagement || {},
               prev = prevE.status,
               meta = { status: 0, approvedAt: 0, approvedBy: 0, editedBy: 0 },
-              changed =
-                JSON.stringify(Object.assign({}, e, meta)) !==
-                JSON.stringify(Object.assign({}, prevE, meta)),
+              prevNorm = Object.assign({}, ENG_DEFAULT, prevE, meta),
+              nextNorm = Object.assign({}, ENG_DEFAULT, e, meta),
+              changed = JSON.stringify(nextNorm) !== JSON.stringify(prevNorm),
+              next = Object.assign({}, e),
               sod = (ctx.policy || {}).sod !== false;
-            if (changed) e.editedBy = ctx.me.username;
-            if (prev === "Approved" && e.status === "Approved" && changed) {
-              e.status = "In review";
-              e.approvedBy = "";
+            if (changed) next.editedBy = ctx.me.username;
+            if (prev === "Approved" && next.status === "Approved" && changed) {
+              next.status = "In review";
+              next.approvedBy = "";
               ctx.toast({
                 title: "Report moved back to In review",
                 message:
@@ -71,7 +73,7 @@ export function EngagementModal(p) {
                 tone: "info",
               });
             }
-            if (e.status === "Approved" && prev !== "Approved") {
+            if (next.status === "Approved" && prev !== "Approved") {
               var why = !ctx.isAdmin
                 ? "Only an administrator can approve the report."
                 : sod && (changed || prevE.editedBy === ctx.me.username)
@@ -83,21 +85,24 @@ export function EngagementModal(p) {
                   message: "Saved as In review.",
                   tone: "info",
                 });
-                e.status = "In review";
+                next.status = "In review";
               }
             }
-            if (e.status === "Approved" && prev !== "Approved") {
-              e.approvedAt = nowIso();
-              e.approvedBy = ctx.me.username;
+            if (next.status === "Approved" && prev !== "Approved") {
+              next.approvedAt = nowIso();
+              next.approvedBy = ctx.me.username;
             }
-            if (e.status !== "Approved") e.approvedAt = "";
-            ctx.setEngagement(e);
+            if (next.status !== "Approved") {
+              next.approvedAt = "";
+              next.approvedBy = "";
+            }
+            ctx.setEngagement(next);
             ctx.log(
               "ENGAGEMENT",
-              (e.client || "Engagement") +
+              (next.client || "Engagement") +
                 " saved · " +
-                e.status +
-                (e.reviewer ? " · reviewer " + e.reviewer : ""),
+                next.status +
+                (next.reviewer ? " · reviewer " + next.reviewer : ""),
             );
             p.onClose();
           }}
@@ -123,6 +128,7 @@ export function EngagementModal(p) {
           <textarea
             className="sum-edit"
             rows={3}
+            disabled={ctx.readOnly}
             placeholder="In-scope ranges, URLs, exclusions, test windows…"
             value={e.scopeText}
             onChange={function (ev) {
@@ -135,6 +141,7 @@ export function EngagementModal(p) {
           <textarea
             className="sum-edit"
             rows={3}
+            disabled={ctx.readOnly}
             placeholder="e.g. OWASP WSTG v4.2, PTES, NIST SP 800-115; authenticated and unauthenticated testing…"
             value={e.methodology}
             onChange={function (ev) {
@@ -147,6 +154,7 @@ export function EngagementModal(p) {
           <span className="vl-label">Report status</span>
           <select
             className="wb-select"
+            disabled={ctx.readOnly}
             value={e.status}
             onChange={function (ev) {
               set("status", ev.target.value);
@@ -181,6 +189,7 @@ export function EngagementModal(p) {
             <V.Button
               size="sm"
               icon="upload"
+              disabled={ctx.readOnly}
               onClick={function () {
                 lg.current.click();
               }}
@@ -191,6 +200,7 @@ export function EngagementModal(p) {
               <V.Button
                 size="sm"
                 variant="ghost"
+                disabled={ctx.readOnly}
                 onClick={function () {
                   set("logo", "");
                 }}
@@ -203,12 +213,23 @@ export function EngagementModal(p) {
               type="file"
               accept="image/*"
               hidden={true}
+              disabled={ctx.readOnly}
               onChange={function (ev) {
-                var f = ev.target.files[0];
+                var f = ev.target.files && ev.target.files[0];
+                ev.target.value = "";
                 if (f)
-                  imageToDataUrl(f).then(function (u) {
-                    set("logo", u);
-                  });
+                  imageToDataUrl(f)
+                    .then(function (u) {
+                      set("logo", u);
+                    })
+                    .catch(function (err) {
+                      ctx.toast({
+                        title: "Couldn't load logo",
+                        message:
+                          err && err.message ? err.message : String(err),
+                        tone: "danger",
+                      });
+                    });
               }}
             />
           </div>

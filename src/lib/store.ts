@@ -414,6 +414,267 @@ export var AUDIT = {
   },
 };
 
+/* ---------- local vulnerability intelligence pipeline ---------- */
+export type CveExploit = {
+  id: string;
+  cve?: string;
+  title?: string;
+  type?: string;
+  platform?: string;
+  date?: string;
+  author?: string;
+  url?: string;
+};
+
+export type CveIntel = {
+  cve: string;
+  description?: string;
+  cvss?: number;
+  vector?: string;
+  version?: string;
+  severity?: string;
+  cwes?: string[];
+  references?: string[];
+  kev?: {
+    listed: boolean;
+    due?: string;
+    added?: string;
+    ransom?: boolean;
+  };
+  epss?: {
+    score?: number;
+    percentile?: number;
+  };
+  exploits?: CveExploit[];
+  sources?: Record<string, { name: string; url?: string; [key: string]: any }>;
+  source?: string;
+};
+
+export type IntelFeedStatus = {
+  count?: number;
+  updated_at?: string;
+  version?: string;
+  status?: string;
+  url?: string;
+  [key: string]: any;
+};
+
+export type IntelStatus = {
+  kev?: IntelFeedStatus;
+  epss?: IntelFeedStatus;
+  exploitdb?: IntelFeedStatus;
+  nvd?: IntelFeedStatus;
+  mitre?: IntelFeedStatus;
+  osv?: IntelFeedStatus;
+  cveCache?: { count: number };
+  [key: string]: any;
+};
+
+export var INTEL = {
+  status: function (): Promise<IntelStatus> {
+    return api("/api/intel/status");
+  },
+  sync: function (feed?: string): Promise<{ ok: boolean; message?: string }> {
+    return api("/api/intel/sync", {
+      method: "POST",
+      body: feed ? { feed: feed } : {},
+    });
+  },
+  cve: function (cve: string): Promise<CveIntel> {
+    return api("/api/intel/cve/" + enc(cve));
+  },
+  lookup: function (cves: string[]): Promise<Record<string, CveIntel>> {
+    return api("/api/intel/lookup", {
+      method: "POST",
+      body: { cves: cves },
+      timeout: 60000,
+    });
+  },
+};
+
+/* ---------- module 1: redacted scan upload & listing ---------- */
+export type RedactedScanUpload = {
+  workspace?: string;
+  scanner: string;
+  label?: string;
+  scanDate?: string;
+  duplicateCount?: number;
+  redactionStats?: Record<string, any>;
+  findings: any[];
+};
+
+export var SCANS = {
+  upload: function (
+    payload: RedactedScanUpload,
+  ): Promise<{ ok: boolean; scanId: string; findingCount: number }> {
+    return api("/api/scans", {
+      method: "POST",
+      body: Object.assign({ workspace: WS.current() }, payload),
+      timeout: 60000,
+    });
+  },
+  list: function (ws?: string): Promise<any[]> {
+    return api("/api/scans?workspace=" + enc(ws || WS.current()));
+  },
+  findings: function (params?: {
+    workspace?: string;
+    scanId?: string;
+    severity?: string;
+    asset?: string;
+    cve?: string;
+    limit?: number;
+  }): Promise<any[]> {
+    var q = ["workspace=" + enc((params && params.workspace) || WS.current())];
+    if (params && params.scanId) q.push("scanId=" + enc(params.scanId));
+    if (params && params.severity) q.push("severity=" + enc(params.severity));
+    if (params && params.asset) q.push("asset=" + enc(params.asset));
+    if (params && params.cve) q.push("cve=" + enc(params.cve));
+    if (params && params.limit) q.push("limit=" + enc(String(params.limit)));
+    return api("/api/findings?" + q.join("&"));
+  },
+};
+
+/* ---------- module 2: multi-agent AI triage engine ---------- */
+export type AgentTrace = {
+  id?: string;
+  findingId?: string;
+  finding_id?: string;
+  agent: string;
+  provider: string;
+  model: string;
+  inputHash?: string;
+  input_hash?: string;
+  output: any;
+  passed: boolean;
+  attempt: number;
+  latencyMs?: number;
+  latency_ms?: number;
+  created_at?: string;
+};
+
+export type TriageResult = {
+  id?: string;
+  findingId?: string;
+  finding_id?: string;
+  risk_score: number;
+  priority_tier: string;
+  ssvc_decision: string;
+  justification: string;
+  enrichment: any;
+  remediation: any;
+  verified: boolean;
+  needs_review: boolean;
+  retries: number;
+};
+
+export type TriageRunResponse = {
+  ok?: boolean;
+  runId?: string;
+  run?: any;
+  status?: string;
+  findingCount?: number;
+  completedCount?: number;
+  needsReviewCount?: number;
+  results: TriageResult[];
+  traces: AgentTrace[];
+};
+
+export var TRIAGE = {
+  run: function (payload: {
+    workspace?: string;
+    scanId?: string;
+    findings?: any[];
+    threshold?: number;
+    maxRetries?: number;
+    strategy?: string;
+    assetContext?: { exposure?: string; sensitivity?: string };
+    async?: boolean;
+  }): Promise<TriageRunResponse> {
+    return api("/api/triage/run", {
+      method: "POST",
+      body: Object.assign({ workspace: WS.current() }, payload),
+      timeout: 120000,
+    });
+  },
+  list: function (ws?: string): Promise<any[]> {
+    return api("/api/triage?workspace=" + enc(ws || WS.current()));
+  },
+  get: function (runId: string): Promise<TriageRunResponse> {
+    return api("/api/triage/" + enc(runId));
+  },
+  evaluatePrompts: function (payload: {
+    dataset: any[];
+    strategies?: string[];
+  }): Promise<{ ok: boolean; report: any[] }> {
+    return api("/api/triage/evaluate-prompts", {
+      method: "POST",
+      body: payload,
+      timeout: 120000,
+    });
+  },
+};
+
+/* ---------- module 3: n8n approval workflow automation ---------- */
+export type ApprovalStateResponse = {
+  approvals: any[];
+  tickets: any[];
+  retests: any[];
+  executions: any[];
+};
+
+export var APPROVALS = {
+  list: function (ws?: string): Promise<ApprovalStateResponse> {
+    return api("/api/approvals?workspace=" + enc(ws || WS.current()));
+  },
+  request: function (payload: {
+    workspace?: string;
+    findingId?: string;
+    triageRunId?: string;
+    title: string;
+    severity?: string;
+    riskScore?: number;
+    ssvcDecision?: string;
+    assetRef?: string;
+    aiReasoning?: string;
+    approverEmail: string;
+    secondaryApproverEmail?: string;
+    ttlHours?: number;
+  }): Promise<{
+    ok: boolean;
+    approvalId: string;
+    status: string;
+    approveUrl: string;
+    rejectUrl: string;
+    dispatchStatus: string;
+  }> {
+    return api("/api/approvals/request", {
+      method: "POST",
+      body: Object.assign({ workspace: WS.current() }, payload),
+    });
+  },
+  escalate: function (payload?: {
+    workspace?: string;
+    reminderHours?: number;
+    slaHours?: number;
+    force?: boolean;
+  }): Promise<any> {
+    return api("/api/approvals/escalate", {
+      method: "POST",
+      body: Object.assign({ workspace: WS.current() }, payload || {}),
+    });
+  },
+  checkRetests: function (payload?: {
+    workspace?: string;
+    scanId?: string;
+    forceDue?: boolean;
+  }): Promise<any> {
+    return api("/api/retests/check", {
+      method: "POST",
+      body: Object.assign({ workspace: WS.current() }, payload || {}),
+    });
+  },
+};
+
 /* ---------- full backup / restore of the current workspace (administrators; includes every evidence image) ---------- */
 export function exportWorkspace(): Promise<string> {
   return P.idle().then(function () {

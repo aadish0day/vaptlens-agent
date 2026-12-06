@@ -13,11 +13,15 @@ export function SlaCalendar(p) {
   var ctx = p.ctx,
     sel = useState(null);
   function dueOf(x) {
+    var start0 = x.slaStart || x.firstSeen;
     var d = addDays(
-      x.slaStart || x.firstSeen,
-      (x.slaDays != null ? x.slaDays : SLA_DAYS[x.sev]) + (x.pausedDays || 0),
+      start0 || AS_OF,
+      (x.slaDays != null ? x.slaDays : SLA_DAYS[x.sev] || 0) +
+        (x.pausedDays || 0),
     );
-    return x.kevDue && x.kevDue < d ? x.kevDue : d;
+    return x.kevDue && (!start0 || start0 <= x.kevDue) && x.kevDue < d
+      ? x.kevDue
+      : d;
   }
   var start = AS_OF,
     weeks = [],
@@ -189,6 +193,7 @@ export function SlaCalendar(p) {
         list.length ? (
           <div className="stack-tight cal-list">
             {list
+              .slice()
               .sort(function (a, b) {
                 return dueOf(a) < dueOf(b) ? -1 : 1;
               })

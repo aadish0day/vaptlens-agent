@@ -1,0 +1,333 @@
+{
+  "name": "VAPTLens Critical Finding Approval",
+  "description": "Receives critical finding approval requests from VAPTLens, validates the payload, emails the reporting manager with approve/reject links and AI reasoning, and confirms dispatch back to VAPTLens.",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### Intake & Schema Validation\nVerifies header auth on `/webhook/vaptlens-approval` and validates required approval fields before notifying the manager.",
+        "height": 288,
+        "width": 768,
+        "color": 5
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Note: Intake and Validation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [192, 160]
+    },
+    {
+      "parameters": {
+        "content": "### Manager Approval & Callback\nEmails the manager with AI reasoning, risk score, and signed decision links, then notifies VAPTLens and returns HTTP 200.",
+        "height": 272,
+        "width": 768,
+        "color": 4
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000002",
+      "name": "Note: Approval Dispatch",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1056, 48]
+    },
+    {
+      "parameters": {
+        "content": "### Structured Error Responses\nReturns HTTP 400 on schema validation failures and sanitized HTTP 502 on SMTP or VAPTLens callback errors.",
+        "height": 304,
+        "width": 768,
+        "color": 3
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000003",
+      "name": "Note: Error Responses",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1056, 336]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vaptlens-approval",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000010",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [240, 288],
+      "webhookId": "vaptlens-critical-approval-webhook",
+      "notes": "Authenticated via n8n Header Auth credential (httpHeaderAuth). Configure header name X-VAPTLens-Signature or X-Webhook-Secret in n8n UI.",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_WEBHOOK_HEADER_AUTH_ID",
+          "name": "VAPTLens Webhook Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "validate-approval-result",
+              "name": "result",
+              "value": "={{ (() => {\n  const body = $json.body || {};\n  const errors = [];\n  const REQUIRED_SCHEMA = {\n    type: \"object\",\n    properties: {\n      findingId: { type: \"string\", minLength: 1, description: \"Unique VAPTLens finding identifier\" },\n      title: { type: \"string\", minLength: 1, description: \"Finding title\" },\n      severity: { type: \"string\", enum: [\"CRITICAL\", \"HIGH\", \"MEDIUM\", \"LOW\", \"INFO\"], description: \"Finding severity\" },\n      riskScore: { type: \"number\", minimum: 0, maximum: 100, description: \"Composite risk score (0-100)\" },\n      aiReasoning: { type: \"string\", minLength: 1, description: \"AI triage rationale for the manager\" },\n      managerEmail: { type: \"string\", pattern: \"^\\\\S+@\\\\S+\\\\.\\\\S+$\", description: \"Approving manager email address\" },\n      approveUrl: { type: \"string\", pattern: \"^https?://\\\\S+$\", description: \"Signed single-use approval URL\" },\n      rejectUrl: { type: \"string\", pattern: \"^https?://\\\\S+$\", description: \"Signed single-use rejection URL\" },\n      approvalId: { type: \"string\", minLength: 1, description: \"Optional approval request ID\" },\n      asset: { type: \"string\", description: \"Optional affected asset identifier\" }\n    },\n    required: [\"findingId\", \"title\", \"severity\", \"riskScore\", \"aiReasoning\", \"managerEmail\", \"approveUrl\", \"rejectUrl\"],\n    additionalProperties: true\n  };\n\n  if (!(\"findingId\" in body)) errors.push({ p: \"findingId\", m: \"Missing required field \\\"findingId\\\"\", d: REQUIRED_SCHEMA.properties.findingId.description });\n  else if (typeof body.findingId !== \"string\" || body.findingId.trim().length < 1) errors.push({ p: \"findingId\", m: \"Must be a non-empty string\", d: REQUIRED_SCHEMA.properties.findingId.description });\n\n  if (!(\"title\" in body)) errors.push({ p: \"title\", m: \"Missing required field \\\"title\\\"\", d: REQUIRED_SCHEMA.properties.title.description });\n  else if (typeof body.title !== \"string\" || body.title.trim().length < 1) errors.push({ p: \"title\", m: \"Must be a non-empty string\", d: REQUIRED_SCHEMA.properties.title.description });\n\n  const sevNorm = typeof body.severity === \"string\" ? body.severity.toUpperCase() : \"\";\n  if (!(\"severity\" in body)) errors.push({ p: \"severity\", m: \"Missing required field \\\"severity\\\"\", d: REQUIRED_SCHEMA.properties.severity.description });\n  else if ([\"CRITICAL\", \"HIGH\", \"MEDIUM\", \"LOW\", \"INFO\"].indexOf(sevNorm) === -1) errors.push({ p: \"severity\", m: \"Must be one of: CRITICAL, HIGH, MEDIUM, LOW, INFO\", d: REQUIRED_SCHEMA.properties.severity.description });\n\n  if (!(\"riskScore\" in body)) errors.push({ p: \"riskScore\", m: \"Missing required field \\\"riskScore\\\"\", d: REQUIRED_SCHEMA.properties.riskScore.description });\n  else if (typeof body.riskScore !== \"number\" || !Number.isFinite(body.riskScore) || body.riskScore < 0 || body.riskScore > 100) errors.push({ p: \"riskScore\", m: \"Must be a finite number between 0 and 100\", d: REQUIRED_SCHEMA.properties.riskScore.description });\n\n  if (!(\"aiReasoning\" in body)) errors.push({ p: \"aiReasoning\", m: \"Missing required field \\\"aiReasoning\\\"\", d: REQUIRED_SCHEMA.properties.aiReasoning.description });\n  else if (typeof body.aiReasoning !== \"string\" || body.aiReasoning.trim().length < 1) errors.push({ p: \"aiReasoning\", m: \"Must be a non-empty string\", d: REQUIRED_SCHEMA.properties.aiReasoning.description });\n\n  if (!(\"managerEmail\" in body)) errors.push({ p: \"managerEmail\", m: \"Missing required field \\\"managerEmail\\\"\", d: REQUIRED_SCHEMA.properties.managerEmail.description });\n  else if (typeof body.managerEmail !== \"string\" || !/^\\S+@\\S+\\.\\S+$/.test(body.managerEmail)) errors.push({ p: \"managerEmail\", m: \"Must be a valid email address\", d: REQUIRED_SCHEMA.properties.managerEmail.description });\n\n  if (!(\"approveUrl\" in body)) errors.push({ p: \"approveUrl\", m: \"Missing required field \\\"approveUrl\\\"\", d: REQUIRED_SCHEMA.properties.approveUrl.description });\n  else if (typeof body.approveUrl !== \"string\" || !/^https?:\\/\\/\\S+$/i.test(body.approveUrl)) errors.push({ p: \"approveUrl\", m: \"Must be a valid http(s) URL\", d: REQUIRED_SCHEMA.properties.approveUrl.description });\n\n  if (!(\"rejectUrl\" in body)) errors.push({ p: \"rejectUrl\", m: \"Missing required field \\\"rejectUrl\\\"\", d: REQUIRED_SCHEMA.properties.rejectUrl.description });\n  else if (typeof body.rejectUrl !== \"string\" || !/^https?:\\/\\/\\S+$/i.test(body.rejectUrl)) errors.push({ p: \"rejectUrl\", m: \"Must be a valid http(s) URL\", d: REQUIRED_SCHEMA.properties.rejectUrl.description });\n\n  if (\"approvalId\" in body && (typeof body.approvalId !== \"string\" || body.approvalId.trim().length < 1)) errors.push({ p: \"approvalId\", m: \"Must be a non-empty string when provided\", d: REQUIRED_SCHEMA.properties.approvalId.description });\n  if (\"asset\" in body && typeof body.asset !== \"string\") errors.push({ p: \"asset\", m: \"Must be a string when provided\", d: REQUIRED_SCHEMA.properties.asset.description });\n\n  if (errors.length === 0) return { valid: true, validationError: null };\n  const lines = errors.map(function (e) { return \"• \" + e.p + \": \" + e.m + (e.d ? \" - \" + e.d : \"\"); });\n  const validationError = \"Validation failed (\" + errors.length + \" issue\" + (errors.length > 1 ? \"s\" : \"\") + \"):\\n\" + lines.join(\"\\n\");\n  const details = {};\n  for (let i = 0; i < errors.length; i++) {\n    const e = errors[i];\n    if (!(e.p in details)) details[e.p] = e.m;\n  }\n  return { valid: false, validationError: validationError, details: details, requiredSchema: REQUIRED_SCHEMA };\n})() }}",
+              "type": "object"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000011",
+      "name": "Validate Schema",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [528, 288],
+      "notes": "Set IIFE schema validator enforcing required critical-approval fields and returning { valid, validationError, details, requiredSchema }."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "approval-valid-check",
+              "leftValue": "={{ $json.result.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000012",
+      "name": "If Params Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [816, 288]
+    },
+    {
+      "parameters": {
+        "fromEmail": "vaptlens-noreply@example.com",
+        "toEmail": "={{ $json.body.managerEmail }}",
+        "subject": "={{ '[VAPTLens] ' + $json.body.severity + ' Finding Approval Required: ' + $json.body.title }}",
+        "emailFormat": "html",
+        "html": "={{ (() => {\n  const b = $json.body || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens Critical Finding Approval Required</h2>',\n    '<p><strong>Finding:</strong> ' + esc(b.title) + ' (<code>' + esc(b.findingId) + '</code>)</p>',\n    '<p><strong>Severity:</strong> ' + esc(b.severity) + ' &nbsp;|&nbsp; <strong>Risk Score:</strong> ' + esc(b.riskScore) + '/100</p>',\n    b.asset ? '<p><strong>Asset:</strong> ' + esc(b.asset) + '</p>' : '',\n    '<p><strong>AI Triage Reasoning:</strong><br>' + esc(b.aiReasoning) + '</p>',\n    '<p style=\"margin-top:20px;\">',\n    '<a href=\"' + esc(b.approveUrl) + '\" style=\"display:inline-block;padding:10px 18px;background:#16a34a;color:#ffffff;text-decoration:none;border-radius:6px;margin-right:12px;\">Approve</a>',\n    '<a href=\"' + esc(b.rejectUrl) + '\" style=\"display:inline-block;padding:10px 18px;background:#dc2626;color:#ffffff;text-decoration:none;border-radius:6px;\">Reject</a>',\n    '</p>',\n    '<p style=\"color:#6b7280;font-size:12px;\">Decision links are single-use and time-limited.</p>'\n  ].join('\\n');\n})() }}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000013",
+      "name": "Send Approval Email to Manager",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1104, 176],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Escapes untrusted finding metadata before rendering HTML email and retries transient SMTP failures (3x / 5000ms).",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_VAPTLENS_SMTP_ID",
+          "name": "VAPTLens SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://sync:8787/api/approvals/webhook",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  event: 'approval_email_dispatched',\n  findingId: $('Validate Schema').item.json.body.findingId,\n  approvalId: $('Validate Schema').item.json.body.approvalId || null,\n  managerEmail: $('Validate Schema').item.json.body.managerEmail,\n  riskScore: $('Validate Schema').item.json.body.riskScore,\n  dispatchedAt: $now.toISO()\n}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000014",
+      "name": "Callback VAPTLens Approval API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1392, 176],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Notifies VAPTLens sync API inside the Compose network that the approval request email was dispatched.",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_API_HEADER_AUTH_ID",
+          "name": "VAPTLens API Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  status: 'dispatched',\n  findingId: $('Validate Schema').item.json.body.findingId,\n  approvalId: $('Validate Schema').item.json.body.approvalId || null,\n  notifiedAt: $now.toISO()\n}) }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000015",
+      "name": "Respond 200 Approval Dispatched",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1680, 176]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  error: 'validation_error',\n  message: $json.result.validationError,\n  details: $json.result.details,\n  request_schema: $json.result.requiredSchema\n}) }}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000016",
+      "name": "Respond 400 Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1104, 496]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  error: 'upstream_error',\n  message: 'Failed to dispatch approval email or confirm with VAPTLens API'\n}) }}",
+        "options": {
+          "responseCode": 502,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000017",
+      "name": "Respond 502 Upstream Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1680, 416],
+      "notes": "Sanitized 502 error response; avoids leaking SMTP credentials, headers, or internal stack traces."
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Schema",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Schema": {
+      "main": [
+        [
+          {
+            "node": "If Params Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Params Valid": {
+      "main": [
+        [
+          {
+            "node": "Send Approval Email to Manager",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Approval Email to Manager": {
+      "main": [
+        [
+          {
+            "node": "Callback VAPTLens Approval API",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Callback VAPTLens Approval API": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Approval Dispatched",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "vaptlens-agent-template"
+  },
+  "tags": []
+}

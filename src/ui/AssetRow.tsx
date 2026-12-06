@@ -3,7 +3,7 @@ import { Icon } from "@/ui/Icon";
 import { SeverityBadge } from "@/ui/SeverityBadge";
 import { ThreatTag } from "@/ui/ThreatTag";
 import { TierBadge } from "@/ui/TierBadge";
-import { SEV_ORDER } from "@/ui/core";
+import { SEV_ORDER, kbd } from "@/ui/core";
 
 /* ---------- AssetRow ---------- */
 export var DEVICE = {
@@ -23,6 +23,7 @@ export function AssetRow(props) {
       role={props.onClick ? "button" : undefined}
       tabIndex={props.onClick ? 0 : undefined}
       onClick={props.onClick}
+      onKeyDown={props.onClick ? kbd(props.onClick) : undefined}
     >
       <span className="vl-asset-icon">
         <Icon name={DEVICE[props.device] || "server"} size={16} />

@@ -125,17 +125,77 @@ export function govFacts(ctx) {
 /* each check returns { st: pass|warn|fail|info, txt, rows (findings), hosts (stale hosts) } */
 
 /* each check returns { st: pass|warn|fail|info, txt, rows (findings), hosts (stale hosts) } */
-export function ck(cond, txtOk, txtBad, rows, warnOnly?) {
+function findingForKey(ctx, key) {
+  if (!ctx) return null;
+  var active = ctx.active || [],
+    parked = ctx.parked || [],
+    f =
+      active.find(function (x) {
+        return x.key === key;
+      }) ||
+      parked.find(function (x) {
+        return x.key === key;
+      });
+  if (f) return f;
+  var best = null,
+    order = {};
+  (ctx.batches || []).forEach(function (b, i) {
+    order[b.id] = i;
+  });
+  (ctx.data || []).forEach(function (x) {
+    if (x.key === key && (!best || order[x.batch] > order[best.batch]))
+      best = x;
+  });
+  if (best) return best;
+  var engF = ctx.eng && ctx.eng.findings ? ctx.eng.findings[key] : null;
+  return engF ? Object.assign({ id: engF.id || engF.key || key }, engF) : null;
+}
+
+function dedupedExceptionRows(keys, ctx) {
+  var seen = {},
+    out = [];
+  (keys || []).forEach(function (k) {
+    if (typeof k === "string") {
+      if (seen[k]) return;
+      seen[k] = 1;
+      var f = findingForKey(ctx, k);
+      if (f) out.push(f);
+    } else if (k && (k.key || k.id)) {
+      var id = k.key || k.id;
+      if (seen[id]) return;
+      seen[id] = 1;
+      out.push(k);
+    }
+  });
+  return out;
+}
+
+function staleHosts(F) {
+  return ((F && F.m && F.m.stale) || []).map(function (h) {
+    return {
+      host: h.host,
+      last: h.last || h.lastScanned || "—",
+    };
+  });
+}
+
+export function ck(cond, txtOk, txtBad, rows, warnOnly?, isHosts?) {
   return cond
     ? {
         st: "pass",
         txt: txtOk,
       }
-    : {
-        st: warnOnly ? "warn" : "fail",
-        txt: txtBad,
-        rows: rows,
-      };
+    : isHosts
+      ? {
+          st: warnOnly ? "warn" : "fail",
+          txt: txtBad,
+          hosts: rows,
+        }
+      : {
+          st: warnOnly ? "warn" : "fail",
+          txt: txtBad,
+          rows: rows,
+        };
 }
 
 export var FRAMEWORKS = [
@@ -276,7 +336,8 @@ export var FRAMEWORKS = [
               F.m.coverage +
               "% of known hosts in the latest scan.",
             "Scan coverage is " + F.m.coverage + "% (below 90%).",
-            null,
+            staleHosts(F),
+            true,
             true,
           );
         },
@@ -312,7 +373,7 @@ export var FRAMEWORKS = [
       [
         "A.8.8 / A.5.36",
         "Risk acceptances documented and approved",
-        function (F) {
+        function (F, A, ctx) {
           return ck(
             !F.undocumented.length && !F.expired.length,
             "Every exception has a reason, an approver and an end date.",
@@ -320,7 +381,7 @@ export var FRAMEWORKS = [
               " exception(s) missing reason/approver/end date · " +
               F.expired.length +
               " expired.",
-            null,
+            dedupedExceptionRows(F.undocumented.concat(F.expired), ctx),
           );
         },
       ],
@@ -343,7 +404,8 @@ export var FRAMEWORKS = [
               "% — " +
               F.m.stale.length +
               " host(s) missing from the latest scan.",
-            null,
+            staleHosts(F),
+            true,
             true,
           );
         },
@@ -872,7 +934,7 @@ export function riskMoneyOf(ctx, skip?) {
         x.validation === "confirmed" ? 0.7 : 0,
       ) * (x.validation === "not_reproducible" ? 0.3 : 1),
     );
-    var val = av[x.tier] || av[2],
+    var val = av[x.tier] != null ? av[x.tier] : av[2] != null ? av[2] : 0,
       loss = pr * (IMP[x.sev] || 0) * (EXPO[x.exposure] || 0.6);
     byHost[x.host] = byHost[x.host] || {
       host: x.host,

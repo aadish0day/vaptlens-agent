@@ -1,22 +1,68 @@
 # n8n Workflow Automation Integration
 
-VAPTLens Agent connects to a containerized **n8n** instance to manage multi-step approvals, ticket synchronization, escalations, and retest lifecycles.
+VAPTLens Agent connects to a containerized **n8n** instance to manage multi-step critical finding approvals, SLA escalations, and retest verification reminders.
+
+## Quick Start
+
+1. Set the optional webhook environment variables in `.env` so the `sync` API service can dispatch signed webhook events to n8n:
+
+   ```env
+   N8N_WEBHOOK_URL=http://n8n:5678/webhook/vaptlens-approval
+   N8N_WEBHOOK_SECRET=<generate with: openssl rand -hex 32>
+   ```
+
+2. Start the stack (`web`, `postgres`, `sync`, `mailpit`, and `n8n` all start automatically):
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   n8n will be available on loopback at `http://127.0.0.1:5678` (with `N8N_SECURE_COOKIE=false` for local HTTP access and persistent state stored in the `n8n-data` volume), and Mailpit's inbox UI at `http://127.0.0.1:8025`.
+
+## Required n8n Credentials
+
+No secrets, passwords, or API keys are stored in the workflow JSON templates. Before testing or activating any workflow, create the following credentials in the n8n UI (**Credentials → Add Credential**) and bind them to each matching node:
+
+| Credential Name (Suggested) | Exact n8n Credential Type | Used By | Purpose |
+|---|---|---|---|
+| `VAPTLens Webhook Header Auth` | `httpHeaderAuth` (**Header Auth**) | `Webhook` triggers in `critical-approval.json` and `retest-scheduler.json` | Validates inbound webhook requests from VAPTLens (header e.g. `X-Webhook-Secret` matching `N8N_WEBHOOK_SECRET`). |
+| `VAPTLens API Header Auth` | `httpHeaderAuth` (**Header Auth**) | `HTTP Request` nodes in all 3 workflows | Authenticates outbound requests to `http://sync:8787/api/...` inside the Compose network. |
+| `VAPTLens SMTP` | `smtp` (**SMTP**) | `Send Email` nodes in all 3 workflows | Dispatches manager approval emails, SLA escalation notices, and analyst retest reminders. |
+
+> **Important:** After importing a workflow, open every `Webhook`, `HTTP Request`, and `Send Email` node and explicitly select the corresponding credential you created, then update `fromEmail` on the SMTP nodes for your mail domain.
+
+## Importing the Workflows
+
+The 3 templates are mounted read-only inside the n8n container at `/home/node/workflows`:
+
+- **Via n8n UI:** Open `http://127.0.0.1:5678`, click **Add Workflow → ... → Import from File**, and select each file from `docker/n8n/workflows/`.
+- **Via CLI:**
+
+  ```bash
+  docker compose exec n8n n8n import:workflow --input=/home/node/workflows/critical-approval.json
+  docker compose exec n8n n8n import:workflow --input=/home/node/workflows/escalation.json
+  docker compose exec n8n n8n import:workflow --input=/home/node/workflows/retest-scheduler.json
+  ```
+
+After binding credentials, configure an **Error Workflow** in n8n Settings for unattended schedules (`escalation.json` and `retest-scheduler.json`), verify each node, and toggle each workflow **Active**.
 
 ## Workflows
 
 ### 1. Critical Finding Approval (`workflows/critical-approval.json`)
 
-- Triggered by `POST /api/approvals/webhook` from the VAPTLens Agent API.
-- Generates a signed, expiring URL token (`/api/approvals/decide?token=...`).
-- Dispatches an interactive email to the designated reporting manager with AI triage rationale.
-- Handles manager decision (`APPROVED` or `REJECTED`) and writes back to VAPTLens DB.
+- **Trigger:** `POST /webhook/vaptlens-approval` (`httpHeaderAuth`).
+- **Validation:** `Validate Schema` (Set IIFE) + `If Params Valid` validates `findingId`, `title`, `severity`, `riskScore`, `aiReasoning`, `managerEmail`, `approveUrl`, and `rejectUrl`. Invalid payloads return HTTP `400` (`validation_error` with `details` and `request_schema`).
+- **Processing:** Emails the manager with AI triage reasoning, composite risk score, and signed single-use `approveUrl` / `rejectUrl` buttons, then posts confirmation to `POST http://sync:8787/api/approvals/webhook`.
+- **Error Handling:** `Send Approval Email to Manager` and `Callback VAPTLens Approval API` use `retryOnFail: true` (`maxTries: 3`, `waitBetweenTries: 5000`) and `onError: "continueErrorOutput"`, routing failures to a sanitized HTTP `502` (`upstream_error`) response; success returns HTTP `200`.
 
 ### 2. SLA Escalation (`workflows/escalation.json`)
 
-- Polls or triggers after 24 hours of inactivity on pending critical approvals.
-- Notifies secondary approver or team channel.
+- **Trigger:** `Schedule Trigger (Every 1 Hour)`.
+- **Processing:** Calls `POST http://sync:8787/api/approvals/escalate` (`httpHeaderAuth`). When `escalated` items are returned (`> 0`), splits them out and emails each secondary approver via `smtp`.
+- **Error Handling:** HTTP Request and SMTP nodes use `retryOnFail: true` (`maxTries: 3`, `waitBetweenTries: 5000`) and `onError: "continueErrorOutput"` wired to `Capture Escalation Error`.
 
-### 3. Retest Lifecycle (`workflows/retest-scheduler.json`)
+### 3. Retest Scheduler (`workflows/retest-scheduler.json`)
 
-- Fires reminder on remediation due date.
-- Correlates re-scanned findings to automatically verify patch resolution.
+- **Triggers:** `Schedule Trigger (Daily)` (09:00) and on-demand `POST /webhook/vaptlens-retest` (`httpHeaderAuth` + Set IIFE schema validation returning `400` on invalid input).
+- **Processing:** Calls `POST http://sync:8787/api/retests/check`. If `dueFindings` (or `dueCount`) `> 0`, splits due/still-open findings and emails the assigned analyst via `smtp`.
+- **Responses & Errors:** HTTP Request and SMTP nodes use `retryOnFail: true` (`maxTries: 3`, `waitBetweenTries: 5000`) and `onError: "continueErrorOutput"`. Webhook-triggered runs return structured `200` or sanitized `502` JSON; scheduled runs complete or capture sanitized error metadata without calling `Respond to Webhook`.

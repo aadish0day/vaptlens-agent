@@ -19,17 +19,26 @@ export function NoData(ctx) {
         }
       />
       <div className="nodata">
-        <V.FileDropzone
-          onBrowse={ctx.openUpload}
-          onFiles={function (files) {
-            ctx.openUpload(files);
-          }}
-        />
-        <div className="row-wrap">
-          <V.Button variant="primary" icon="upload" onClick={ctx.openUpload}>
-            Upload scans
-          </V.Button>
-        </div>
+        {ctx.readOnly ? (
+          <V.EmptyState
+            title="No scan data in this workspace"
+            hint="Only an administrator or remediation lead can upload scans."
+          />
+        ) : (
+          <>
+            <V.FileDropzone
+              onBrowse={ctx.openUpload}
+              onFiles={function (files) {
+                ctx.openUpload(files);
+              }}
+            />
+            <div className="row-wrap">
+              <V.Button variant="primary" icon="upload" onClick={ctx.openUpload}>
+                Upload scans
+              </V.Button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import { days } from "@/lib/data";
 import { AS_OF } from "@/lib/engine";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import * as V from "@/ui";
 
 /* pause the SLA clock while waiting on a vendor or a change window; every pause has a reason and shows in the timeline */
@@ -13,6 +13,13 @@ export function SlaPause(p) {
     }),
     r = useState(""),
     o = useState(false);
+  useEffect(
+    function () {
+      r[1]("");
+      o[1](false);
+    },
+    [f.key],
+  );
   if (f.lifecycle === "Fixed") return null;
   function pause(e) {
     e.preventDefault();

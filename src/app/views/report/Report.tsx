@@ -24,6 +24,213 @@ import { AS_OF, COMPLIANCE, complianceOf, threatIndex } from "@/lib/engine";
 import React, { useState } from "react";
 import * as V from "@/ui";
 
+function readSheetRules(sheet: CSSStyleSheet | null | undefined): string {
+  if (!sheet || sheet.disabled) return "";
+  try {
+    var rules = sheet.cssRules;
+    if (!rules || !rules.length) return "";
+    return Array.prototype.map
+      .call(rules, function (r: CSSRule) {
+        return r.cssText;
+      })
+      .join("\n");
+  } catch (_e) {
+    return "";
+  }
+}
+
+/**
+ * Collect CSS from both inline <style> elements (Vite dev) and external
+ * <link rel="stylesheet"> / document.styleSheets (Vite production builds),
+ * falling back to same-origin fetch when cssRules cannot be read directly.
+ */
+async function collectDocumentCss(): Promise<string> {
+  var chunks: string[] = [];
+  var seen = new Set<CSSStyleSheet>();
+  var nodes = Array.prototype.slice.call(
+    document.querySelectorAll('style, link[rel~="stylesheet"]'),
+  );
+
+  for (var i = 0; i < nodes.length; i++) {
+    var node: any = nodes[i];
+    if (node.disabled) continue;
+
+    if (node.tagName === "STYLE") {
+      if (node.sheet) seen.add(node.sheet);
+      var inlineText = (node.textContent || "").trim();
+      var fromRules = inlineText ? "" : readSheetRules(node.sheet);
+      if (inlineText) chunks.push(inlineText);
+      else if (fromRules) chunks.push(fromRules);
+      continue;
+    }
+
+    var sheet: CSSStyleSheet | null = node.sheet || null;
+    if (sheet) seen.add(sheet);
+    var extracted = readSheetRules(sheet);
+
+    if (!extracted && node.href) {
+      try {
+        var resolved = new URL(node.href, window.location.href);
+        if (resolved.origin === window.location.origin) {
+          var res = await fetch(resolved.href);
+          if (res.ok) extracted = await res.text();
+        }
+      } catch (_e) {}
+    }
+
+    if (extracted) chunks.push(extracted);
+  }
+
+  if (document.styleSheets) {
+    for (var j = 0; j < document.styleSheets.length; j++) {
+      var st = document.styleSheets[j];
+      if (seen.has(st)) continue;
+      seen.add(st);
+      var extra = readSheetRules(st);
+      if (extra) chunks.push(extra);
+    }
+  }
+
+  return chunks.join("\n").replace(/<\/style/gi, "<\\/style");
+}
+
+function afterRender(fn: () => void) {
+  if (
+    typeof requestAnimationFrame === "function" &&
+    document.visibilityState !== "hidden"
+  ) {
+    requestAnimationFrame(function () {
+      setTimeout(fn, 60);
+    });
+  } else {
+    setTimeout(fn, 80);
+  }
+}
+
+/**
+ * Shift PDF page slice boundaries onto whitespace / between DOM blocks so
+ * canvasToPdfBlob never slices a line of text or table row in half.
+ */
+function alignCanvasForPdf(paperEl: Element | null, cv: HTMLCanvasElement) {
+  try {
+    if (!paperEl || !cv || !cv.width || !cv.height) return cv;
+    var iw = 595.28 - 48;
+    var sliceH = Math.floor(((841.89 - 48) * cv.width) / iw);
+    if (!sliceH || cv.height <= sliceH) return cv;
+
+    var ctx2d = cv.getContext("2d");
+    if (!ctx2d) return cv;
+
+    var paperRect = paperEl.getBoundingClientRect();
+    var scale = paperRect.width > 0 ? cv.width / paperRect.width : 2;
+    var intervals: [number, number][] = [];
+    var blocks = paperEl.querySelectorAll(
+      "tr, .psec > h2, .psec p, .kv, .threat-index, .rep-brand, svg",
+    );
+    Array.prototype.forEach.call(blocks, function (node: Element) {
+      var r = node.getBoundingClientRect();
+      if (!r.height) return;
+      var top = Math.max(0, Math.floor((r.top - paperRect.top) * scale));
+      var bot = Math.min(
+        cv.height,
+        Math.ceil((r.bottom - paperRect.top) * scale),
+      );
+      if (node.tagName === "H2") {
+        bot = Math.min(cv.height, bot + Math.round(36 * scale));
+      }
+      if (bot - top > 2 && bot - top < sliceH * 0.72) {
+        intervals.push([top, bot]);
+      }
+    });
+
+    var isUnsafe = function (y: number) {
+      for (var i = 0; i < intervals.length; i++) {
+        if (intervals[i][0] < y && y < intervals[i][1]) return true;
+      }
+      return false;
+    };
+
+    var isBlankRow = function (
+      bandData: Uint8ClampedArray,
+      bandStartY: number,
+      y: number,
+    ) {
+      if (y <= 0 || y >= cv.height) return true;
+      var base = (y - bandStartY) * cv.width * 4;
+      for (var x = 4; x < cv.width - 4; x += 4) {
+        var idx = base + x * 4;
+        if (
+          bandData[idx] < 248 ||
+          bandData[idx + 1] < 248 ||
+          bandData[idx + 2] < 248
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    var slices: [number, number][] = [];
+    var y = 0;
+    while (y < cv.height) {
+      if (y + sliceH >= cv.height) {
+        slices.push([y, cv.height]);
+        break;
+      }
+      var target = y + sliceH;
+      var minY = y + Math.floor(sliceH * 0.65);
+      var bandH = target - minY + 1;
+      var bandData = ctx2d.getImageData(0, minY, cv.width, bandH).data;
+      var chosen = -1;
+      var blankFallback = -1;
+      var domFallback = -1;
+      for (var cand = target; cand >= minY; cand--) {
+        var blank = isBlankRow(bandData, minY, cand);
+        var safe = !isUnsafe(cand);
+        if (blank && safe) {
+          chosen = cand;
+          break;
+        }
+        if (blank && blankFallback < 0) blankFallback = cand;
+        if (safe && domFallback < 0) domFallback = cand;
+      }
+      var breakY =
+        chosen > y
+          ? chosen
+          : blankFallback > y
+            ? blankFallback
+            : domFallback > y
+              ? domFallback
+              : target;
+      slices.push([y, breakY]);
+      y = breakY;
+    }
+
+    if (slices.length <= 1) return cv;
+    var lastH = slices[slices.length - 1][1] - slices[slices.length - 1][0];
+    var totalH = (slices.length - 1) * sliceH + lastH;
+    if (totalH > 24000) return cv;
+
+    var out = document.createElement("canvas");
+    out.width = cv.width;
+    out.height = totalH;
+    var outCtx = out.getContext("2d");
+    if (!outCtx) return cv;
+    outCtx.fillStyle = "#ffffff";
+    outCtx.fillRect(0, 0, out.width, out.height);
+    for (var s = 0; s < slices.length; s++) {
+      var sy = slices[s][0];
+      var sh = slices[s][1] - sy;
+      if (sh > 0) {
+        outCtx.drawImage(cv, 0, sy, cv.width, sh, 0, s * sliceH, cv.width, sh);
+      }
+    }
+    return out;
+  } catch (_e) {
+    return cv;
+  }
+}
+
 export function Report(ctx) {
   var t0 = useState((ctx.report && ctx.report.theme) || "Slate"),
     a = ctx.active,
@@ -243,17 +450,19 @@ export function Report(ctx) {
                 icon: "file",
                 hint: ".pdf",
                 onSelect: function () {
+                  if (ed[0]) ed[1](false);
                   ctx.toast({
                     title: "Building PDF…",
                     tone: "info",
                   });
-                  setTimeout(function () {
-                    captureCanvas(document.querySelector(".paper"), "#ffffff")
+                  afterRender(function () {
+                    var paperEl = document.querySelector(".paper");
+                    captureCanvas(paperEl, "#ffffff")
                       .then(function (cv) {
                         return saveFile(
                           ctx,
                           base + ".pdf",
-                          canvasToPdfBlob(cv),
+                          canvasToPdfBlob(alignCanvasForPdf(paperEl, cv)),
                         );
                       })
                       .catch(function (e) {
@@ -263,45 +472,54 @@ export function Report(ctx) {
                           tone: "danger",
                         });
                       });
-                  }, 60);
+                  });
                 },
               },
               {
                 label: "Report as HTML",
                 icon: "file",
                 hint: ".html",
-                onSelect: function () {
-                  var css = Array.prototype.map
-                    .call(document.querySelectorAll("style"), function (x) {
-                      return x.textContent;
-                    })
-                    .join("\n");
-                  var doc =
-                    '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
-                    title.replace(/</g, "&lt;") +
-                    "</title><style>" +
-                    css +
-                    " body{background:#e9ebee;padding:32px 16px;margin:0} .paper{margin:0 auto}</style></head><body>" +
-                    (function () {
-                      var c: any = document
-                        .querySelector(".paper")
-                        .cloneNode(true);
-                      Array.prototype.forEach.call(
-                        c.querySelectorAll("[data-html2canvas-ignore]"),
-                        function (n) {
-                          n.remove();
-                        },
-                      );
-                      return c.outerHTML;
-                    })() +
-                    "</body></html>";
-                  saveFile(ctx, base + ".html", doc).catch(function (e) {
+                onSelect: async function () {
+                  try {
+                    if (ed[0]) ed[1](false);
+                    var css = await collectDocumentCss();
+                    var doc =
+                      '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
+                      title.replace(/</g, "&lt;") +
+                      "</title><style>" +
+                      css +
+                      " body{background:#e9ebee;padding:32px 16px;margin:0} .paper{margin:0 auto}</style></head><body>" +
+                      (function () {
+                        var c: any = document
+                          .querySelector(".paper")
+                          .cloneNode(true);
+                        Array.prototype.forEach.call(
+                          c.querySelectorAll("[data-html2canvas-ignore]"),
+                          function (n) {
+                            n.remove();
+                          },
+                        );
+                        var ta = c.querySelector(".sum-edit");
+                        if (ta && ta.parentNode) {
+                          var frag = document.createDocumentFragment();
+                          summary.split(/\n\s*\n/).forEach(function (para) {
+                            var pEl = document.createElement("p");
+                            pEl.textContent = para;
+                            frag.appendChild(pEl);
+                          });
+                          ta.parentNode.replaceChild(frag, ta);
+                        }
+                        return c.outerHTML;
+                      })() +
+                      "</body></html>";
+                    await saveFile(ctx, base + ".html", doc);
+                  } catch (e: any) {
                     ctx.toast({
                       title: "Couldn't save HTML report",
-                      message: e.message,
+                      message: e && e.message ? e.message : String(e),
                       tone: "danger",
                     });
-                  });
+                  }
                 },
               },
               {
@@ -498,8 +716,8 @@ export function Report(ctx) {
                 "Generated " + AS_OF,
                 eng.classification || "Confidential",
                 eng.status +
-                  (eng.status === "Approved" && eng.reviewer
-                    ? " by " + eng.reviewer
+                  (eng.status === "Approved" && (eng.approvedBy || eng.reviewer)
+                    ? " by " + (eng.approvedBy || eng.reviewer)
                     : ""),
               ]
                 .filter(Boolean)
@@ -732,6 +950,13 @@ export function Report(ctx) {
             {show(9) && (
               <section id="rs-9" className="psec">
                 <h2>Detailed findings ledger</h2>
+                {top.length > 50 ? (
+                  <p className="toc-help">
+                    {"Showing top 50 of " +
+                      top.length +
+                      " findings — download Findings ledger (.csv) for the full list."}
+                  </p>
+                ) : null}
                 <div className="scroll-x">
                   <table className="ledger">
                     <thead>
@@ -747,7 +972,11 @@ export function Report(ctx) {
                           "SSVC",
                           "SLA",
                         ].map(function (c) {
-                          return <th key={c}>{c}</th>;
+                          return (
+                            <th key={c} scope="col">
+                              {c}
+                            </th>
+                          );
                         })}
                       </tr>
                     </thead>
@@ -831,7 +1060,11 @@ export function Report(ctx) {
                           "ISO 27001:2022",
                           "NIST 800-53",
                         ].map(function (c) {
-                          return <th key={c}>{c}</th>;
+                          return (
+                            <th key={c} scope="col">
+                              {c}
+                            </th>
+                          );
                         })}
                       </tr>
                     </thead>
@@ -897,6 +1130,10 @@ export function Report(ctx) {
                   <dt>Status</dt>
                   <dd>
                     {eng.status +
+                      (eng.status === "Approved" &&
+                      (eng.approvedBy || eng.reviewer)
+                        ? " by " + (eng.approvedBy || eng.reviewer)
+                        : "") +
                       (eng.approvedAt
                         ? " · " + String(eng.approvedAt).slice(0, 10)
                         : "")}

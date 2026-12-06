@@ -241,9 +241,131 @@ export function effortOf(f) {
   return 5;
 }
 
+function ipv6Prefix64(raw) {
+  var s = raw.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (s.indexOf(":") < 0) return null;
+  if (/[^0-9a-f:.]/i.test(s)) return null;
+  if (s.indexOf(":") === s.lastIndexOf(":")) return null;
+  var halves = s.split("::");
+  if (halves.length > 2) return null;
+  var left = halves[0] ? halves[0].split(":") : [];
+  var right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  var v4 =
+    right.length && /\./.test(right[right.length - 1])
+      ? right.pop()
+      : halves.length === 1 && left.length && /\./.test(left[left.length - 1])
+        ? left.pop()
+        : null;
+  if (v4) {
+    var oct = v4.split(".");
+    if (
+      oct.length !== 4 ||
+      oct.some(function (o) {
+        return !/^\d+$/.test(o) || +o > 255;
+      })
+    )
+      return null;
+    var target = halves.length === 2 ? right : left;
+    target.push(((+oct[0] << 8) | +oct[1]).toString(16));
+    target.push(((+oct[2] << 8) | +oct[3]).toString(16));
+  }
+  var missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0) return null;
+  if (halves.length === 2 && missing < 1) return null;
+  var groups = left.slice();
+  for (var i = 0; i < missing; i++) groups.push("0");
+  groups = groups.concat(right);
+  if (groups.length !== 8) return null;
+  for (var j = 0; j < 8; j++) {
+    if (!/^[0-9a-f]{1,4}$/.test(groups[j])) return null;
+    groups[j] = groups[j].replace(/^0+(.)/, "$1");
+  }
+  var p64 = groups.slice(0, 4);
+  while (p64.length && p64[p64.length - 1] === "0") p64.pop();
+  return (p64.length ? p64.join(":") : "") + "::/64";
+}
+
 export function subnetOf(host) {
-  var m = /^(\d+\.\d+\.\d+)\.\d+$/.exec(host);
-  return m ? m[1] + ".0/24" : "External";
+  var raw = String(host || "").trim();
+  if (!raw || raw.toLowerCase() === "unknown-host") return "External";
+
+  /* Extract hostname when a full URL is provided */
+  var h = raw;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(h)) {
+    var brUrl = /^[a-z][a-z0-9+.-]*:\/\/\[([^\]]+)\]/i.exec(h);
+    if (brUrl) {
+      h = brUrl[1];
+    } else {
+      try {
+        h = new URL(h).hostname || h;
+      } catch (e) {
+        h = h.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/:?#]/)[0];
+      }
+    }
+  }
+
+  /* IPv6 /64 prefix */
+  var v6 = ipv6Prefix64(h);
+  if (v6) return v6;
+
+  var low = h.toLowerCase();
+
+  /* Container digests & dependency lockfiles */
+  if (/^sha(256|512):/i.test(low) || /\.(json|lock|txt)$/i.test(low)) {
+    return "Containers / Packages";
+  }
+
+  /* Container image or repository namespace (e.g. ghcr.io/org/app, github.com/org, library/nginx) */
+  if (low.indexOf("/") >= 0) {
+    var segs = low.split("/").filter(Boolean);
+    if (segs.length >= 2) {
+      if (
+        segs[0].indexOf(".") >= 0 ||
+        segs[0] === "localhost" ||
+        segs[0].indexOf(":") >= 0
+      ) {
+        return segs.length >= 3 ? segs[0] + "/" + segs[1] : segs[0];
+      }
+      return "Containers: " + segs[0];
+    }
+  }
+
+  /* Strip optional userinfo or :port / :tag */
+  var bare = low.replace(/^[^@]+@/, "");
+  var colonIdx = bare.indexOf(":");
+  if (colonIdx > 0 && bare.indexOf(":", colonIdx + 1) < 0) {
+    var after = bare.slice(colonIdx + 1);
+    var before = bare.slice(0, colonIdx);
+    if ((!/^\d+$/.test(after) || before.indexOf(".") < 0) && before.indexOf(".") < 0) {
+      return "Containers / Apps";
+    }
+    bare = before;
+  }
+
+  /* IPv4 /24 */
+  var m = /^(\d+\.\d+\.\d+)\.\d+$/.exec(bare);
+  if (m) return m[1] + ".0/24";
+
+  /* Single-label hostnames (e.g. dc01, web01, host-a1b2, localhost) */
+  if (bare.indexOf(".") < 0) return "Local / Hostnames";
+
+  /* Domain / zone suffix (e.g. web01.corp.local -> *.corp.local) */
+  var labels = bare.split(".").filter(Boolean);
+  if (labels.length === 2) {
+    var tld = labels[1];
+    if (/^(local|internal|corp|lan|intranet|localdomain|home|arpa)$/.test(tld)) {
+      return "*." + tld;
+    }
+    return bare;
+  }
+  if (labels.length >= 3) {
+    var last2 = labels.slice(-2).join(".");
+    if (/^(co|com|org|net|gov|edu)\.[a-z]{2}$/.test(last2) && labels.length >= 4) {
+      return "*." + labels.slice(-3).join(".");
+    }
+    return "*." + labels.slice(1).join(".");
+  }
+  return "External";
 }
 
 /* ---------- remediation snippets (spec §8) ---------- */

@@ -52,9 +52,35 @@ export function SavedViews(p) {
         <V.Button size="sm" variant="primary" type="submit">
           Save
         </V.Button>
+        <V.Button
+          size="sm"
+          variant="secondary"
+          type="button"
+          onClick={function () {
+            nm[1](null);
+          }}
+        >
+          Cancel
+        </V.Button>
       </form>
     );
   /* which saved view (if any) matches the filters on screen */
+  var BOOL_KEYS = {
+    kev: 1,
+    kevOverdue: 1,
+    path: 1,
+    ransom: 1,
+    zeroday: 1,
+    eol: 1,
+    old: 1,
+  };
+  var ARR_KEYS = {
+    sev: 1,
+    tools: 1,
+    hosts: 1,
+    ports: 1,
+    bus: 1,
+  };
   function canon(f0) {
     var o = Object.assign({}, EMPTY_FILTERS, f0);
     return JSON.stringify(
@@ -62,7 +88,9 @@ export function SavedViews(p) {
         .sort()
         .map(function (k) {
           var v = o[k];
-          if (Array.isArray(v)) v = v.slice().sort();
+          if (ARR_KEYS[k]) v = (Array.isArray(v) ? v : []).slice().sort();
+          else if (BOOL_KEYS[k]) v = !!v;
+          else if (Array.isArray(v)) v = v.slice().sort();
           else if (v && typeof v === "object")
             v = Object.keys(v)
               .sort()
@@ -97,51 +125,47 @@ export function SavedViews(p) {
       },
     };
   });
+  function updateView(name) {
+    persist(
+      views.map(function (x) {
+        return x.name === name
+          ? {
+              name: x.name,
+              filters: p.filters,
+            }
+          : x;
+      }),
+    );
+    p.toast({
+      title: "View updated",
+      message: name,
+    });
+  }
   if (edited)
     items.unshift(
       {
         label: "Update “" + edited.name + "” with these filters",
         icon: "refresh",
         onSelect: function () {
-          persist(
-            views.map(function (x) {
-              return x.name === edited.name
-                ? {
-                    name: x.name,
-                    filters: p.filters,
-                  }
-                : x;
-            }),
-          );
-          p.toast({
-            title: "View updated",
-            message: edited.name,
-          });
+          updateView(edited.name);
         },
       },
       "-",
     );
   if (views.length) items.push("-");
+  if (cur)
+    items.push({
+      label: "Update “" + cur.name + "”",
+      icon: "refresh",
+      onSelect: function () {
+        updateView(cur.name);
+      },
+    });
   items.push({
-    label: cur ? "Update “" + cur.name + "”" : "Save current view…",
+    label: cur ? "Save as new view…" : "Save current view…",
     icon: "plus",
     onSelect: function () {
-      if (cur) {
-        persist(
-          views.map(function (x) {
-            return x.name === cur.name
-              ? {
-                  name: x.name,
-                  filters: p.filters,
-                }
-              : x;
-          }),
-        );
-        p.toast({
-          title: "View updated",
-          message: cur.name,
-        });
-      } else nm[1]("");
+      nm[1]("");
     },
   });
   if (cur)

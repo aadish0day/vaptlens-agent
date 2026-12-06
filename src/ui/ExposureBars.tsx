@@ -12,12 +12,12 @@ export var EXPO = {
 };
 
 export function ExposureBars(props) {
-  var total = props.total || 1;
+  var total = props.total != null ? props.total : 1;
   return (
     <div className="vl-expo">
       {(props.items || []).map(function (it) {
         var e = EXPO[it.kind] || EXPO.exploitable,
-          pct = Math.round((100 * it.value) / total);
+          pct = total > 0 ? Math.round((100 * it.value) / total) : 0;
         return (
           <div key={it.kind} className="vl-expo-row">
             <span

@@ -15,7 +15,9 @@ if (!process.env.DATABASE_URL) {
   );
 }
 process.env.VL_QUIET = "1";
-const { handler, verifyAuditChain, q } = await import("./server.mjs");
+process.env.VL_TEST = "1";
+const { handler, verifyAuditChain, q, intel } = await import("./server.mjs");
+const { calculateCvss3BaseScore, parseCsv } = await import("./intel.mjs");
 const srv = createServer(handler);
 await new Promise((r) => srv.listen(0, "127.0.0.1", r));
 const base = "http://127.0.0.1:" + srv.address().port;
@@ -1066,6 +1068,107 @@ await again("/api/auth/login", {
   body: { username: "root", password: PW },
 });
 assert.equal((await again("/api/workspaces")).status, 200);
+
+step("threat intel: database migration, tables and indexes");
+assert.ok((await q("SELECT COUNT(*) AS n FROM vl_cve_cache"))[0].n !== undefined);
+assert.ok((await q("SELECT COUNT(*) AS n FROM vl_intel_feeds"))[0].n !== undefined);
+assert.ok((await q("SELECT COUNT(*) AS n FROM vl_exploitdb"))[0].n !== undefined);
+
+step("threat intel: CVSS 3.1 base score calculation");
+const cvssCritical = calculateCvss3BaseScore(
+  "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+);
+assert.equal(cvssCritical.score, 10.0);
+assert.equal(cvssCritical.severity, "CRITICAL");
+const cvssHigh = calculateCvss3BaseScore(
+  "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+);
+assert.equal(cvssHigh.score, 9.8);
+assert.equal(cvssHigh.severity, "CRITICAL");
+const cvssMedium = calculateCvss3BaseScore(
+  "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+);
+assert.equal(cvssMedium.score, 5.5);
+assert.equal(cvssMedium.severity, "MEDIUM");
+
+step("threat intel: RFC 4180 CSV parser handles quotes and commas");
+const sampleCsv = `id,file,description,date,author,type,platform,port,date_published,date_added,date_updated,verified,codes,tags,aliases,screenshot_url,application_url,source_url
+"99999","exploits/test.py","Test Exploit, with comma and ""quotes""",2024-01-01,"Tester",remote,Linux,80,2024-01-01,2024-01-01,2024-01-01,1,"CVE-2024-9999;OSVDB-1234",,,,"","",""`;
+const parsedRows = parseCsv(sampleCsv);
+assert.equal(parsedRows.length, 2);
+assert.equal(parsedRows[1][0], "99999");
+assert.equal(parsedRows[1][2], 'Test Exploit, with comma and "quotes"');
+
+step("threat intel: status endpoint requires authentication");
+const unauth = client();
+assert.equal((await unauth("/api/intel/status")).status, 401);
+
+step("threat intel: status endpoint returns feed statistics");
+const intelStatus = await again("/api/intel/status");
+assert.equal(intelStatus.status, 200);
+assert.ok(intelStatus.data.kev.count >= 40, "KEV seeded");
+assert.ok(intelStatus.data.exploitdb.count >= 20, "Exploit-DB seeded");
+assert.ok(intelStatus.data.cveCache.count >= 0);
+
+step("threat intel: Exploit-DB pre-seeded Metasploitable and critical CVEs");
+const ghostcat = await again("/api/intel/cve/CVE-2020-1938");
+assert.equal(ghostcat.status, 200);
+assert.equal(ghostcat.data.cve, "CVE-2020-1938");
+assert.ok(ghostcat.data.exploits.length > 0, "Ghostcat has exploits");
+assert.equal(ghostcat.data.exploits[0].id, "48143");
+assert.equal(
+  ghostcat.data.exploits[0].url,
+  "https://www.exploit-db.com/exploits/48143",
+);
+
+const poodle = await again("/api/intel/cve/CVE-2014-3566");
+assert.equal(poodle.status, 200);
+assert.ok(poodle.data.exploits.some((e) => e.id === "35037"));
+
+const log4shell = await again("/api/intel/cve/CVE-2021-44228");
+assert.equal(log4shell.status, 200);
+assert.equal(log4shell.data.kev.listed, true, "Log4Shell is in KEV");
+assert.ok(log4shell.data.exploits.some((e) => e.id === "50592"));
+
+step("threat intel: CVE format validation");
+assert.equal((await again("/api/intel/cve/invalid-cve")).status, 400);
+
+step("threat intel: Exploit-DB CSV upload and background sync");
+const customCsv = `id,file,description,date,author,type,platform,port,date_published,date_added,date_updated,verified,codes,tags,aliases,screenshot_url,application_url,source_url
+"88888","exploits/custom.py","Custom RCE Exploit",2024-05-01,"SecTeam",remote,Multiple,443,2024-05-01,2024-05-01,2024-05-01,1,"CVE-2024-88888",,,,"","",""`;
+const uploadSync = await again("/api/intel/sync", {
+  method: "POST",
+  body: { feed: "exploitdb", fileContent: customCsv },
+});
+assert.equal(uploadSync.status, 200);
+const customCve = await again("/api/intel/cve/CVE-2024-88888");
+assert.equal(customCve.status, 200);
+assert.ok(customCve.data.exploits.some((e) => e.id === "88888"));
+
+const bgSync = await again("/api/intel/sync", {
+  method: "POST",
+  body: { feed: "all" },
+});
+assert.equal(bgSync.status, 200);
+assert.equal(bgSync.data.ok, true);
+
+step("threat intel: batch CVE lookup");
+const batch = await again("/api/intel/lookup", {
+  method: "POST",
+  body: { cves: ["CVE-2020-1938", "CVE-2021-44228", "CVE-2014-3566"] },
+});
+assert.equal(batch.status, 200);
+assert.ok(batch.data["CVE-2020-1938"]);
+assert.ok(batch.data["CVE-2021-44228"]);
+assert.ok(batch.data["CVE-2014-3566"]);
+assert.equal(batch.data["CVE-2020-1938"].exploits[0].id, "48143");
+
+step("threat intel: permanent caching in vl_cve_cache");
+const cachedRows = await q("SELECT * FROM vl_cve_cache WHERE cve = $1", [
+  "CVE-2020-1938",
+]);
+assert.equal(cachedRows.length, 1);
+assert.equal(cachedRows[0].cve, "CVE-2020-1938");
 await again("/api/auth/logout", { method: "POST", body: {} });
 assert.equal((await again("/api/workspaces")).status, 401);
 

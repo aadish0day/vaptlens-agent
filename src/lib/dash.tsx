@@ -265,9 +265,11 @@ export function orderLabels(labels, key, ctx, values, sort) {
       return labels.indexOf(l) >= 0;
     });
   if (TIME_DIMS[key])
-    return ctx.batchOrder(key).filter(function (l) {
-      return labels.indexOf(l) >= 0;
-    });
+    return uniqG(
+      ctx.batchOrder(key).filter(function (l) {
+        return labels.indexOf(l) >= 0;
+      }),
+    );
   var arr = labels.slice();
   if (sort === "label")
     arr.sort(function (a, b) {

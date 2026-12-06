@@ -101,9 +101,14 @@ export function Inbox(p) {
             <div key={f.key} className="inbox-req">
               {row(
                 f,
-                (g0.requestedState === "fp"
-                  ? "false positive"
-                  : "exception until " + (g0.until || "?")) +
+                (g0.pendingRenewal
+                  ? "renewal requested until " +
+                    (g0.requestedUntil || g0.until || "?") +
+                    (g0.until ? " (current until " + g0.until + ")" : "")
+                  : g0.requestedState === "fp"
+                    ? "false positive"
+                    : "exception until " +
+                      (g0.requestedUntil || g0.until || "?")) +
                   " · by " +
                   (g0.requestedBy || g0.by || "?") +
                   (g0.reason ? " · “" + g0.reason + "”" : ""),
@@ -161,7 +166,9 @@ export function Inbox(p) {
             m.f,
             (m.isNew ? "NEW · " : "") +
               (m.st === "pending"
-                ? "waiting for an administrator"
+                ? m.pendingRenewal
+                  ? "renewal waiting for an administrator"
+                  : "waiting for an administrator"
                 : m.st === "rejected"
                   ? "rejected by " + m.by + (m.why ? ": “" + m.why + "”" : "")
                   : "approved by " + m.by),

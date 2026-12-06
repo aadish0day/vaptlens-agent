@@ -1,11 +1,22 @@
 import { SEV_LABEL } from "@/app/lib/common";
 import { SEV } from "@/lib/data";
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as V from "@/ui";
 
 export function SlaMatrix(p) {
   var base = p.base,
-    tier = p.tier;
+    tier = p.tier,
+    draft = useState<Record<string, string>>({}),
+    lastEmitted = useRef(null);
+  useEffect(
+    function () {
+      if (base !== lastEmitted.current) {
+        draft[1]({});
+      }
+      lastEmitted.current = null;
+    },
+    [base],
+  );
   return (
     <div className="scroll-x">
       <table className="ledger sla-matrix">
@@ -30,15 +41,46 @@ export function SlaMatrix(p) {
                     type="number"
                     min={1}
                     max={999}
-                    value={base[s2]}
+                    value={
+                      draft[0][s2] !== undefined ? draft[0][s2] : String(base[s2])
+                    }
                     aria-label={"Default SLA " + s2}
                     onChange={function (e) {
-                      var n = Object.assign({}, base);
-                      n[s2] = Math.max(
-                        1,
-                        Math.min(999, parseInt(e.target.value, 10) || 1),
-                      );
-                      p.onBase(n);
+                      var raw = e.target.value;
+                      draft[1](function (prev) {
+                        var next = Object.assign({}, prev);
+                        next[s2] = raw;
+                        return next;
+                      });
+                      if (raw.trim() !== "") {
+                        var parsed = parseInt(raw, 10);
+                        if (!isNaN(parsed) && parsed >= 1) {
+                          var n = Object.assign({}, base);
+                          n[s2] = Math.min(999, parsed);
+                          lastEmitted.current = n;
+                          p.onBase(n);
+                        }
+                      }
+                    }}
+                    onBlur={function () {
+                      var raw = draft[0][s2];
+                      if (raw === undefined) return;
+                      var parsed = parseInt(raw, 10);
+                      var clamped =
+                        isNaN(parsed) || parsed < 1
+                          ? 1
+                          : Math.min(999, parsed);
+                      draft[1](function (prev) {
+                        var next = Object.assign({}, prev);
+                        delete next[s2];
+                        return next;
+                      });
+                      if (clamped !== base[s2]) {
+                        var n = Object.assign({}, base);
+                        n[s2] = clamped;
+                        lastEmitted.current = n;
+                        p.onBase(n);
+                      }
                     }}
                   />
                 </td>

@@ -10,7 +10,14 @@ import * as V from "@/ui";
 
 export function Goals(p) {
   var ctx = p.ctx,
-    ed = useState(null);
+    ed = useState(null),
+    targetRaw = useState("");
+  function openEd(goal) {
+    ed[1](goal);
+    targetRaw[1](
+      goal ? String(goal.target != null ? goal.target : 0) : "",
+    );
+  }
   /* goals without a starting point get one now, so progress can move */
   useEffect(function () {
     if (ctx.readOnly) return;
@@ -46,28 +53,35 @@ export function Goals(p) {
     };
   }
   function save(g) {
-    var cur = goalValue(g, ctx),
+    if (!g.name.trim() || (g.type === "time" && !g.due)) return;
+    var rawT = targetRaw[0].trim(),
+      parsedTarget = rawT === "" ? 0 : Math.max(0, Number(rawT));
+    if (!isFinite(parsedTarget)) parsedTarget = 0;
+    var gSave = Object.assign({}, g, {
+      target: parsedTarget,
+    });
+    var cur = goalValue(gSave, ctx),
       old = ctx.goals.find(function (x) {
-        return x.id === g.id;
+        return x.id === gSave.id;
       });
     var same =
       old &&
-      old.metric === g.metric &&
-      JSON.stringify(old.filter || {}) === JSON.stringify(g.filter || {});
-    var n = Object.assign({}, g, {
-      baselineAt: same && g.baselineAt ? g.baselineAt : nowIso(),
-      baseline: same && g.baseline != null ? g.baseline : cur,
-      due: g.type === "continuous" ? null : g.due,
+      old.metric === gSave.metric &&
+      JSON.stringify(old.filter || {}) === JSON.stringify(gSave.filter || {});
+    var n = Object.assign({}, gSave, {
+      baselineAt: same && gSave.baselineAt ? gSave.baselineAt : nowIso(),
+      baseline: same && gSave.baseline != null ? gSave.baseline : cur,
+      due: gSave.type === "continuous" ? null : gSave.due,
     });
     ctx.setGoals(
-      ctx.goals
-        .filter(function (x) {
-          return x.id !== g.id;
-        })
-        .concat([n]),
+      old
+        ? ctx.goals.map(function (x) {
+            return x.id === gSave.id ? n : x;
+          })
+        : ctx.goals.concat([n]),
     );
-    ctx.log("GOAL", "Saved: " + g.name + " (target " + g.target + ")");
-    ed[1](null);
+    ctx.log("GOAL", "Saved: " + gSave.name + " (target " + gSave.target + ")");
+    openEd(null);
   }
   var g = ed[0];
   function setF(k, v) {
@@ -94,7 +108,7 @@ export function Goals(p) {
             size="sm"
             icon="plus"
             onClick={function () {
-              ed[1](blank());
+              openEd(blank());
             }}
           >
             New goal
@@ -131,6 +145,10 @@ export function Goals(p) {
                 ed[1](
                   Object.assign({}, g, {
                     type: v,
+                    due:
+                      v === "time"
+                        ? g.due || addDays(AS_OF || localDay(), 30)
+                        : g.due,
                   }),
                 );
               }}
@@ -152,11 +170,29 @@ export function Goals(p) {
               input={{
                 type: "number",
                 min: 0,
-                value: g.target,
+                value: targetRaw[0],
                 onChange: function (e) {
+                  var raw = e.target.value;
+                  targetRaw[1](raw);
+                  if (raw.trim() !== "") {
+                    var parsed = Number(raw);
+                    if (isFinite(parsed) && parsed >= 0) {
+                      ed[1](
+                        Object.assign({}, g, {
+                          target: parsed,
+                        }),
+                      );
+                    }
+                  }
+                },
+                onBlur: function () {
+                  var raw = targetRaw[0].trim();
+                  var parsed = raw === "" ? 0 : Math.max(0, Number(raw));
+                  if (!isFinite(parsed)) parsed = 0;
+                  targetRaw[1](String(parsed));
                   ed[1](
                     Object.assign({}, g, {
-                      target: +e.target.value || 0,
+                      target: parsed,
                     }),
                   );
                 },
@@ -252,14 +288,18 @@ export function Goals(p) {
             {"Now: " +
               (goalValue(g, ctx) == null ? "—" : goalValue(g, ctx)) +
               " → target " +
-              g.target +
-              (g.type === "time" ? " by " + g.due : " (continuous)")}
+              (targetRaw[0].trim() === "" ? "—" : g.target) +
+              (g.type === "time"
+                ? g.due
+                  ? " by " + g.due
+                  : " (pick deadline)"
+                : " (continuous)")}
           </p>
           <div className="row-wrap">
             <V.Button
               size="sm"
               onClick={function () {
-                ed[1](null);
+                openEd(null);
               }}
             >
               Cancel
@@ -317,8 +357,9 @@ export function Goals(p) {
                     <button
                       type="button"
                       className="up-edit"
+                      aria-label={"Edit " + x.name}
                       onClick={function () {
-                        ed[1](JSON.parse(JSON.stringify(x)));
+                        openEd(JSON.parse(JSON.stringify(x)));
                       }}
                     >
                       Edit
@@ -326,8 +367,9 @@ export function Goals(p) {
                     <button
                       type="button"
                       className="up-edit"
+                      aria-label={"Delete " + x.name}
                       onClick={function () {
-                        var prevG = ctx.goals;
+                        if (ed[0] && ed[0].id === x.id) openEd(null);
                         ctx.setGoals(
                           ctx.goals.filter(function (y) {
                             return y.id !== x.id;

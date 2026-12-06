@@ -3,6 +3,46 @@ import { Icon } from "@/ui/Icon";
 import { SeverityMarker } from "@/ui/SeverityMarker";
 import { SEV_LABEL, SEV_ORDER } from "@/ui/core";
 
+var DEFAULT_SLA = {
+  critical: 14,
+  high: 30,
+  medium: 90,
+  low: 180,
+  info: 360,
+};
+
+function slaWindowFor(sev, props) {
+  if (props.windows && props.windows[sev]) {
+    return { label: props.windows[sev], title: undefined };
+  }
+  var base =
+    props.sla && props.sla[sev] > 0 ? props.sla[sev] : DEFAULT_SLA[sev];
+  var vals = [base];
+  var overrides = [];
+  var tier = props.slaTier || {};
+  Object.keys(tier)
+    .sort()
+    .forEach(function (t) {
+      var v = tier[t] && tier[t][sev];
+      if (typeof v === "number" && v > 0) {
+        overrides.push("Tier " + t + ": " + v + "d");
+        if (vals.indexOf(v) < 0) vals.push(v);
+      }
+    });
+  vals.sort(function (a, b) {
+    return a - b;
+  });
+  var label =
+    vals.length === 1
+      ? vals[0] + "d"
+      : vals[0] + "–" + vals[vals.length - 1] + "d";
+  var title =
+    vals.length > 1
+      ? "Default: " + base + "d · " + overrides.join(" · ")
+      : undefined;
+  return { label: label, title: title };
+}
+
 /* ---------- SlaBreachCard (SlaBreachKpiWidget) ---------- */
 export function SlaBreachCard(props) {
   var b = props.breakdown || {};
@@ -28,6 +68,7 @@ export function SlaBreachCard(props) {
       </div>
       <div className="vl-slab-list">
         {SEV_ORDER.map(function (s) {
+          var win = slaWindowFor(s, props);
           return (
             <button
               key={s}
@@ -40,16 +81,8 @@ export function SlaBreachCard(props) {
             >
               <SeverityMarker severity={s} />
               <span>{SEV_LABEL[s]}</span>
-              <span className="vl-slab-days">
-                {
-                  {
-                    critical: "14d",
-                    high: "30d",
-                    medium: "90d",
-                    low: "180d",
-                    info: "360d",
-                  }[s]
-                }
+              <span className="vl-slab-days" title={win.title}>
+                {win.label}
               </span>
               <span className="vl-slab-n">{b[s] || 0}</span>
             </button>

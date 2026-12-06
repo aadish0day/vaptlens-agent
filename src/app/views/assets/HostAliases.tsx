@@ -14,9 +14,71 @@ export function HostAliases(q) {
   /* merging hosts can't be undone: administrators only, after a preview of what moves */
   function add(e) {
     e.preventDefault();
-    var a = v[0].trim().toLowerCase();
+    var a = v[0].trim().toLowerCase(),
+      aliases = p.aliases || {},
+      host = String(p.host || "").toLowerCase();
     if (!a) return;
-    if (a === p.host) return;
+    if (a === host) {
+      p.toast({
+        title: "A host cannot be aliased to itself",
+        tone: "danger",
+      });
+      cf[1](null);
+      return;
+    }
+    if (aliases[a] === host) {
+      p.toast({
+        title: a + " is already an alias for " + p.host,
+      });
+      v[1]("");
+      cf[1](null);
+      return;
+    }
+    if (canonHost(host, aliases) === a) {
+      p.toast({
+        title: "That name already points here the other way",
+        message: "Remove the alias on " + a + " first.",
+        tone: "danger",
+      });
+      cf[1](null);
+      return;
+    }
+    if (aliases[host]) {
+      p.toast({
+        title: p.host + " is already aliased to " + aliases[host],
+        message:
+          "Remove the alias on " +
+          p.host +
+          " first, or add " +
+          a +
+          " on " +
+          canonHost(host, aliases) +
+          " instead.",
+        tone: "danger",
+      });
+      cf[1](null);
+      return;
+    }
+    var chained = Object.keys(aliases).filter(function (k) {
+      return canonHost(k, aliases) === a && k !== a;
+    });
+    if (chained.length) {
+      p.toast({
+        title: "Other aliases already point to " + a,
+        message:
+          "Remove " +
+          chained.join(", ") +
+          " on " +
+          a +
+          " first, or re-add them directly to " +
+          p.host +
+          ".",
+        tone: "danger",
+      });
+      cf[1](null);
+      return;
+    }
+    var other = aliases[a] && aliases[a] !== host ? aliases[a] : null;
     if (!cf[0] || cf[0].a !== a) {
       var rows0 = uniq(
         p.data
@@ -33,18 +95,11 @@ export function HostAliases(q) {
         d: count(rows0, function (k) {
           return !!p.gov[k];
         }),
+        other: other,
       });
       return;
     }
     cf[1](null);
-    if (canonHost(p.host, p.aliases) === a) {
-      p.toast({
-        title: "That name already points here the other way",
-        message: "Remove the alias on " + a + " first.",
-        tone: "danger",
-      });
-      return;
-    }
     p.addAliases([[a, p.host]], "manual");
     v[1]("");
   }
@@ -57,7 +112,7 @@ export function HostAliases(q) {
             return (
               <span key={a} className="alias-chip vl-mono">
                 {a}
-                {p.readOnly ? null : (
+                {!p.isAdmin ? null : (
                   <button
                     type="button"
                     className="vl-icon-btn"
@@ -102,21 +157,32 @@ export function HostAliases(q) {
           </V.Button>
           {cf[0] ? (
             <span className="up-help" role="status">
-              {cf[0].n
-                ? "Merges " +
-                  cf[0].n +
-                  " finding(s) and " +
-                  cf[0].d +
-                  " decision(s) from " +
+              {(cf[0].other
+                ? "Warning: " +
                   cf[0].a +
-                  " into " +
+                  " is currently aliased to " +
+                  cf[0].other +
+                  ". Confirming reassigns it to " +
                   p.host +
-                  ". This can't be undone."
-                : "No findings on " +
-                  cf[0].a +
-                  " yet; future scans will fold into " +
-                  p.host +
-                  "."}
+                  " (stealing it from " +
+                  cf[0].other +
+                  "). "
+                : "") +
+                (cf[0].n
+                  ? "Merges " +
+                    cf[0].n +
+                    " finding(s) and " +
+                    cf[0].d +
+                    " decision(s) from " +
+                    cf[0].a +
+                    " into " +
+                    p.host +
+                    ". This can't be undone."
+                  : "No findings on " +
+                    cf[0].a +
+                    " yet; future scans will fold into " +
+                    p.host +
+                    ".")}
             </span>
           ) : null}
         </form>
@@ -124,6 +190,3 @@ export function HostAliases(q) {
     </div>
   );
 }
-
-/* ================= 3. SLA & RACI ================= */
-/* SLA label for a severity: the base window, or a range when tier overrides apply to some findings */

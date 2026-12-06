@@ -40,7 +40,7 @@ export function HostDrawer(p) {
       return x.host === p.host;
     }) ||
     p.batches.some(function (b) {
-      return p.eng.scope[b.id] && p.eng.scope[b.id][p.host];
+      return p.eng && p.eng.scope && p.eng.scope[b.id] && p.eng.scope[b.id][p.host];
     });
   if (!known)
     return (
@@ -56,14 +56,23 @@ export function HostDrawer(p) {
     }),
     prof = hostProfiles(p).find(function (x) {
       return x.host === p.host;
-    }) || {
-      tier: 3,
-      device: "",
-      os: "",
-      owner: "",
+    });
+  if (!prof) {
+    var ao = assetOf(p.host, p.assets);
+    prof = {
+      host: p.host,
+      tier: ao.tier,
+      device: ao.device,
+      os: ao.os,
+      owner: ao.owner,
+      exposure: ao.exposure,
+      bu: ao.bu,
+      tags: ao.tags,
+      eol: false,
       score: 0,
       counts: {},
     };
+  }
   var tb = tb0;
   return (
     <V.Drawer
@@ -187,7 +196,13 @@ export function HostDrawer(p) {
                   (function () {
                     var ls = null;
                     p.batches.forEach(function (b) {
-                      if (p.eng.scope[b.id][p.host]) ls = b.date;
+                      if (
+                        p.eng &&
+                        p.eng.scope &&
+                        p.eng.scope[b.id] &&
+                        p.eng.scope[b.id][p.host]
+                      )
+                        ls = b.date;
                     });
                     return ls || "—";
                   })(),

@@ -1,0 +1,291 @@
+{
+  "name": "VAPTLens SLA Escalation",
+  "description": "Polls VAPTLens every hour for overdue critical finding approvals and emails the secondary approver for each escalated item.",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### Hourly SLA Poll\nRuns every hour against `/api/approvals/escalate` to identify critical approvals past SLA.",
+        "height": 272,
+        "width": 768,
+        "color": 5
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000001",
+      "name": "Note: Hourly SLA Check",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [192, 160]
+    },
+    {
+      "parameters": {
+        "content": "### Secondary Approver Escalation\nSplits overdue approvals and notifies each secondary approver via SMTP with retry protection.",
+        "height": 272,
+        "width": 768,
+        "color": 4
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Note: Secondary Approver Notification",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1056, 48]
+    },
+    {
+      "parameters": {
+        "content": "### Unattended Error Handling\nCaptures API/SMTP failures after retries; configure `settings.errorWorkflow` in n8n UI for on-call paging.",
+        "height": 272,
+        "width": 768,
+        "color": 3
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000003",
+      "name": "Note: Error Capture",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1056, 336]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000010",
+      "name": "Schedule Trigger (Every 1 Hour)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 288]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://sync:8787/api/approvals/escalate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ checkedAt: $now.toISO() }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000011",
+      "name": "Check Overdue Approvals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [528, 288],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Calls VAPTLens /api/approvals/escalate using httpHeaderAuth credential; retries transient errors 3x.",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_API_HEADER_AUTH_ID",
+          "name": "VAPTLens API Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "escalated-count-check",
+              "leftValue": "={{ Array.isArray($json.escalated) ? $json.escalated.length : ($json.escalatedCount ?? 0) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000012",
+      "name": "If Escalated Items > 0",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [816, 288]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "escalated",
+        "options": {}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000013",
+      "name": "Split Escalated Items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [1104, 176]
+    },
+    {
+      "parameters": {
+        "fromEmail": "vaptlens-noreply@example.com",
+        "toEmail": "={{ $json.secondaryApproverEmail || $json.escalateTo || $json.managerEmail }}",
+        "subject": "={{ '[VAPTLens SLA Escalation] Approval Overdue: ' + ($json.title || $json.findingId || 'Critical Finding') }}",
+        "emailFormat": "html",
+        "html": "={{ (() => {\n  const item = $json || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens SLA Escalation Notice</h2>',\n    '<p>A pending approval has exceeded its SLA window and has been escalated to you as secondary approver.</p>',\n    '<p><strong>Finding:</strong> ' + esc(item.title || item.findingId) + (item.findingId ? ' (<code>' + esc(item.findingId) + '</code>)' : '') + '</p>',\n    item.severity ? '<p><strong>Severity:</strong> ' + esc(item.severity) + '</p>' : '',\n    item.originalApprover ? '<p><strong>Primary Approver:</strong> ' + esc(item.originalApprover) + '</p>' : '',\n    item.hoursOverdue !== undefined ? '<p><strong>Hours Overdue:</strong> ' + esc(item.hoursOverdue) + '</p>' : '',\n    item.approveUrl && /^https?:\\/\\//i.test(item.approveUrl) ? '<p><a href=\"' + esc(item.approveUrl) + '\">Review &amp; Decide in VAPTLens</a></p>' : ''\n  ].join('\\n');\n})() }}",
+        "options": {}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000014",
+      "name": "Send Escalation Email to Secondary Approver",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1392, 176],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Notifies secondary approver for each escalated approval; retries transient SMTP errors (3x / 5000ms).",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_VAPTLENS_SMTP_ID",
+          "name": "VAPTLens SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "b1b2c3d4-0002-4000-8000-000000000015",
+      "name": "No Overdue Approvals",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1104, 416]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "esc-error-status",
+              "name": "status",
+              "value": "error",
+              "type": "string"
+            },
+            {
+              "id": "esc-error-code",
+              "name": "error",
+              "value": "escalation_step_failed",
+              "type": "string"
+            },
+            {
+              "id": "esc-error-node",
+              "name": "failedNode",
+              "value": "={{ $json.error?.node?.name || 'unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "esc-error-at",
+              "name": "failedAt",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000016",
+      "name": "Capture Escalation Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1392, 464],
+      "notes": "Sanitizes error details so no secrets or stack traces are persisted in execution output."
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (Every 1 Hour)": {
+      "main": [
+        [
+          {
+            "node": "Check Overdue Approvals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Overdue Approvals": {
+      "main": [
+        [
+          {
+            "node": "If Escalated Items > 0",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Capture Escalation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Escalated Items > 0": {
+      "main": [
+        [
+          {
+            "node": "Split Escalated Items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Overdue Approvals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Escalated Items": {
+      "main": [
+        [
+          {
+            "node": "Send Escalation Email to Secondary Approver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Escalation Email to Secondary Approver": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Capture Escalation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "vaptlens-agent-template"
+  },
+  "tags": []
+}

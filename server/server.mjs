@@ -15,6 +15,25 @@ import {
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
+import * as intel from "./intel.mjs";
+import {
+  evaluatePromptStrategies,
+  runTriageBatch,
+} from "./agents/orchestrator.mjs";
+import {
+  generateText,
+  getAssistantStatus,
+} from "./agents/providers/adapter.mjs";
+import {
+  buildTicketPayload,
+  correlateRetestFindings,
+  dispatchToN8n,
+  getWebhookSecret,
+  mintDecisionToken,
+  verifyDecisionToken,
+  verifyWebhookSecretHeader,
+  verifyWebhookSignature,
+} from "./workflows/approval.mjs";
 
 const scrypt = promisify(scryptCb);
 
@@ -200,6 +219,198 @@ const MIGRATIONS = [
   [
     `ALTER TABLE vl_workspaces ADD COLUMN is_restricted INTEGER NOT NULL DEFAULT 0`,
   ],
+  [
+    `CREATE TABLE IF NOT EXISTS vl_cve_cache (
+      cve TEXT PRIMARY KEY,
+      description TEXT,
+      cvss_score REAL,
+      cvss_vector TEXT,
+      cvss_version TEXT,
+      severity TEXT,
+      cwes TEXT,
+      references_json TEXT,
+      source TEXT,
+      updated_at TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS vl_intel_feeds (
+      feed TEXT PRIMARY KEY,
+      version TEXT,
+      count INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      data TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS vl_exploitdb (
+      edb_id TEXT NOT NULL,
+      cve TEXT NOT NULL,
+      title TEXT,
+      type TEXT,
+      platform TEXT,
+      date TEXT,
+      author TEXT,
+      PRIMARY KEY (edb_id, cve)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_exploitdb_cve ON vl_exploitdb (cve)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_cve_cache_updated ON vl_cve_cache (updated_at)`,
+  ],
+  [
+    `CREATE TABLE IF NOT EXISTS vl_scans (
+      id TEXT PRIMARY KEY,
+      workspace TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      scanner TEXT NOT NULL,
+      label TEXT,
+      scan_date TEXT,
+      finding_count INTEGER NOT NULL DEFAULT 0,
+      duplicate_count INTEGER NOT NULL DEFAULT 0,
+      redaction_stats TEXT NOT NULL DEFAULT '{}',
+      uploaded_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS vl_redacted_findings (
+      id TEXT PRIMARY KEY,
+      scan_id TEXT NOT NULL REFERENCES vl_scans(id) ON DELETE CASCADE,
+      workspace TEXT NOT NULL,
+      title TEXT NOT NULL,
+      severity TEXT NOT NULL,
+      cvss REAL NOT NULL DEFAULT 0,
+      cve_ids TEXT NOT NULL DEFAULT '[]',
+      asset_ref TEXT NOT NULL,
+      port INTEGER,
+      service TEXT,
+      description TEXT,
+      solution TEXT,
+      scanner TEXT NOT NULL,
+      timestamp TEXT,
+      status TEXT NOT NULL DEFAULT 'new',
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_scans_ws ON vl_scans (workspace, uploaded_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_rf_scan ON vl_redacted_findings (scan_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_rf_ws_sev ON vl_redacted_findings (workspace, severity)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_rf_ws_asset ON vl_redacted_findings (workspace, asset_ref)`,
+  ],
+  [
+    `CREATE TABLE IF NOT EXISTS vl_triage_runs (
+      id TEXT PRIMARY KEY,
+      workspace TEXT NOT NULL,
+      scan_id TEXT,
+      user_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      strategy TEXT NOT NULL DEFAULT 'full',
+      finding_count INTEGER NOT NULL DEFAULT 0,
+      completed_count INTEGER NOT NULL DEFAULT 0,
+      needs_review_count INTEGER NOT NULL DEFAULT 0,
+      started_at TEXT NOT NULL,
+      completed_at TEXT,
+      error TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS vl_triage_results (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES vl_triage_runs(id) ON DELETE CASCADE,
+      finding_id TEXT NOT NULL,
+      workspace TEXT NOT NULL,
+      risk_score INTEGER NOT NULL,
+      priority_tier TEXT NOT NULL,
+      ssvc_decision TEXT NOT NULL,
+      justification TEXT NOT NULL,
+      enrichment_json TEXT NOT NULL,
+      remediation_json TEXT NOT NULL,
+      verified INTEGER NOT NULL DEFAULT 0,
+      needs_review INTEGER NOT NULL DEFAULT 0,
+      retries INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS vl_agent_runs (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES vl_triage_runs(id) ON DELETE CASCADE,
+      finding_id TEXT NOT NULL,
+      workspace TEXT NOT NULL,
+      agent TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      input_hash TEXT NOT NULL,
+      output_json TEXT NOT NULL,
+      passed INTEGER NOT NULL DEFAULT 1,
+      attempt INTEGER NOT NULL DEFAULT 1,
+      latency_ms INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_triage_runs_ws ON vl_triage_runs (workspace, started_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_triage_results_run ON vl_triage_results (run_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_triage_results_finding ON vl_triage_results (finding_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_agent_runs_run ON vl_agent_runs (run_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_agent_runs_finding ON vl_agent_runs (finding_id)`,
+  ],
+  [
+    `CREATE TABLE IF NOT EXISTS vl_approvals (
+      id TEXT PRIMARY KEY,
+      workspace TEXT NOT NULL,
+      finding_id TEXT NOT NULL,
+      triage_run_id TEXT,
+      title TEXT NOT NULL,
+      severity TEXT NOT NULL,
+      risk_score INTEGER NOT NULL DEFAULT 0,
+      ssvc_decision TEXT NOT NULL DEFAULT 'Act',
+      asset_ref TEXT NOT NULL,
+      ai_reasoning TEXT NOT NULL,
+      approver_email TEXT NOT NULL,
+      secondary_approver_email TEXT,
+      requested_by TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      decision_reason TEXT,
+      rejection_disposition TEXT,
+      decided_by TEXT,
+      decided_at TEXT,
+      approve_token_hash TEXT NOT NULL,
+      reject_token_hash TEXT NOT NULL,
+      token_expires_at TEXT NOT NULL,
+      reminder_sent_at TEXT,
+      escalated_at TEXT,
+      escalation_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS vl_tickets (
+      id TEXT PRIMARY KEY,
+      workspace TEXT NOT NULL,
+      approval_id TEXT NOT NULL REFERENCES vl_approvals(id) ON DELETE CASCADE,
+      finding_id TEXT NOT NULL,
+      external_ref TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body_markdown TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS vl_retests (
+      id TEXT PRIMARY KEY,
+      workspace TEXT NOT NULL,
+      approval_id TEXT NOT NULL REFERENCES vl_approvals(id) ON DELETE CASCADE,
+      finding_id TEXT NOT NULL,
+      asset_ref TEXT NOT NULL,
+      cve_ids TEXT NOT NULL DEFAULT '[]',
+      title TEXT NOT NULL,
+      due_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      result_scan_id TEXT,
+      checked_at TEXT,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS vl_workflow_executions (
+      id TEXT PRIMARY KEY,
+      workspace TEXT NOT NULL,
+      workflow_name TEXT NOT NULL,
+      approval_id TEXT,
+      execution_id TEXT,
+      direction TEXT NOT NULL,
+      status TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      response_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_approvals_ws_status ON vl_approvals (workspace, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_approvals_finding ON vl_approvals (finding_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_tickets_ws ON vl_tickets (workspace, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_retests_ws_due ON vl_retests (workspace, status, due_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_vl_wf_exec_ws ON vl_workflow_executions (workspace, created_at)`,
+  ],
 ];
 
 async function migrate() {
@@ -222,6 +433,7 @@ async function migrate() {
   }
 }
 await migrate();
+await intel.initIntel({ q, tx });
 
 /* ---------- helpers ---------- */
 const now = () => new Date().toISOString();
@@ -602,56 +814,80 @@ export function auditHash(e) {
   );
 }
 
+const auditLocks = new Map();
+
 async function appendAudit(workspace, user, action, detail, ref) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      return await tx(async (t) => {
-        const last = (
+  const prev = auditLocks.get(workspace) || Promise.resolve();
+  let release;
+  const current = new Promise((r) => {
+    release = r;
+  });
+  const chained = prev.then(
+    () => current,
+    () => current,
+  );
+  auditLocks.set(workspace, chained);
+  await prev.catch(() => {});
+
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        return await tx(async (t) => {
+          const last = (
+            await t(
+              "SELECT seq, hash FROM vl_audit WHERE workspace = $1 ORDER BY seq DESC LIMIT 1",
+              [workspace],
+            )
+          )[0];
+          const e = {
+            workspace,
+            seq: last ? +last.seq + 1 : 1,
+            at: now(),
+            user_id: user ? user.id : null,
+            username: user ? user.username : null,
+            role: user ? user.role : null,
+            action,
+            detail: detail == null ? null : String(detail),
+            ref:
+              ref == null
+                ? null
+                : typeof ref === "string"
+                  ? ref
+                  : JSON.stringify(ref),
+            prev: last ? last.hash : "",
+          };
+          e.hash = auditHash(e);
           await t(
-            "SELECT seq, hash FROM vl_audit WHERE workspace = $1 ORDER BY seq DESC LIMIT 1",
-            [workspace],
-          )
-        )[0];
-        const e = {
-          workspace,
-          seq: last ? +last.seq + 1 : 1,
-          at: now(),
-          user_id: user ? user.id : null,
-          username: user ? user.username : null,
-          role: user ? user.role : null,
-          action,
-          detail: detail == null ? null : String(detail),
-          ref:
-            ref == null
-              ? null
-              : typeof ref === "string"
-                ? ref
-                : JSON.stringify(ref),
-          prev: last ? last.hash : "",
-        };
-        e.hash = auditHash(e);
-        await t(
-          "INSERT INTO vl_audit (workspace, seq, at, user_id, username, role, action, detail, ref, prev, hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
-          [
-            e.workspace,
-            e.seq,
-            e.at,
-            e.user_id,
-            e.username,
-            e.role,
-            e.action,
-            e.detail,
-            e.ref,
-            e.prev,
-            e.hash,
-          ],
+            "INSERT INTO vl_audit (workspace, seq, at, user_id, username, role, action, detail, ref, prev, hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+            [
+              e.workspace,
+              e.seq,
+              e.at,
+              e.user_id,
+              e.username,
+              e.role,
+              e.action,
+              e.detail,
+              e.ref,
+              e.prev,
+              e.hash,
+            ],
+          );
+          return e;
+        });
+      } catch (e) {
+        /* two writers raced for the same seq: retry */
+        if (attempt === 4 || !/unique|duplicate|constraint/i.test(e.message))
+          throw e;
+        await new Promise((r) =>
+          setTimeout(r, 10 + Math.random() * 20 * (attempt + 1)),
         );
-        return e;
-      });
-    } catch (e) {
-      /* two writers raced for the same seq: retry */
-      if (attempt === 2 || !/unique|duplicate|constraint/i.test(e.message))
-        throw e;
+      }
+    }
+  } finally {
+    release();
+    if (auditLocks.get(workspace) === chained) {
+      auditLocks.delete(workspace);
     }
   }
 }
@@ -1002,6 +1238,25 @@ const strip = (x) =>
       .filter((k) => !REPORT_META.includes(k))
       .map((k) => [k, x[k]]),
   );
+const stripReport = (x) => {
+  const o = x && typeof x === "object" ? x : {};
+  return JSON.stringify(
+    Object.keys(o)
+      .sort()
+      .filter((k) => {
+        if (k === "theme") return false;
+        if (
+          k === "hidden" &&
+          o[k] &&
+          typeof o[k] === "object" &&
+          !Object.keys(o[k]).length
+        )
+          return false;
+        return true;
+      })
+      .map((k) => [k, o[k]]),
+  );
+};
 export function checkEngagement(oldE, newE, actor, policy, lastEditor) {
   const pol = Object.assign({}, POLICY_DEFAULTS, policy || {});
   const o = oldE || {};
@@ -1745,7 +2000,27 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
         );
     }
   }
+  let oldReport = null;
   if (name === "report") {
+    const rRow = (
+      await q(
+        "SELECT value FROM vl_stores WHERE workspace = $1 AND name = 'report'",
+        [ws],
+      )
+    )[0];
+    oldReport = rRow ? JSON.parse(rRow.value) : null;
+  }
+  const version = await putVersioned(
+    "vl_stores",
+    "name",
+    ws,
+    name,
+    b.data,
+    want,
+    ctx.user,
+  );
+  let engagementVersion = null;
+  if (name === "report" && stripReport(oldReport) !== stripReport(b.data)) {
     const engRow = (
       await q(
         "SELECT value, version FROM vl_stores WHERE workspace = $1 AND name = 'engagement'",
@@ -1758,10 +2033,12 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
         eng.status = "In review";
         eng.approvedAt = "";
         eng.approvedBy = "";
-        await q(
-          "UPDATE vl_stores SET value = $1, version = vl_stores.version + 1, updated_at = $2, updated_by = $3 WHERE workspace = $4 AND name = 'engagement'",
+        const engUp = await q(
+          "UPDATE vl_stores SET value = $1, version = vl_stores.version + 1, updated_at = $2, updated_by = $3 WHERE workspace = $4 AND name = 'engagement' RETURNING version",
           [JSON.stringify(eng), now(), ctx.user.username, ws],
         );
+        engagementVersion =
+          engUp && engUp[0] ? +engUp[0].version : +engRow.version + 1;
         await appendAudit(
           ws,
           ctx.user,
@@ -1771,15 +2048,6 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
       }
     }
   }
-  const version = await putVersioned(
-    "vl_stores",
-    "name",
-    ws,
-    name,
-    b.data,
-    want,
-    ctx.user,
-  );
   if (name !== "prefs") {
     await appendAudit(
       ws,
@@ -1789,7 +2057,12 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
       { store: name, version },
     );
   }
-  return { body: { version } };
+  return {
+    body:
+      engagementVersion != null
+        ? { version, engagementVersion }
+        : { version },
+  };
 });
 
 /* evidence: one list of images per finding key */
@@ -2099,6 +2372,1318 @@ route(
   },
 );
 
+/* ---------- threat intelligence routes ---------- */
+route("GET", "/api/intel/status", {}, async () => ({
+  body: await intel.getStatus(),
+}));
+
+route("POST", "/api/intel/sync", { roles: [ADMIN] }, async (req, ctx) => {
+  requireRole(ctx.user, [ADMIN]);
+  const feed = ctx.body?.feed || "all";
+  const fileContent = ctx.body?.fileContent || ctx.body?.data;
+  await appendAudit(SYSTEM_WS, ctx.user, "INTEL_SYNC", feed, {
+    customCsv: !!fileContent,
+  });
+  if (fileContent && feed === "exploitdb") {
+    const count = await intel.parseAndIngestExploitsCsv(fileContent);
+    return {
+      body: {
+        ok: true,
+        count,
+        message: `Parsed ${count} exploits from uploaded CSV`,
+      },
+    };
+  }
+  intel.triggerSync(feed).catch((err) => {
+    log({
+      level: "error",
+      msg: "intel sync failed",
+      err: err?.message || String(err),
+    });
+  });
+  return { body: { ok: true, message: "Sync started in background" } };
+});
+
+route("GET", "/api/intel/cve/:cve", {}, async (req, ctx) => {
+  const cve = ctx.params.cve;
+  if (!/^CVE-\d{4}-\d{4,}$/i.test(cve)) {
+    fail(400, "Invalid CVE format. Expected CVE-YYYY-NNNN");
+  }
+  const data = await intel.getCveIntel(cve);
+  if (!data) fail(404, "CVE not found");
+  return { body: data };
+});
+
+route("POST", "/api/intel/lookup", {}, async (req, ctx) => {
+  const cves = Array.isArray(ctx.body?.cves) ? ctx.body.cves : [];
+  if (cves.length > 200) {
+    fail(400, "Maximum 200 CVEs per lookup request");
+  }
+  const results = await intel.lookupCves(cves);
+  return { body: results };
+});
+
+/* ---------- module 1: redacted scan ingestion routes ---------- */
+const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
+const RAW_EMAIL_RE = /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/;
+
+route("POST", "/api/scans", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
+  requireRole(ctx.user, [ADMIN, LEAD]);
+  const ws = String(ctx.body?.workspace || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  await requireWorkspace(ws, ctx.user);
+
+  const rawFindings = ctx.body?.findings;
+  if (!Array.isArray(rawFindings) || rawFindings.length === 0) {
+    fail(400, "findings must be a non-empty array");
+  }
+  if (rawFindings.length > 5000) {
+    fail(400, "Maximum 5000 findings per scan upload");
+  }
+
+  const scanner = String(ctx.body?.scanner || "Unknown").slice(0, 120);
+  const label = ctx.body?.label ? String(ctx.body.label).slice(0, 200) : null;
+  const scanDate = ctx.body?.scanDate
+    ? String(ctx.body.scanDate).slice(0, 32)
+    : null;
+  const duplicateCount = Math.max(0, Number(ctx.body?.duplicateCount) || 0);
+  const redactionStats = JSON.stringify(ctx.body?.redactionStats || {});
+
+  const normalized = [];
+  for (let i = 0; i < rawFindings.length; i++) {
+    const f = rawFindings[i];
+    if (!f || typeof f !== "object") fail(400, `Invalid finding at index ${i}`);
+    const assetRef = String(f.host || f.asset_ref || "HOST-?").trim();
+    if (RAW_IPV4_RE.test(assetRef) || RAW_EMAIL_RE.test(assetRef)) {
+      fail(
+        400,
+        `Unredacted asset identifier at index ${i}; redact before uploading`,
+      );
+    }
+    const title = String(f.name || f.title || "")
+      .trim()
+      .slice(0, 500);
+    if (!title) fail(400, `Missing title at index ${i}`);
+    const severity = String(f.sev || f.severity || "info")
+      .toLowerCase()
+      .slice(0, 24);
+    const cvssRaw = Number(f.cvss);
+    const cvss = Number.isFinite(cvssRaw)
+      ? Math.min(10, Math.max(0, cvssRaw))
+      : 0;
+    const cveList = Array.isArray(f.cves)
+      ? f.cves
+          .map((c) => String(c).toUpperCase())
+          .filter((c) => /^CVE-\d{4}-\d{4,}$/.test(c))
+      : [];
+    const portNum = f.port != null && f.port !== "" ? Number(f.port) : null;
+    const port =
+      portNum !== null &&
+      Number.isInteger(portNum) &&
+      portNum >= 0 &&
+      portNum <= 65535
+        ? portNum
+        : null;
+    normalized.push({
+      id: randomBytes(12).toString("hex"),
+      title,
+      severity,
+      cvss,
+      cveIds: JSON.stringify(cveList),
+      assetRef: assetRef.slice(0, 120),
+      port,
+      service: f.service ? String(f.service).slice(0, 80) : null,
+      description:
+        f.desc || f.description
+          ? String(f.desc || f.description).slice(0, 8000)
+          : null,
+      solution:
+        f.fix || f.solution ? String(f.fix || f.solution).slice(0, 8000) : null,
+      scanner: String(f.tool || f.scanner || scanner).slice(0, 120),
+      timestamp:
+        f.date || f.timestamp
+          ? String(f.date || f.timestamp).slice(0, 40)
+          : scanDate,
+    });
+  }
+
+  const scanId = randomBytes(12).toString("hex");
+  const uploadedAt = now();
+  await tx(async (t) => {
+    await t(
+      "INSERT INTO vl_scans (id, workspace, user_id, scanner, label, scan_date, finding_count, duplicate_count, redaction_stats, uploaded_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+      [
+        scanId,
+        ws,
+        ctx.user.id,
+        scanner,
+        label,
+        scanDate,
+        normalized.length,
+        duplicateCount,
+        redactionStats,
+        uploadedAt,
+      ],
+    );
+    for (const item of normalized) {
+      await t(
+        "INSERT INTO vl_redacted_findings (id, scan_id, workspace, title, severity, cvss, cve_ids, asset_ref, port, service, description, solution, scanner, timestamp, status, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
+        [
+          item.id,
+          scanId,
+          ws,
+          item.title,
+          item.severity,
+          item.cvss,
+          item.cveIds,
+          item.assetRef,
+          item.port,
+          item.service,
+          item.description,
+          item.solution,
+          item.scanner,
+          item.timestamp,
+          "new",
+          uploadedAt,
+        ],
+      );
+    }
+  });
+
+  await appendAudit(ws, ctx.user, "SCANS_UPLOAD", scanId, {
+    scanner,
+    findingCount: normalized.length,
+    duplicateCount,
+  });
+
+  const retestSummary = await reconcileRetestsForScan(
+    ws,
+    scanId,
+    normalized.map((item) => ({
+      ...item,
+      asset_ref: item.assetRef,
+      cve_ids: item.cveIds,
+    })),
+    ctx.user,
+  );
+
+  return {
+    status: 201,
+    body: {
+      ok: true,
+      scanId,
+      workspace: ws,
+      findingCount: normalized.length,
+      duplicateCount,
+      uploadedAt,
+      retestCorrelated: retestSummary,
+    },
+  };
+});
+
+route("GET", "/api/scans", {}, async (req, ctx) => {
+  const sp = ctx.url.searchParams;
+  const ws = String(sp.get("workspace") || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  await requireWorkspace(ws, ctx.user);
+  const rows = await q(
+    "SELECT id, workspace, user_id, scanner, label, scan_date, finding_count, duplicate_count, redaction_stats, uploaded_at FROM vl_scans WHERE workspace = $1 ORDER BY uploaded_at DESC LIMIT 100",
+    [ws],
+  );
+  return { body: rows };
+});
+
+route("GET", "/api/findings", {}, async (req, ctx) => {
+  const sp = ctx.url.searchParams;
+  const ws = String(sp.get("workspace") || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  await requireWorkspace(ws, ctx.user);
+
+  const clauses = ["workspace = $1"];
+  const params = [ws];
+  const scanId = sp.get("scanId");
+  const severity = sp.get("severity");
+  const asset = sp.get("asset");
+  const cve = sp.get("cve");
+  if (scanId) {
+    params.push(String(scanId));
+    clauses.push(`scan_id = $${params.length}`);
+  }
+  if (severity) {
+    params.push(String(severity).toLowerCase());
+    clauses.push(`severity = $${params.length}`);
+  }
+  if (asset) {
+    params.push(String(asset));
+    clauses.push(`asset_ref = $${params.length}`);
+  }
+  if (cve) {
+    params.push(`%${String(cve).toUpperCase()}%`);
+    clauses.push(`cve_ids LIKE $${params.length}`);
+  }
+  const lim = Math.min(500, Math.max(1, Number(sp.get("limit")) || 200));
+  params.push(lim);
+  const rows = await q(
+    `SELECT id, scan_id, workspace, title, severity, cvss, cve_ids, asset_ref, port, service, description, solution, scanner, timestamp, status, created_at FROM vl_redacted_findings WHERE ${clauses.join(" AND ")} ORDER BY cvss DESC, created_at DESC LIMIT $${params.length}`,
+    params,
+  );
+  return { body: rows };
+});
+
+/* ---------- module 2: multi-agent AI triage routes ---------- */
+route("POST", "/api/triage/run", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
+  requireRole(ctx.user, [ADMIN, LEAD]);
+  const ws = String(ctx.body?.workspace || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  await requireWorkspace(ws, ctx.user);
+
+  const scanId = ctx.body?.scanId ? String(ctx.body.scanId).trim() : null;
+  let findings = [];
+  if (scanId) {
+    const dbRows = await q(
+      "SELECT id, title, severity, cvss, cve_ids, asset_ref, port, service, description, solution, scanner, timestamp FROM vl_redacted_findings WHERE scan_id = $1 AND workspace = $2 ORDER BY cvss DESC LIMIT 500",
+      [scanId, ws],
+    );
+    if (!dbRows.length)
+      fail(404, "No findings found for scanId in this workspace");
+    findings = dbRows.map((r) => {
+      let cves = [];
+      try {
+        cves = JSON.parse(r.cve_ids || "[]");
+      } catch (_) {}
+      return {
+        id: r.id,
+        title: r.title,
+        name: r.title,
+        severity: r.severity,
+        sev: r.severity,
+        cvss: r.cvss,
+        cves,
+        host: r.asset_ref,
+        asset_ref: r.asset_ref,
+        port: r.port,
+        service: r.service,
+        desc: r.description,
+        description: r.description,
+        fix: r.solution,
+        solution: r.solution,
+        tool: r.scanner,
+        scanner: r.scanner,
+        date: r.timestamp,
+      };
+    });
+  } else if (
+    Array.isArray(ctx.body?.findings) &&
+    ctx.body.findings.length > 0
+  ) {
+    if (ctx.body.findings.length > 500) {
+      fail(400, "Maximum 500 findings per triage batch");
+    }
+    findings = ctx.body.findings.map((f, idx) => {
+      if (!f || typeof f !== "object")
+        fail(400, `Invalid finding at index ${idx}`);
+      const assetRef = String(f.host || f.asset_ref || "HOST-?").trim();
+      if (RAW_IPV4_RE.test(assetRef) || RAW_EMAIL_RE.test(assetRef)) {
+        fail(
+          400,
+          `Unredacted asset identifier at index ${idx}; redact before triage`,
+        );
+      }
+      return Object.assign({}, f, {
+        id: String(f.id || f.key || randomBytes(8).toString("hex")),
+        host: assetRef,
+        asset_ref: assetRef,
+      });
+    });
+  } else {
+    fail(400, "Provide scanId or a non-empty findings array");
+  }
+
+  const threshold = Math.min(
+    100,
+    Math.max(0, Number(ctx.body?.threshold ?? 40)),
+  );
+  const maxRetries = Math.min(
+    2,
+    Math.max(0, Number(ctx.body?.maxRetries ?? 2)),
+  );
+  const strategy = String(ctx.body?.strategy || "full").slice(0, 40);
+  const assetContext =
+    ctx.body?.assetContext && typeof ctx.body.assetContext === "object"
+      ? ctx.body.assetContext
+      : {};
+  const runAsync = ctx.body?.async === true;
+
+  const runId = randomBytes(12).toString("hex");
+  const startedAt = now();
+  await q(
+    "INSERT INTO vl_triage_runs (id, workspace, scan_id, user_id, status, strategy, finding_count, completed_count, needs_review_count, started_at) VALUES ($1,$2,$3,$4,$5,$6,$7,0,0,$8)",
+    [
+      runId,
+      ws,
+      scanId,
+      ctx.user.id,
+      "running",
+      strategy,
+      findings.length,
+      startedAt,
+    ],
+  );
+
+  const executePipeline = async () => {
+    try {
+      const batch = await runTriageBatch(findings, {
+        runId,
+        intel,
+        threshold,
+        maxRetries,
+        strategy,
+        assetContext,
+        onTrace: async (trace) => {
+          await q(
+            "INSERT INTO vl_agent_runs (id, run_id, finding_id, workspace, agent, provider, model, input_hash, output_json, passed, attempt, latency_ms, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+            [
+              randomBytes(12).toString("hex"),
+              runId,
+              String(trace.findingId || ""),
+              ws,
+              String(trace.agent || "unknown"),
+              String(trace.provider || "local"),
+              String(trace.model || "unknown"),
+              String(trace.inputHash || ""),
+              JSON.stringify(trace.output || {}),
+              trace.passed ? 1 : 0,
+              Number(trace.attempt || 1),
+              Number(trace.latencyMs || 0),
+              now(),
+            ],
+          );
+        },
+        onResult: async (res) => {
+          await q(
+            "INSERT INTO vl_triage_results (id, run_id, finding_id, workspace, risk_score, priority_tier, ssvc_decision, justification, enrichment_json, remediation_json, verified, needs_review, retries, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+            [
+              randomBytes(12).toString("hex"),
+              runId,
+              String(res.findingId || ""),
+              ws,
+              Number(res.risk_score || 1),
+              String(res.priority_tier || "P3"),
+              String(res.ssvc_decision || "Track"),
+              String(res.justification || ""),
+              JSON.stringify(res.enrichment || {}),
+              JSON.stringify(res.remediation || {}),
+              res.verified ? 1 : 0,
+              res.needs_review ? 1 : 0,
+              Number(res.retries || 0),
+              now(),
+            ],
+          );
+        },
+      });
+      await q(
+        "UPDATE vl_triage_runs SET status = $1, completed_count = $2, needs_review_count = $3, completed_at = $4 WHERE id = $5",
+        [
+          "completed",
+          batch.completedCount,
+          batch.needsReviewCount,
+          now(),
+          runId,
+        ],
+      );
+      await appendAudit(ws, ctx.user, "TRIAGE_RUN", runId, {
+        scanId,
+        findingCount: batch.findingCount,
+        needsReviewCount: batch.needsReviewCount,
+        strategy,
+      });
+      return batch;
+    } catch (err) {
+      await q(
+        "UPDATE vl_triage_runs SET status = $1, error = $2, completed_at = $3 WHERE id = $4",
+        ["failed", String(err?.message || err).slice(0, 500), now(), runId],
+      );
+      throw err;
+    }
+  };
+
+  if (runAsync) {
+    executePipeline().catch((err) => {
+      log({
+        level: "error",
+        msg: "triage run failed",
+        runId,
+        err: String(err?.message || err),
+      });
+    });
+    return {
+      status: 202,
+      body: {
+        ok: true,
+        runId,
+        status: "running",
+        findingCount: findings.length,
+      },
+    };
+  }
+
+  const batch = await executePipeline();
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      runId,
+      status: "completed",
+      findingCount: batch.findingCount,
+      completedCount: batch.completedCount,
+      needsReviewCount: batch.needsReviewCount,
+      results: batch.results,
+      traces: batch.traces,
+    },
+  };
+});
+
+route("GET", "/api/triage", {}, async (req, ctx) => {
+  const sp = ctx.url.searchParams;
+  const ws = String(sp.get("workspace") || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  await requireWorkspace(ws, ctx.user);
+  const rows = await q(
+    "SELECT id, workspace, scan_id, user_id, status, strategy, finding_count, completed_count, needs_review_count, started_at, completed_at, error FROM vl_triage_runs WHERE workspace = $1 ORDER BY started_at DESC LIMIT 50",
+    [ws],
+  );
+  return { body: rows };
+});
+
+route("GET", "/api/triage/:runId", {}, async (req, ctx) => {
+  const runId = String(ctx.params.runId || "").trim();
+  const run = (
+    await q("SELECT * FROM vl_triage_runs WHERE id = $1", [runId])
+  )[0];
+  if (!run) fail(404, "Triage run not found");
+  await requireWorkspace(run.workspace, ctx.user);
+
+  const results = await q(
+    "SELECT * FROM vl_triage_results WHERE run_id = $1 ORDER BY risk_score DESC",
+    [runId],
+  );
+  const traces = await q(
+    "SELECT * FROM vl_agent_runs WHERE run_id = $1 ORDER BY created_at ASC, attempt ASC",
+    [runId],
+  );
+  return {
+    body: {
+      run,
+      results: results.map((r) => ({
+        ...r,
+        verified: !!r.verified,
+        needs_review: !!r.needs_review,
+        enrichment: JSON.parse(r.enrichment_json || "{}"),
+        remediation: JSON.parse(r.remediation_json || "{}"),
+      })),
+      traces: traces.map((t) => ({
+        ...t,
+        passed: !!t.passed,
+        output: JSON.parse(t.output_json || "{}"),
+      })),
+    },
+  };
+});
+
+route(
+  "POST",
+  "/api/triage/evaluate-prompts",
+  { roles: [ADMIN, LEAD] },
+  async (req, ctx) => {
+    requireRole(ctx.user, [ADMIN, LEAD]);
+    const dataset = ctx.body?.dataset;
+    if (!Array.isArray(dataset) || !dataset.length || dataset.length > 100) {
+      fail(400, "dataset must be an array of 1 to 100 labeled findings");
+    }
+    const strategies = Array.isArray(ctx.body?.strategies)
+      ? ctx.body.strategies
+      : [
+          "direct",
+          "few_shot",
+          "role_based",
+          "retrieved_context",
+          "structured_output",
+          "explicit_abstention",
+          "full",
+        ];
+    const report = await evaluatePromptStrategies(dataset, strategies, {
+      intel,
+    });
+    return { body: { ok: true, report } };
+  },
+);
+
+/* ---------- interactive AI assistant routes ---------- */
+const ASSISTANT_IPV4_GLOBAL_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?\b/g;
+const ASSISTANT_EMAIL_GLOBAL_RE =
+  /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g;
+
+function scrubAssistantContent(text) {
+  return String(text ?? "")
+    .replace(ASSISTANT_IPV4_GLOBAL_RE, "IP-x")
+    .replace(ASSISTANT_EMAIL_GLOBAL_RE, "EMAIL-x");
+}
+
+route("GET", "/api/assistant/status", {}, async (req, ctx) => {
+  const force = ctx.url.searchParams.get("refresh") === "1";
+  const status = await getAssistantStatus({ force });
+  return { body: status };
+});
+
+route("POST", "/api/assistant/ask", {}, async (req, ctx) => {
+  const messages = ctx.body?.messages;
+  if (!Array.isArray(messages) || messages.length === 0) {
+    fail(400, "messages must be a non-empty array");
+  }
+  if (messages.length > 30) {
+    fail(400, "Too many messages in conversation (max 30)");
+  }
+
+  const maskEnabled = ctx.body?.mask !== false;
+  let totalChars = 0;
+  const normalized = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (!m || typeof m !== "object") {
+      fail(400, `Invalid message at index ${i}`);
+    }
+    const role =
+      m.role === "assistant" ? "assistant" : m.role === "user" ? "user" : null;
+    if (!role) {
+      fail(400, `Unsupported message role at index ${i}`);
+    }
+    const rawContent = typeof m.content === "string" ? m.content : "";
+    if (!rawContent.trim()) continue;
+    totalChars += rawContent.length;
+    if (totalChars > 200_000) {
+      fail(413, "Conversation payload too large");
+    }
+    normalized.push({
+      role,
+      content: maskEnabled ? scrubAssistantContent(rawContent) : rawContent,
+    });
+  }
+  if (normalized.length === 0) {
+    fail(400, "messages must contain at least one non-empty message");
+  }
+
+  const ws = ctx.body?.workspace ? String(ctx.body.workspace).trim() : null;
+  if (ws) {
+    if (!isValidName(ws)) fail(400, "Invalid workspace name");
+    await requireWorkspace(ws, ctx.user);
+  }
+
+  const preferredProvider =
+    typeof ctx.body?.provider === "string" && ctx.body.provider.trim()
+      ? ctx.body.provider.trim().toLowerCase()
+      : undefined;
+
+  const abortCtl = new AbortController();
+  const sock = req.socket;
+  const onSockClose = () => abortCtl.abort();
+  if (sock && typeof sock.on === "function") {
+    sock.on("close", onSockClose);
+  }
+
+  try {
+    const out = await generateText({
+      messages: normalized,
+      provider: preferredProvider,
+      signal: abortCtl.signal,
+      timeoutMs: 30000,
+      allowLocalFallback: true,
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        text: out.text,
+        provider: out.provider,
+        model: out.model,
+        mode: out.mode,
+        truncated: !!out.truncated,
+        fallbackFrom: out.fallbackFrom || null,
+        latencyMs: out.latencyMs,
+      },
+    };
+  } catch (err) {
+    if (abortCtl.signal.aborted || err?.name === "AbortError") {
+      return {
+        status: 499,
+        body: { ok: false, code: "cancelled", error: "Request cancelled" },
+      };
+    }
+    throw err;
+  } finally {
+    if (sock && typeof sock.off === "function") {
+      sock.off("close", onSockClose);
+    }
+  }
+});
+
+/* ---------- module 3: approval workflow automation (n8n) ---------- */
+function escHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function recordWorkflowExecution({
+  workspace,
+  workflowName,
+  approvalId = null,
+  executionId = null,
+  direction = "outbound",
+  status = "completed",
+  payload = {},
+  response = {},
+}) {
+  const id = randomBytes(12).toString("hex");
+  const createdAt = now();
+  await q(
+    "INSERT INTO vl_workflow_executions (id, workspace, workflow_name, approval_id, execution_id, direction, status, payload_json, response_json, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+    [
+      id,
+      workspace,
+      workflowName,
+      approvalId,
+      executionId,
+      direction,
+      status,
+      JSON.stringify(payload),
+      JSON.stringify(response),
+      createdAt,
+    ],
+  );
+  return id;
+}
+
+async function applyApprovalDecision({
+  approval,
+  decision,
+  reason = null,
+  disposition = null,
+  decidedBy = "manager",
+  actorUser = null,
+  retestDays = 7,
+}) {
+  if (approval.status !== "pending" && approval.status !== "escalated") {
+    fail(409, `Approval already decided (${approval.status})`);
+  }
+  const decidedAt = now();
+  const cleanDisposition =
+    decision === "rejected"
+      ? disposition === "false_positive"
+        ? "false_positive"
+        : "accepted_risk"
+      : null;
+
+  let ticket = null;
+  let retest = null;
+
+  await tx(async (t) => {
+    await t(
+      "UPDATE vl_approvals SET status = $1, decision_reason = $2, rejection_disposition = $3, decided_by = $4, decided_at = $5 WHERE id = $6",
+      [decision, reason, cleanDisposition, decidedBy, decidedAt, approval.id],
+    );
+    if (decision === "approved") {
+      const built = buildTicketPayload({
+        approval,
+        finding: {
+          title: approval.title,
+          severity: approval.severity,
+          asset_ref: approval.asset_ref,
+        },
+        remediation: { summary: approval.ai_reasoning },
+      });
+      const ticketId = randomBytes(12).toString("hex");
+      await t(
+        "INSERT INTO vl_tickets (id, workspace, approval_id, finding_id, external_ref, title, body_markdown, status, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        [
+          ticketId,
+          approval.workspace,
+          approval.id,
+          approval.finding_id,
+          built.externalRef,
+          built.title,
+          built.bodyMarkdown,
+          "open",
+          decidedAt,
+        ],
+      );
+      ticket = {
+        id: ticketId,
+        external_ref: built.externalRef,
+        title: built.title,
+        status: "open",
+      };
+
+      const retestId = randomBytes(12).toString("hex");
+      const dueAt = new Date(
+        Date.now() + Math.max(1, Number(retestDays) || 7) * 86400000,
+      ).toISOString();
+      let cveIds = "[]";
+      const rfRow = (
+        await t("SELECT cve_ids FROM vl_redacted_findings WHERE id = $1", [
+          approval.finding_id,
+        ])
+      )[0];
+      if (rfRow && rfRow.cve_ids) cveIds = rfRow.cve_ids;
+      await t(
+        "INSERT INTO vl_retests (id, workspace, approval_id, finding_id, asset_ref, cve_ids, title, due_at, status, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        [
+          retestId,
+          approval.workspace,
+          approval.id,
+          approval.finding_id,
+          approval.asset_ref,
+          cveIds,
+          approval.title,
+          dueAt,
+          "scheduled",
+          decidedAt,
+        ],
+      );
+      retest = {
+        id: retestId,
+        due_at: dueAt,
+        status: "scheduled",
+      };
+    }
+  });
+
+  await appendAudit(
+    approval.workspace,
+    actorUser,
+    "APPROVAL_DECIDED",
+    approval.id,
+    {
+      decision,
+      disposition: cleanDisposition,
+      reason,
+      decidedBy,
+      ticketRef: ticket ? ticket.external_ref : null,
+      retestId: retest ? retest.id : null,
+    },
+  );
+
+  return {
+    ok: true,
+    approvalId: approval.id,
+    status: decision,
+    disposition: cleanDisposition,
+    reason,
+    decidedBy,
+    decidedAt,
+    ticket,
+    retest,
+  };
+}
+
+async function reconcileRetestsForScan(workspace, scanId, scanFindings, actorUser = null) {
+  const openRetests = await q(
+    "SELECT * FROM vl_retests WHERE workspace = $1 AND status IN ('scheduled', 'due', 'still_open')",
+    [workspace],
+  );
+  if (!openRetests.length) return { checked: 0, fixed: 0, stillOpen: 0 };
+
+  let fixed = 0;
+  let stillOpen = 0;
+  const checkedAt = now();
+  for (const rt of openRetests) {
+    let parsedCves = [];
+    try {
+      parsedCves = JSON.parse(rt.cve_ids || "[]");
+    } catch (_) {}
+    const nextStatus = correlateRetestFindings(
+      { ...rt, cve_ids: parsedCves },
+      scanFindings,
+    );
+    if (nextStatus === "fixed") fixed++;
+    else stillOpen++;
+    await q(
+      "UPDATE vl_retests SET status = $1, result_scan_id = $2, checked_at = $3 WHERE id = $4",
+      [nextStatus, scanId, checkedAt, rt.id],
+    );
+    await recordWorkflowExecution({
+      workspace,
+      workflowName: "retest_scheduler",
+      approvalId: rt.approval_id,
+      direction: "internal",
+      status: "completed",
+      payload: { retestId: rt.id, scanId, asset_ref: rt.asset_ref },
+      response: { result: nextStatus },
+    });
+  }
+  await appendAudit(workspace, actorUser, "RETEST_CORRELATED", scanId, {
+    checked: openRetests.length,
+    fixed,
+    stillOpen,
+  });
+  return { checked: openRetests.length, fixed, stillOpen };
+}
+
+async function requireSessionOrWebhook(req, roles = [ADMIN, LEAD]) {
+  const sig = req.headers["x-vaptlens-signature"];
+  const sec = req.headers["x-vaptlens-webhook-secret"];
+  if (sig || sec) {
+    const ts = req.headers["x-vaptlens-timestamp"];
+    const ok =
+      (sig && verifyWebhookSignature(ctxRaw(req), String(sig), ts ? String(ts) : undefined)) ||
+      (sec && verifyWebhookSecretHeader(String(sec)));
+    if (!ok) fail(401, "Invalid webhook signature");
+    return { mode: "webhook", user: null };
+  }
+  const s = await requireSession(req);
+  if (s.user.must_change) fail(403, "Change your temporary password first.", { code: "must_change" });
+  requireRole(s.user, roles);
+  return { mode: "session", user: s.user };
+}
+
+function ctxRaw(req) {
+  return req._rawBody !== undefined ? req._rawBody : "";
+}
+
+route("POST", "/api/approvals/request", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
+  requireRole(ctx.user, [ADMIN, LEAD]);
+  const ws = String(ctx.body?.workspace || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  await requireWorkspace(ws, ctx.user);
+
+  const findingId = String(ctx.body?.findingId || randomBytes(8).toString("hex")).trim();
+  const title = String(ctx.body?.title || "").trim().slice(0, 500);
+  if (!title) fail(400, "title is required");
+  const approverEmail = String(ctx.body?.approverEmail || "").trim().slice(0, 200);
+  if (!approverEmail || !approverEmail.includes("@")) {
+    fail(400, "Valid approverEmail is required");
+  }
+  const secondaryEmail = ctx.body?.secondaryApproverEmail
+    ? String(ctx.body.secondaryApproverEmail).trim().slice(0, 200)
+    : null;
+  const severity = String(ctx.body?.severity || "critical").toLowerCase().slice(0, 24);
+  const riskScore = Math.min(100, Math.max(0, Number(ctx.body?.riskScore ?? 85) || 0));
+  const ssvcDecision = String(ctx.body?.ssvcDecision || "Act").slice(0, 24);
+  const assetRef = String(ctx.body?.assetRef || "HOST-?").trim().slice(0, 120);
+  if (RAW_IPV4_RE.test(assetRef) || RAW_EMAIL_RE.test(assetRef)) {
+    fail(400, "Unredacted assetRef is not allowed");
+  }
+  const aiReasoning = String(ctx.body?.aiReasoning || "High contextual risk requiring manager approval.").slice(0, 4000);
+  const triageRunId = ctx.body?.triageRunId ? String(ctx.body.triageRunId).trim() : null;
+  const ttlHours = Math.min(168, Math.max(1, Number(ctx.body?.ttlHours ?? 72) || 72));
+
+  const approvalId = randomBytes(12).toString("hex");
+  const appTok = mintDecisionToken({
+    approvalId,
+    decision: "approved",
+    ttlMs: ttlHours * 3600 * 1000,
+  });
+  const rejTok = mintDecisionToken({
+    approvalId,
+    decision: "rejected",
+    ttlMs: ttlHours * 3600 * 1000,
+  });
+
+  const createdAt = now();
+  await q(
+    "INSERT INTO vl_approvals (id, workspace, finding_id, triage_run_id, title, severity, risk_score, ssvc_decision, asset_ref, ai_reasoning, approver_email, secondary_approver_email, requested_by, status, approve_token_hash, reject_token_hash, token_expires_at, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
+    [
+      approvalId,
+      ws,
+      findingId,
+      triageRunId,
+      title,
+      severity,
+      riskScore,
+      ssvcDecision,
+      assetRef,
+      aiReasoning,
+      approverEmail,
+      secondaryEmail,
+      ctx.user.username,
+      "pending",
+      appTok.tokenHash,
+      rejTok.tokenHash,
+      appTok.expiresAt,
+      createdAt,
+    ],
+  );
+
+  const proto = TRUST_PROXY && req.headers["x-forwarded-proto"] ? req.headers["x-forwarded-proto"] : "http";
+  const hostHdr = (TRUST_PROXY && req.headers["x-forwarded-host"]) || req.headers.host || "localhost:8080";
+  const baseUrl = `${proto}://${hostHdr}`;
+  const approveUrl = `${baseUrl}/api/approvals/decide?token=${encodeURIComponent(appTok.token)}`;
+  const rejectUrl = `${baseUrl}/api/approvals/decide?token=${encodeURIComponent(rejTok.token)}`;
+
+  const webhookPayload = {
+    approvalId,
+    workspace: ws,
+    findingId,
+    title,
+    severity: severity.toUpperCase(),
+    riskScore,
+    ssvcDecision,
+    asset: assetRef,
+    assetRef,
+    aiReasoning,
+    managerEmail: approverEmail,
+    secondaryApproverEmail: secondaryEmail,
+    approveUrl,
+    rejectUrl,
+    expiresAt: appTok.expiresAt,
+  };
+
+  const dispatch = await dispatchToN8n({
+    workflowName: "critical_approval",
+    webhookUrl: process.env.N8N_WEBHOOK_URL,
+    payload: webhookPayload,
+  });
+
+  await recordWorkflowExecution({
+    workspace: ws,
+    workflowName: "critical_approval",
+    approvalId,
+    executionId: dispatch.executionId,
+    direction: "outbound",
+    status: dispatch.status,
+    payload: { ...webhookPayload, approveUrl: "[signed]", rejectUrl: "[signed]" },
+    response: dispatch.response,
+  });
+
+  await appendAudit(ws, ctx.user, "APPROVAL_REQUESTED", approvalId, {
+    findingId,
+    approverEmail,
+    riskScore,
+    dispatchStatus: dispatch.status,
+  });
+
+  return {
+    status: 201,
+    body: {
+      ok: true,
+      approvalId,
+      status: "pending",
+      expiresAt: appTok.expiresAt,
+      approveUrl,
+      rejectUrl,
+      dispatchStatus: dispatch.status,
+      executionId: dispatch.executionId,
+    },
+  };
+});
+
+route("GET", "/api/approvals/decide", { auth: false }, async (req, ctx) => {
+  const sp = ctx.url.searchParams;
+  const token = String(sp.get("token") || "").trim();
+  const reason = sp.get("reason") ? String(sp.get("reason")).slice(0, 1000) : null;
+  const disposition = sp.get("disposition") ? String(sp.get("disposition")).trim() : null;
+  const retestDays = sp.get("retestDays") ? Number(sp.get("retestDays")) : 7;
+
+  const verified = verifyDecisionToken(token);
+  if (!verified.ok) {
+    fail(verified.reason === "expired" ? 410 : 400, `Approval link is ${verified.reason}`);
+  }
+
+  const approval = (
+    await q("SELECT * FROM vl_approvals WHERE id = $1", [verified.approvalId])
+  )[0];
+  if (!approval) fail(404, "Approval request not found");
+
+  const expectedHash =
+    verified.decision === "approved"
+      ? approval.approve_token_hash
+      : approval.reject_token_hash;
+  if (verified.tokenHash !== expectedHash) {
+    fail(400, "Invalid token for decision");
+  }
+
+  const result = await applyApprovalDecision({
+    approval,
+    decision: verified.decision,
+    reason,
+    disposition,
+    decidedBy: approval.approver_email,
+    retestDays,
+  });
+
+  await recordWorkflowExecution({
+    workspace: approval.workspace,
+    workflowName: "critical_approval",
+    approvalId: approval.id,
+    direction: "inbound",
+    status: "completed",
+    payload: { via: "signed_link", decision: verified.decision, disposition: result.disposition },
+    response: { ticket: result.ticket, retest: result.retest },
+  });
+
+  const wantsHtml =
+    (req.headers.accept || "").includes("text/html") &&
+    !(req.headers.accept || "").includes("application/json") &&
+    sp.get("format") !== "json";
+  if (wantsHtml) {
+    return {
+      status: 200,
+      html: `<!doctype html><html><body style="font-family:system-ui,sans-serif;max-width:600px;margin:40px auto;padding:24px;border:1px solid #ddd;border-radius:8px"><h2>VAPTLens Approval Recorded</h2><p><strong>Finding:</strong> ${escHtml(approval.title)}</p><p><strong>Decision:</strong> ${escHtml(result.status.toUpperCase())}${result.disposition ? " (" + escHtml(result.disposition) + ")" : ""}</p>${result.ticket ? `<p><strong>Ticket Created:</strong> ${escHtml(result.ticket.external_ref)}</p>` : ""}${result.retest ? `<p><strong>Retest Scheduled:</strong> ${escHtml(result.retest.due_at)}</p>` : ""}<p style="color:#666;font-size:13px">Recorded in the VAPTLens cryptographic audit trail.</p></body></html>`,
+    };
+  }
+  return { status: 200, body: result };
+});
+
+route("POST", "/api/approvals/webhook", { auth: false }, async (req, ctx) => {
+  const sig = req.headers["x-vaptlens-signature"];
+  const sec = req.headers["x-vaptlens-webhook-secret"];
+  const ts = req.headers["x-vaptlens-timestamp"];
+  const authOk =
+    (sig && verifyWebhookSignature(ctxRaw(req), String(sig), ts ? String(ts) : undefined)) ||
+    (sec && verifyWebhookSecretHeader(String(sec)));
+  if (!authOk) {
+    fail(401, "Invalid or missing X-VAPTLens-Signature");
+  }
+
+  const approvalId = String(ctx.body?.approvalId || "").trim();
+  if (ctx.body?.event === "approval_email_dispatched" && approvalId) {
+    const approval = (
+      await q("SELECT workspace, id FROM vl_approvals WHERE id = $1", [approvalId])
+    )[0];
+    if (!approval) fail(404, "Approval request not found");
+    await recordWorkflowExecution({
+      workspace: approval.workspace,
+      workflowName: "critical_approval",
+      approvalId: approval.id,
+      executionId: ctx.body?.executionId ? String(ctx.body.executionId) : null,
+      direction: "inbound",
+      status: "dispatched",
+      payload: { via: "n8n_email_callback", managerEmail: ctx.body?.managerEmail || null },
+      response: { ok: true },
+    });
+    return { status: 200, body: { ok: true, approvalId: approval.id, event: "approval_email_dispatched" } };
+  }
+
+  const decision = String(ctx.body?.decision || "").toLowerCase().trim();
+  if (!approvalId || (decision !== "approved" && decision !== "rejected")) {
+    fail(400, "approvalId and decision ('approved' | 'rejected') are required");
+  }
+
+  const approval = (
+    await q("SELECT * FROM vl_approvals WHERE id = $1", [approvalId])
+  )[0];
+  if (!approval) fail(404, "Approval request not found");
+
+  const result = await applyApprovalDecision({
+    approval,
+    decision,
+    reason: ctx.body?.reason ? String(ctx.body.reason).slice(0, 1000) : null,
+    disposition: ctx.body?.disposition ? String(ctx.body.disposition) : null,
+    decidedBy: String(ctx.body?.decidedBy || approval.approver_email).slice(0, 200),
+    retestDays: ctx.body?.retestDays || 7,
+  });
+
+  await recordWorkflowExecution({
+    workspace: approval.workspace,
+    workflowName: "critical_approval",
+    approvalId: approval.id,
+    executionId: ctx.body?.executionId ? String(ctx.body.executionId) : null,
+    direction: "inbound",
+    status: "completed",
+    payload: { via: "n8n_webhook", decision, disposition: result.disposition },
+    response: { ticket: result.ticket, retest: result.retest },
+  });
+
+  return { status: 200, body: result };
+});
+
+route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
+  const auth = await requireSessionOrWebhook(req, [ADMIN, LEAD]);
+  const ws = String(ctx.body?.workspace || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  if (auth.user) await requireWorkspace(ws, auth.user);
+
+  const reminderHours = Math.max(0, Number(ctx.body?.reminderHours ?? 12));
+  const slaHours = Math.max(0, Number(ctx.body?.slaHours ?? 24));
+  const force = ctx.body?.force === true;
+  const nowMs = Date.now();
+
+  const pending = await q(
+    "SELECT * FROM vl_approvals WHERE workspace = $1 AND status IN ('pending', 'escalated')",
+    [ws],
+  );
+
+  const reminded = [];
+  const escalated = [];
+
+  for (const a of pending) {
+    const ageHours = (nowMs - Date.parse(a.created_at)) / 3600000;
+    if (force || ageHours >= slaHours) {
+      if (a.status !== "escalated") {
+        const escalatedAt = now();
+        await q(
+          "UPDATE vl_approvals SET status = 'escalated', escalated_at = $1, escalation_count = escalation_count + 1 WHERE id = $2",
+          [escalatedAt, a.id],
+        );
+        const item = {
+          approvalId: a.id,
+          title: a.title,
+          severity: a.severity,
+          riskScore: a.risk_score,
+          approverEmail: a.approver_email,
+          secondaryApproverEmail: a.secondary_approver_email || a.approver_email,
+          escalatedAt,
+        };
+        escalated.push(item);
+        await recordWorkflowExecution({
+          workspace: ws,
+          workflowName: "escalation",
+          approvalId: a.id,
+          direction: "outbound",
+          status: "completed",
+          payload: { action: "escalate_secondary", ageHours: Math.round(ageHours * 10) / 10 },
+          response: item,
+        });
+      }
+    } else if (!a.reminder_sent_at && ageHours >= reminderHours) {
+      const remAt = now();
+      await q("UPDATE vl_approvals SET reminder_sent_at = $1 WHERE id = $2", [remAt, a.id]);
+      const item = {
+        approvalId: a.id,
+        title: a.title,
+        approverEmail: a.approver_email,
+        reminderSentAt: remAt,
+      };
+      reminded.push(item);
+      await recordWorkflowExecution({
+        workspace: ws,
+        workflowName: "escalation",
+        approvalId: a.id,
+        direction: "outbound",
+        status: "completed",
+        payload: { action: "send_reminder", ageHours: Math.round(ageHours * 10) / 10 },
+        response: item,
+      });
+    }
+  }
+
+  if (escalated.length || reminded.length) {
+    await appendAudit(ws, auth.user, "APPROVAL_ESCALATED", ws, {
+      remindedCount: reminded.length,
+      escalatedCount: escalated.length,
+    });
+  }
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      workspace: ws,
+      checked: pending.length,
+      remindedCount: reminded.length,
+      escalatedCount: escalated.length,
+      reminded,
+      escalated,
+    },
+  };
+});
+
+route("POST", "/api/retests/check", { auth: false }, async (req, ctx) => {
+  const auth = await requireSessionOrWebhook(req, [ADMIN, LEAD]);
+  const ws = String(ctx.body?.workspace || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  if (auth.user) await requireWorkspace(ws, auth.user);
+
+  const forceDue = ctx.body?.forceDue === true;
+  const scanId = ctx.body?.scanId ? String(ctx.body.scanId).trim() : null;
+  const nowIso = now();
+
+  const dueRows = [];
+  const scheduled = await q(
+    "SELECT * FROM vl_retests WHERE workspace = $1 AND status = 'scheduled'",
+    [ws],
+  );
+  for (const rt of scheduled) {
+    if (forceDue || rt.due_at <= nowIso) {
+      await q("UPDATE vl_retests SET status = 'due' WHERE id = $1", [rt.id]);
+      dueRows.push({ ...rt, status: "due" });
+      await recordWorkflowExecution({
+        workspace: ws,
+        workflowName: "retest_scheduler",
+        approvalId: rt.approval_id,
+        direction: "outbound",
+        status: "completed",
+        payload: { action: "notify_analyst_rescan", retestId: rt.id, dueAt: rt.due_at },
+        response: { status: "due" },
+      });
+    }
+  }
+
+  let correlated = null;
+  if (scanId) {
+    const dbFindings = await q(
+      "SELECT id, title, cve_ids, asset_ref FROM vl_redacted_findings WHERE scan_id = $1 AND workspace = $2",
+      [scanId, ws],
+    );
+    const parsed = dbFindings.map((r) => {
+      let cves = [];
+      try {
+        cves = JSON.parse(r.cve_ids || "[]");
+      } catch (_) {}
+      return { ...r, cves };
+    });
+    correlated = await reconcileRetestsForScan(ws, scanId, parsed, auth.user);
+  }
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      workspace: ws,
+      dueCount: dueRows.length,
+      dueRetests: dueRows,
+      correlated,
+    },
+  };
+});
+
+route("GET", "/api/approvals", {}, async (req, ctx) => {
+  const sp = ctx.url.searchParams;
+  const ws = String(sp.get("workspace") || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  await requireWorkspace(ws, ctx.user);
+
+  const approvals = await q(
+    "SELECT id, workspace, finding_id, triage_run_id, title, severity, risk_score, ssvc_decision, asset_ref, ai_reasoning, approver_email, secondary_approver_email, requested_by, status, decision_reason, rejection_disposition, decided_by, decided_at, token_expires_at, reminder_sent_at, escalated_at, escalation_count, created_at FROM vl_approvals WHERE workspace = $1 ORDER BY created_at DESC LIMIT 100",
+    [ws],
+  );
+  const tickets = await q(
+    "SELECT * FROM vl_tickets WHERE workspace = $1 ORDER BY created_at DESC LIMIT 100",
+    [ws],
+  );
+  const retests = await q(
+    "SELECT * FROM vl_retests WHERE workspace = $1 ORDER BY created_at DESC LIMIT 100",
+    [ws],
+  );
+  const executions = await q(
+    "SELECT * FROM vl_workflow_executions WHERE workspace = $1 ORDER BY created_at DESC LIMIT 200",
+    [ws],
+  );
+  return {
+    body: {
+      approvals,
+      tickets,
+      retests,
+      executions: executions.map((e) => ({
+        ...e,
+        payload: JSON.parse(e.payload_json || "{}"),
+        response: JSON.parse(e.response_json || "{}"),
+      })),
+    },
+  };
+});
+
 /* ---------- request handler ---------- */
 export async function handler(req, res) {
   const started = Date.now();
@@ -2171,10 +3756,35 @@ export async function handler(req, res) {
         });
       if (match.opts.roles) requireRole(s.user, match.opts.roles);
     }
-    if (/^(POST|PUT|PATCH)$/.test(req.method))
-      ctx.body = await readJson(req, match.opts.limit);
+    if (/^(POST|PUT|PATCH)$/.test(req.method)) {
+      const raw = await readBody(req, match.opts.limit);
+      req._rawBody = raw;
+      ctx.rawBody = raw;
+      if (!raw) ctx.body = {};
+      else {
+        try {
+          ctx.body = JSON.parse(raw);
+        } catch (e) {
+          fail(400, "Body isn't valid JSON");
+        }
+      }
+    }
 
     const out = await match.fn(req, ctx);
+    if (out.html !== undefined) {
+      res.writeHead(
+        out.status || 200,
+        Object.assign(
+          {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+          out.headers || {},
+        ),
+      );
+      return res.end(out.html);
+    }
     send(res, out.status || 200, out.body, out.headers);
   } catch (e) {
     if (e instanceof HttpError) {
@@ -2286,4 +3896,4 @@ if (isMain) {
   );
 }
 
-export { q, tx, pool, migrate };
+export { q, tx, pool, migrate, intel };

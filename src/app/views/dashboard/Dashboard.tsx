@@ -181,6 +181,7 @@ export function Dashboard(ctx) {
   });
   [
     ["kev", "CISA KEV"],
+    ["kevOverdue", "KEV overdue"],
     ["ransom", "Ransomware"],
     ["zeroday", "0-Day"],
     ["eol", "EOL"],
@@ -255,6 +256,9 @@ export function Dashboard(ctx) {
   var gl = useState(false),
     gallery = gl[0],
     setGallery = gl[1];
+  var bp = useState("lg"),
+    gridBp = bp[0],
+    setGridBp = bp[1];
   var dashCtx = {
     ctx: ctx,
     bi: bi,
@@ -303,17 +307,24 @@ export function Dashboard(ctx) {
       return b.date;
     }),
   ).length;
+  var latestBatch = ctx.batches[ctx.batches.length - 1];
+  var latestLabel =
+    (latestBatch && bi.batchLabel[latestBatch.id]) ||
+    (latestBatch && latestBatch.label) ||
+    "";
   return (
     <div className="page">
       <PageHead
         title="Dashboard"
         sub={
           "Latest scan: " +
-          ctx.batches[ctx.batches.length - 1].label +
-          " (" +
-          ctx.batches[ctx.batches.length - 1].date +
-          ") · " +
-          ctx.batches[ctx.batches.length - 1].tools +
+          latestLabel +
+          (latestBatch && latestBatch.date ? " (" + latestBatch.date + ")" : "") +
+          (latestBatch &&
+          latestBatch.tools &&
+          latestLabel.indexOf(latestBatch.tools) < 0
+            ? " · " + latestBatch.tools
+            : "") +
           ". Drag widgets by their header, resize from the corner, click any chart mark to filter."
         }
         actions={[
@@ -376,7 +387,7 @@ export function Dashboard(ctx) {
                         return saveFile(
                           ctx,
                           "vaptlens-dashboard-" +
-                            slug(ctx.batches[ctx.batches.length - 1].label) +
+                            slug(latestLabel) +
                             ".png",
                           b,
                         );
@@ -410,7 +421,7 @@ export function Dashboard(ctx) {
                         return saveFile(
                           ctx,
                           "vaptlens-dashboard-" +
-                            slug(ctx.batches[ctx.batches.length - 1].label) +
+                            slug(latestLabel) +
                             ".pdf",
                           canvasToPdfBlob(cv, true),
                         );
@@ -469,13 +480,22 @@ export function Dashboard(ctx) {
               {
                 label: "Reset layout",
                 onSelect: function () {
+                  var prev = ctx.dash,
+                    tid;
                   ctx.setDash({
                     v: 2,
                     widgets: DEFAULT_WIDGETS,
                     layout: DEFAULT_LAYOUT,
                   });
-                  ctx.toast({
+                  tid = ctx.toast({
                     title: "Layout reset",
+                    action: {
+                      label: "Undo",
+                      onClick: function () {
+                        ctx.setDash(prev);
+                        ctx.dropToast(tid);
+                      },
+                    },
                   });
                 },
               },
@@ -509,7 +529,7 @@ export function Dashboard(ctx) {
         </V.WidgetCard>
         <V.WidgetCard title="Threat exposure" draggable={false}>
           <V.ExposureBars
-            total={Math.max(1, ctx.active.length)}
+            total={ctx.active.length}
             items={exposureItems(ctx.active)}
           />
         </V.WidgetCard>
@@ -573,7 +593,7 @@ export function Dashboard(ctx) {
             onChange={function (v) {
               set("hosts", v);
             }}
-            options={hostsAll.slice(0, 500).map(function (t) {
+            options={hostsAll.map(function (t) {
               return {
                 value: t,
                 count: hostN[t],
@@ -611,7 +631,6 @@ export function Dashboard(ctx) {
               .sort(function (a, b) {
                 return (+a || 1e9) - (+b || 1e9);
               })
-              .slice(0, 300)
               .map(function (t) {
                 return {
                   value: t,
@@ -791,7 +810,7 @@ export function Dashboard(ctx) {
       </section>
       {Grid ? (
         <Grid
-          className="dash-grid"
+          className={gridBp === "sm" ? "dash-grid is-sm" : "dash-grid"}
           layouts={{
             lg: ctx.dash.layout,
           }}
@@ -811,19 +830,25 @@ export function Dashboard(ctx) {
           draggableHandle=".vl-card-head"
           draggableCancel="button, a, input, select"
           compactType="vertical"
+          isResizable={gridBp !== "sm"}
+          onBreakpointChange={function (nextBp) {
+            setGridBp(nextBp);
+          }}
           onLayoutChange={function (cur, all) {
             if (all && all.lg && all.lg.length === ctx.dash.widgets.length) {
+              var norm = function (arr) {
+                return arr
+                  .slice()
+                  .sort(function (a, b) {
+                    return a.i < b.i ? -1 : a.i > b.i ? 1 : 0;
+                  })
+                  .map(function (l) {
+                    return [l.i, l.x, l.y, l.w, l.h];
+                  });
+              };
               var changed =
-                JSON.stringify(
-                  all.lg.map(function (l) {
-                    return [l.i, l.x, l.y, l.w, l.h];
-                  }),
-                ) !==
-                JSON.stringify(
-                  ctx.dash.layout.map(function (l) {
-                    return [l.i, l.x, l.y, l.w, l.h];
-                  }),
-                );
+                JSON.stringify(norm(all.lg)) !==
+                JSON.stringify(norm(ctx.dash.layout));
               if (changed)
                 ctx.setDash({
                   v: 2,
