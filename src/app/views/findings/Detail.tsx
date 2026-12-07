@@ -206,10 +206,13 @@ export function Detail(p) {
   })();
 
   var nvdIntel = (function () {
+    if (activeIntel && typeof activeIntel.cvss === "number") {
+      return { intel: activeIntel, cve: curCve };
+    }
     for (var i = 0; i < cveList.length; i++) {
       var cIntel = intelMap[cveList[i]];
       if (cIntel && typeof cIntel.cvss === "number") {
-        return cIntel;
+        return { intel: cIntel, cve: cveList[i] };
       }
     }
     return null;
@@ -497,6 +500,7 @@ export function Detail(p) {
     <div className="vl-detail dt">
       {cc[0] ? (
         <CvssCalc
+          key={f.key}
           f={f}
           ctx={ctx}
           onClose={function () {
@@ -539,8 +543,8 @@ export function Detail(p) {
                 ? "Current exception runs until " + gg.until + ". "
                 : "") +
                 (gg.reason || "") +
-                (ctx.isAdmin ? " " : " Waiting for an administrator.")}
-              {ctx.isAdmin ? (
+                (!ro && ctx.isAdmin ? " " : " Waiting for an administrator.")}
+              {!ro && ctx.isAdmin ? (
                 <span className="row-wrap">
                   <button
                     type="button"
@@ -784,21 +788,22 @@ export function Detail(p) {
                   </button>
                 )}
               </dd>
-              {nvdIntel && typeof nvdIntel.cvss === "number" ? (
+              {nvdIntel && typeof nvdIntel.intel.cvss === "number" ? (
                 <>
                   <dt>
                     {"NVD CVSS" +
-                      (nvdIntel.version ? " v" + nvdIntel.version : "")}
+                      (nvdIntel.intel.version ? " v" + nvdIntel.intel.version : "") +
+                      (cveList.length > 1 && nvdIntel.cve ? " (" + nvdIntel.cve + ")" : "")}
                   </dt>
                   <dd className="vl-mono">
                     <span style={{ fontWeight: 600 }}>
-                      {nvdIntel.cvss.toFixed(1) + " / 10"}
+                      {nvdIntel.intel.cvss.toFixed(1) + " / 10"}
                     </span>
-                    {nvdIntel.severity ? " · " + nvdIntel.severity : ""}
+                    {nvdIntel.intel.severity ? " · " + nvdIntel.intel.severity : ""}
                     {(() => {
                       var sc = f.scannerCvss != null ? f.scannerCvss : f.cvss;
-                      if (sc != null && sc !== nvdIntel.cvss) {
-                        var diff = nvdIntel.cvss - sc;
+                      if (sc != null && sc !== nvdIntel.intel.cvss) {
+                        var diff = nvdIntel.intel.cvss - sc;
                         return (
                           <span
                             style={{
@@ -820,12 +825,12 @@ export function Detail(p) {
                       }
                       return null;
                     })()}
-                    {nvdIntel.vector ? (
+                    {nvdIntel.intel.vector ? (
                       <span
                         className="up-help"
                         style={{ display: "block", marginTop: 2 }}
                       >
-                        {nvdIntel.vector}
+                        {nvdIntel.intel.vector}
                       </span>
                     ) : null}
                   </dd>
@@ -1183,7 +1188,16 @@ export function Detail(p) {
 
                 {/* 4. CISA KEV */}
                 {(() => {
-                  var thisKev = kevInfo;
+                  var thisKev =
+                    activeIntel &&
+                    activeIntel.kev &&
+                    typeof activeIntel.kev.listed === "boolean"
+                      ? activeIntel.kev.listed
+                        ? activeIntel.kev
+                        : null
+                      : cveList.length === 1
+                        ? kevInfo
+                        : null;
                   return (
                     <div
                       style={{
@@ -1677,7 +1691,7 @@ export function Detail(p) {
         </section>
         <section className="dt-box">
           <span className="vl-label">Evidence</span>
-          <Evidence fkey={f.key} name={f.name} ctx={ctx} readOnly={ro} />
+          <Evidence key={f.key} fkey={f.key} name={f.name} ctx={ctx} readOnly={ro} />
         </section>
         <section className="dt-box">
           <span className="vl-label">AI Triage &amp; Agent Reasoning Trace</span>
@@ -1689,6 +1703,7 @@ export function Detail(p) {
               restrictedReason={RO_REASON}
               disabled={triageSt[0].busy}
               onClick={function () {
+                if (ro || triageSt[0].busy) return;
                 var reqId = ++triageReqRef.current;
                 triageSt[1]({ busy: true, data: triageSt[0].data, err: "" });
                 try {
@@ -1934,11 +1949,6 @@ export function Detail(p) {
               ctx.patchGov(f.key, {
                 ticket: t,
                 assigned: true,
-                status: gg.fixed
-                  ? "Remediated"
-                  : gg.status && gg.status !== "To Do"
-                    ? gg.status
-                    : "In Progress",
               });
               flog("TICKET", t + " raised for " + f.name);
               ctx.toast({
@@ -2017,7 +2027,7 @@ export function Detail(p) {
             });
           }}
         >
-          Explain with Claude
+          Explain with AI
         </V.Button>
         <span className="vl-label">Tags</span>
         <div className="row-wrap">

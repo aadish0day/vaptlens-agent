@@ -10,8 +10,10 @@ import {
   TRIAGE,
   TriageRunResponse,
 } from "@/lib/store";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import * as V from "@/ui";
+
+var QUEUE_CAP = 100;
 
 /* ================= 4. Prioritization ================= */
 export function Priority(ctx) {
@@ -40,9 +42,12 @@ export function Priority(ctx) {
         return y.risk - x.risk;
       });
     },
-    [activeAll, ctx.filters, ctx.batches, useDashFilters[0]],
+    [activeAll, ctx.filters, ctx.batches, ctx.aliases, ctx.gov, useDashFilters[0]],
   );
   var q = useState("quickwins");
+  var queueQ = useState("");
+  var deferredQueueQ = useDeferredValue(queueQ[0]);
+  var qLim = useState(QUEUE_CAP);
   var exposure = useState("internal");
   var sensitivity = useState("medium");
   var aiBusy = useState(false);
@@ -52,6 +57,7 @@ export function Priority(ctx) {
   var evalReport = useState<any[] | null>(null);
   var openTraceId = useState<string | null>(null);
   var apBusy = useState<Record<string, boolean>>({});
+  var escBusy = useState(false);
   var approverEmail = useState("manager@example.com");
   var secondaryEmail = useState("sec-lead@example.com");
   var wfState = useState<ApprovalStateResponse>({
@@ -114,12 +120,25 @@ export function Priority(ctx) {
 
   var list = useMemo(
     function () {
+      var qNorm = deferredQueueQ.trim().toLowerCase();
       return a.filter(function (x) {
-        return quad(x) === q[0];
+        if (quad(x) !== q[0]) return false;
+        if (!qNorm) return true;
+        var hay = (
+          (x.name || "") +
+          " " +
+          hostLabel(x) +
+          " " +
+          (x.cves || []).join(" ") +
+          " " +
+          (x.ssvc ? x.ssvc.decision : "")
+        ).toLowerCase();
+        return hay.indexOf(qNorm) >= 0;
       });
     },
-    [a, q[0]],
+    [a, q[0], deferredQueueQ],
   );
+  var shownList = list.slice(0, qLim[0]);
 
   function refreshApprovals() {
     APPROVALS.list()
@@ -143,6 +162,7 @@ export function Priority(ctx) {
   }, []);
 
   function runMultiAgentTriage() {
+    if (ctx.readOnly || aiBusy[0]) return;
     var top = a.slice(0, 25);
     if (!top.length) return;
     aiBusy[1](true);
@@ -165,6 +185,7 @@ export function Priority(ctx) {
   }
 
   function runPromptEval() {
+    if (ctx.readOnly || evalBusy[0]) return;
     evalBusy[1](true);
     aiErr[1]("");
     var dataset = a.length
@@ -212,12 +233,16 @@ export function Priority(ctx) {
       });
   }
   function requestApproval(r: any, fid: string, finding: any) {
-    if (apBusy[0][fid]) return;
+    if (ctx.readOnly || apBusy[0][fid]) return;
     apBusy[1](function (prev) {
       return Object.assign({}, prev, { [fid]: true });
     });
     var redactor = createRedactor({ aliases: ctx.aliases || {} });
-    var rawHost = r.asset_ref || r.host || (finding && finding.host) || "";
+    var rawHost =
+      (r.asset_ref && r.asset_ref !== "HOST-?" ? r.asset_ref : "") ||
+      r.host ||
+      (finding && finding.host) ||
+      "";
     var assetRef = rawHost ? redactor.registerHost(rawHost) || "HOST-?" : "HOST-?";
     var rawTitle =
       (finding && finding.name) ||
@@ -247,17 +272,21 @@ export function Priority(ctx) {
       secondaryApproverEmail: secondaryEmail[0],
     })
       .then(function (res) {
-        wfMsg[1](
+        var msg =
           "Approval requested (" +
-            res.approvalId.slice(0, 8) +
-            " · " +
-            res.dispatchStatus +
-            ").",
-        );
+          res.approvalId.slice(0, 8) +
+          " · " +
+          res.dispatchStatus +
+          ").";
+        wfMsg[1](msg);
+        if (ctx.toast) ctx.toast({ title: "Approval requested", message: msg });
         refreshApprovals();
       })
       .catch(function (e) {
-        wfMsg[1]((e && e.message) || "Failed to request approval.");
+        var msg = (e && e.message) || "Failed to request approval.";
+        wfMsg[1](msg);
+        if (ctx.toast)
+          ctx.toast({ title: "Approval request failed", message: msg, tone: "danger" });
       })
       .finally(function () {
         apBusy[1](function (prev) {
@@ -300,6 +329,7 @@ export function Priority(ctx) {
                     selected={q[0] === k}
                     onClick={function () {
                       q[1](k);
+                      qLim[1](QUEUE_CAP);
                     }}
                   />
                 );
@@ -320,64 +350,122 @@ export function Priority(ctx) {
           }
           draggable={false}
           actions={
-            ctx.filters ? (
-              <label
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  fontSize: 12,
-                  color: "var(--ink-muted)",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <input
+                type="search"
+                className="wb-select"
+                style={{ minWidth: 180, fontSize: 12 }}
+                aria-label="Filter triage queue"
+                placeholder="Filter queue (name, host, CVE)…"
+                value={queueQ[0]}
+                onChange={function (e) {
+                  queueQ[1](e.target.value);
+                  qLim[1](QUEUE_CAP);
                 }}
-              >
-                <input
-                  type="checkbox"
-                  checked={useDashFilters[0]}
-                  onChange={function (e) {
-                    useDashFilters[1](e.target.checked);
+              />
+              {ctx.filters ? (
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 12,
+                    color: "var(--ink-muted)",
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
                   }}
-                />
-                Apply dashboard filters
-              </label>
-            ) : null
+                >
+                  <input
+                    type="checkbox"
+                    checked={useDashFilters[0]}
+                    onChange={function (e) {
+                      useDashFilters[1](e.target.checked);
+                    }}
+                  />
+                  Apply dashboard filters
+                </label>
+              ) : null}
+            </div>
           }
         >
-          {list.length ? (
-            <div className="triage">
-              {list.map(function (x) {
-                return (
-                  <div
-                    {...Object.assign(
-                      {
-                        key: x.id,
-                      },
-                      openRow(ctx, x.key, "triage-row"),
-                    )}
-                  >
-                    <V.SeverityBadge severity={x.sev} />
-                    <div className="triage-main">
-                      <span className="triage-t">{x.name}</span>
-                      <span className="triage-m">
-                        {hostLabel(x) +
-                          " · risk " +
-                          x.risk +
-                          (x.epss != null
-                            ? " · EPSS " + (x.epss * 100).toFixed(0) + "%"
-                            : "")}
-                      </span>
+          {shownList.length ? (
+            <>
+              <div className="triage">
+                {shownList.map(function (x) {
+                  return (
+                    <div
+                      {...Object.assign(
+                        {
+                          key: x.id,
+                        },
+                        openRow(ctx, x.key, "triage-row"),
+                      )}
+                    >
+                      <V.SeverityBadge severity={x.sev} />
+                      <div className="triage-main">
+                        <span className="triage-t">{x.name}</span>
+                        <span className="triage-m">
+                          {hostLabel(x) +
+                            " · risk " +
+                            x.risk +
+                            (x.epss != null
+                              ? " · EPSS " + (x.epss * 100).toFixed(0) + "%"
+                              : "")}
+                        </span>
+                      </div>
+                      <div className="triage-aside">
+                        <span className={"ssvc ssvc-" + SSVC_TONE[x.ssvc.decision]}>
+                          {x.ssvc.decision}
+                        </span>
+                        <V.EffortMeter value={x.effort} />
+                      </div>
                     </div>
-                    <div className="triage-aside">
-                      <span className={"ssvc ssvc-" + SSVC_TONE[x.ssvc.decision]}>
-                        {x.ssvc.decision}
-                      </span>
-                      <V.EffortMeter value={x.effort} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+              {list.length > shownList.length || qLim[0] > QUEUE_CAP ? (
+                <div className="row-wrap" style={{ marginTop: 10 }}>
+                  <span className="up-help">
+                    {"Showing " + shownList.length + " of " + list.length + " by risk."}
+                  </span>
+                  {list.length > shownList.length ? (
+                    <button
+                      type="button"
+                      className="up-edit"
+                      onClick={function () {
+                        qLim[1](function (cur) {
+                          return cur + 200;
+                        });
+                      }}
+                    >
+                      {"Show " + Math.min(200, list.length - shownList.length) + " more"}
+                    </button>
+                  ) : null}
+                  {list.length - shownList.length > 200 ? (
+                    <button
+                      type="button"
+                      className="up-edit"
+                      onClick={function () {
+                        qLim[1](list.length);
+                      }}
+                    >
+                      {"Show all (" + list.length + ")"}
+                    </button>
+                  ) : null}
+                  {qLim[0] > QUEUE_CAP ? (
+                    <button
+                      type="button"
+                      className="up-edit"
+                      onClick={function () {
+                        qLim[1](QUEUE_CAP);
+                      }}
+                    >
+                      {"Show top " + QUEUE_CAP}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           ) : (
             <V.EmptyState title="Nothing in this quadrant." />
           )}
@@ -497,6 +585,7 @@ export function Priority(ctx) {
               var expanded = openTraceId[0] === fid;
               var rowTitle =
                 (finding && finding.name) ||
+                (r as any).title ||
                 (r.remediation && r.remediation.title) ||
                 "";
               return (
@@ -540,7 +629,7 @@ export function Priority(ctx) {
                       </span>
                       <span className="triage-m">{r.justification}</span>
                     </div>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <div className="triage-aside" style={{ gap: 6, flexWrap: "wrap" }}>
                       <V.Button
                         size="sm"
                         onClick={function () {
@@ -635,6 +724,7 @@ export function Priority(ctx) {
             <span className="vl-label">Manager Email</span>
             <input
               className="wb-select"
+              disabled={ctx.readOnly}
               value={approverEmail[0]}
               onChange={function (e) {
                 approverEmail[1](e.target.value);
@@ -645,6 +735,7 @@ export function Priority(ctx) {
             <span className="vl-label">Secondary Approver</span>
             <input
               className="wb-select"
+              disabled={ctx.readOnly}
               value={secondaryEmail[0]}
               onChange={function (e) {
                 secondaryEmail[1](e.target.value);
@@ -655,24 +746,34 @@ export function Priority(ctx) {
             size="sm"
             restricted={ctx.readOnly}
             restrictedReason={RO_REASON}
+            disabled={escBusy[0]}
             onClick={function () {
+              if (ctx.readOnly || escBusy[0]) return;
+              escBusy[1](true);
               APPROVALS.escalate()
                 .then(function (r) {
-                  wfMsg[1](
+                  var msg =
                     "Escalation check: " +
-                      r.remindedCount +
-                      " reminded, " +
-                      r.escalatedCount +
-                      " escalated.",
-                  );
+                    r.remindedCount +
+                    " reminded, " +
+                    r.escalatedCount +
+                    " escalated.";
+                  wfMsg[1](msg);
+                  if (ctx.toast) ctx.toast({ title: "Escalation check complete", message: msg });
                   refreshApprovals();
                 })
                 .catch(function (e) {
-                  wfMsg[1]((e && e.message) || "Escalation check failed.");
+                  var msg = (e && e.message) || "Escalation check failed.";
+                  wfMsg[1](msg);
+                  if (ctx.toast)
+                    ctx.toast({ title: "Escalation check failed", message: msg, tone: "danger" });
+                })
+                .finally(function () {
+                  escBusy[1](false);
                 });
             }}
           >
-            Check SLA Escalations
+            {escBusy[0] ? "Checking Escalations…" : "Check SLA Escalations"}
           </V.Button>
           {wfMsg[0] ? (
             <span className="up-help" role="status">

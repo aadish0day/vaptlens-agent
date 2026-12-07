@@ -174,7 +174,7 @@ export function Findings(p) {
       f.batch === ctx.latest &&
       f.lifecycle !== "Fixed" &&
       g0 &&
-      g0.state === "requested"
+      (g0.state === "requested" || !!g0.pendingRenewal)
     );
   });
   /* the Accepted & FP queue honours the same dashboard filters as the active one */
@@ -182,7 +182,7 @@ export function Findings(p) {
     function () {
       return applyFilters(ctx.parked, ctx.filters, biCtx(ctx));
     },
-    [ctx.parked, ctx.filters],
+    [ctx.parked, ctx.filters, ctx.batches, ctx.gov],
   );
   var src0 = sv[0] === "Active" ? p.rows : parkedF;
   var advN = (qry[0].rules || []).filter(V.qbComplete).length;
@@ -201,7 +201,7 @@ export function Findings(p) {
           })
         : src0;
     },
-    [src0, qry[0], advN],
+    [src0, qry[0], advN, ctx.gov],
   );
   useEffect(
     function () {

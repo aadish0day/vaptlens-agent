@@ -3,6 +3,7 @@ import { formatAssistantMode, sampleNs } from "@/app/assistant/utils";
 import { SEV_LABEL, uniq } from "@/app/lib/common";
 import { SEV } from "@/lib/data";
 import { AS_OF, canonHost, reEsc, threatIndex } from "@/lib/engine";
+import { WS } from "@/lib/store";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as V from "@/ui";
 
@@ -148,7 +149,6 @@ export function Assistant(p) {
     });
     var lines = a.slice(0, 60).map(function (f) {
       return [
-        f.key.length > 40 ? "" : "",
         SEV_LABEL[f.sev],
         f.name,
         H(f.host) + (f.port ? ":" + f.port : ""),
@@ -230,8 +230,6 @@ export function Assistant(p) {
   function ask(text, preset?) {
     if (!ns[0] || busy[0]) return;
     var q2 = text || PRESETS[preset];
-    if (p.init && p.init.finding && !preset && !turns[0].length) {
-    }
     var base = [
       {
         role: "user",
@@ -283,6 +281,7 @@ export function Assistant(p) {
       .fn(msgs, {
         cache: false,
         mask: mask[0],
+        workspace: WS.current(),
         signal: ctl.current.signal,
         onText: function (u) {
           live[1](u.text);

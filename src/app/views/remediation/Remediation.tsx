@@ -214,7 +214,7 @@ export function Remediation(ctx) {
           },
           {
             label: "Top fixes",
-            count: Math.min(25, topFixes(ctx.active).length),
+            count: topFixes(ctx.active).length,
           },
           {
             label: "Campaigns",

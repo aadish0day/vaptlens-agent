@@ -102,10 +102,17 @@ export function BulkBar(p) {
       if (!(ctx.gov[k] || {}).ticket) asg[k] = ctx.nextTicket();
     });
     var ks = Object.keys(asg);
-    patchAll(function (k, g0) {
+    if (!ks.length) {
+      ctx.toast({
+        title: "All selected findings already have tickets",
+        tone: "info",
+      });
+      p.onDone();
+      return;
+    }
+    patchAll(function (k) {
       return {
         ticket: asg[k],
-        status: g0.status && g0.status !== "To Do" ? g0.status : "In Progress",
         assigned: true,
       };
     }, ks);

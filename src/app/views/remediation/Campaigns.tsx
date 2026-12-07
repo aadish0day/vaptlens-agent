@@ -368,6 +368,13 @@ export function Campaigns(p) {
                                     : x;
                                 }),
                               );
+                              if (ed[0] && ed[0].id === c.id) {
+                                ed[1](
+                                  Object.assign({}, ed[0], {
+                                    keys: uniq((ed[0].keys || []).concat(add)),
+                                  }),
+                                );
+                              }
                               ctx.log(
                                 "CAMPAIGN",
                                 add.length + " findings added to " + c.name,
@@ -452,6 +459,17 @@ export function Campaigns(p) {
                                         : x;
                                     }),
                                   );
+                                  if (ed[0] && ed[0].id === c.id) {
+                                    ed[1](
+                                      Object.assign({}, ed[0], {
+                                        keys: (ed[0].keys || []).filter(
+                                          function (k) {
+                                            return k !== f.key;
+                                          },
+                                        ),
+                                      }),
+                                    );
+                                  }
                                   ctx.log(
                                     "CAMPAIGN",
                                     f.name + " removed from " + c.name,
