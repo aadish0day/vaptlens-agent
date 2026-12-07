@@ -1208,11 +1208,10 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
       }
     }
 
-    /* deciding someone else's pending request without approving it (reject) is for administrators; withdrawing your own is fine */
+    /* deciding someone else's pending request or renewal without approving it (reject) is for administrators; withdrawing your own is fine */
     if (
-      o.state === "requested" &&
-      n.state !== "requested" &&
-      !decided(n.state) &&
+      ((o.state === "requested" && n.state !== "requested" && !decided(n.state)) ||
+        (o.pendingRenewal && !n.pendingRenewal && same(o.until, n.until))) &&
       o.requestedBy !== me &&
       !admin
     )
@@ -2034,17 +2033,18 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
         eng.approvedAt = "";
         eng.approvedBy = "";
         const engUp = await q(
-          "UPDATE vl_stores SET value = $1, version = vl_stores.version + 1, updated_at = $2, updated_by = $3 WHERE workspace = $4 AND name = 'engagement' RETURNING version",
-          [JSON.stringify(eng), now(), ctx.user.username, ws],
+          "UPDATE vl_stores SET value = $1, version = vl_stores.version + 1, updated_at = $2, updated_by = $3 WHERE workspace = $4 AND name = 'engagement' AND version = $5 RETURNING version",
+          [JSON.stringify(eng), now(), ctx.user.username, ws, +engRow.version],
         );
-        engagementVersion =
-          engUp && engUp[0] ? +engUp[0].version : +engRow.version + 1;
-        await appendAudit(
-          ws,
-          ctx.user,
-          "REPORT_WITHDRAWN",
-          "Report edited after approval; status reset to In review",
-        );
+        if (engUp && engUp[0]) {
+          engagementVersion = +engUp[0].version;
+          await appendAudit(
+            ws,
+            ctx.user,
+            "REPORT_WITHDRAWN",
+            "Report edited after approval; status reset to In review",
+          );
+        }
       }
     }
   }

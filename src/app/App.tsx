@@ -17,7 +17,7 @@ import {
   uniq,
 } from "@/app/lib/common";
 import { libraryMatch } from "@/app/lib/export";
-import { EMPTY_FILTERS } from "@/app/lib/filters";
+import { EMPTY_FILTERS, batchLabelMap } from "@/app/lib/filters";
 import { vlLabel } from "@/app/lib/integrations";
 import { ThemePicker } from "@/app/shell/ThemePicker";
 import { signOut } from "@/app/shell/utils";
@@ -1220,6 +1220,9 @@ export function App(props) {
             [
               "requestedState",
               "requestedBy",
+              "pendingRenewal",
+              "requestedRenewal",
+              "requestedUntil",
               "approvedBy",
               "approvedAt",
               "rejectedBy",
@@ -1320,13 +1323,14 @@ export function App(props) {
   function setReportGuarded(n, cosmetic) {
     setReport(n);
     if (!cosmetic && engagement && engagement.status === "Approved") {
-      setEngagement(
-        Object.assign({}, engagement, {
+      setEngagement(function (cur) {
+        if (!cur || cur.status !== "Approved") return cur;
+        return Object.assign({}, cur, {
           status: "In review",
           approvedAt: "",
           approvedBy: "",
-        }),
-      );
+        });
+      });
       log(
         "REPORT",
         "Report edited after approval by " +
@@ -1374,7 +1378,9 @@ export function App(props) {
     var bb = batchesRaw.find(function (x) {
       return x.id === id;
     });
-    log("DATA", "Deleted scan " + (bb ? bb.label + " (" + bb.date + ")" : id));
+    var bLbl =
+      (bb && batchLabelMap(batchesRaw)[bb.id]) || (bb ? bb.label : id);
+    log("DATA", "Deleted scan " + (bb ? bLbl + " (" + bb.date + ")" : id));
     setRaw(function (dd) {
       return dd.filter(function (f) {
         return f.batch !== id;
@@ -1391,7 +1397,7 @@ export function App(props) {
       }),
       keepB = bb;
     var tid = toast({
-      title: "Deleted scan " + (bb ? bb.label : id),
+      title: "Deleted scan " + (bb ? bLbl : id),
       message: keepRows.length + " finding rows removed.",
       action: {
         label: "Undo",
@@ -1672,21 +1678,33 @@ export function App(props) {
     govUndoable(
       keys,
       function (k, g0) {
-        if (ok)
+        if (ok) {
+          var isRenewal = !!(g0.pendingRenewal || g0.requestedRenewal);
+          return Object.assign(
+            {
+              state: g0.requestedState || "accepted",
+              requestedState: null,
+              pendingRenewal: null,
+              requestedRenewal: null,
+              requestedUntil: null,
+              until: g0.requestedUntil || g0.until,
+              approvedBy: me.username,
+              approvedAt: nowIso(),
+              rejectedBy: null,
+              rejectedAt: null,
+              rejectReason: null,
+            },
+            isRenewal ? { renewals: (g0.renewals || 0) + 1 } : {},
+          );
+        }
+        if (
+          (g0.pendingRenewal || g0.requestedRenewal) &&
+          g0.until &&
+          g0.until >= localDay()
+        ) {
           return {
-            state: g0.requestedState || "accepted",
-            requestedState: null,
             pendingRenewal: null,
-            until: g0.requestedUntil || g0.until,
-            approvedBy: me.username,
-            approvedAt: nowIso(),
-            rejectedBy: null,
-            rejectedAt: null,
-            rejectReason: null,
-          };
-        if (g0.pendingRenewal && g0.until && g0.until >= localDay()) {
-          return {
-            pendingRenewal: null,
+            requestedRenewal: null,
             requestedState: null,
             requestedUntil: null,
             rejectedBy: me.username,
@@ -1697,6 +1715,9 @@ export function App(props) {
         var p0: any = {
           state: null,
           requestedState: null,
+          pendingRenewal: null,
+          requestedRenewal: null,
+          requestedUntil: null,
           until: null,
           rejectedBy: me.username,
           rejectedAt: nowIso(),
@@ -2427,7 +2448,7 @@ export function App(props) {
                 </h3>
                 <p
                   style={{
-                    color: "var(--muted)",
+                    color: "var(--ink-muted)",
                     marginBottom: "1.5rem",
                     fontSize: "0.875rem",
                   }}
@@ -2573,7 +2594,12 @@ export function App(props) {
       {uploadOpen ? (
         <Upload
           initialFiles={Array.isArray(uploadOpen) ? uploadOpen : null}
-          latestLabel={batches.length ? batches[batches.length - 1].label : ""}
+          latestLabel={
+            batches.length
+              ? batchLabelMap(batches)[batches[batches.length - 1].id] ||
+                batches[batches.length - 1].label
+              : ""
+          }
           hasBatches={batches.length > 0}
           library={library}
           onClose={function () {
@@ -2716,12 +2742,14 @@ export function App(props) {
             });
             setDataDirty(true);
             if (engagement && engagement.status === "Approved") {
-              setEngagement(
-                Object.assign({}, engagement, {
+              setEngagement(function (cur) {
+                if (!cur || cur.status !== "Approved") return cur;
+                return Object.assign({}, cur, {
                   status: "In review",
                   approvedAt: "",
-                }),
-              );
+                  approvedBy: "",
+                });
+              });
               log(
                 "REPORT",
                 "New scan data after approval — report back to In review",

@@ -11,6 +11,12 @@ body {
 #root {
   min-height: 100vh;
 }
+/* theme token aliases for components expecting --brand-primary / --accent-green / --bg-subtle */
+:root {
+  --brand-primary: var(--chart-1);
+  --accent-green: var(--status-ok);
+  --bg-subtle: var(--surface-200);
+}
 a {
   color: var(--lens);
 }
@@ -508,10 +514,12 @@ a {
 }
 .triage-t {
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 .triage-m {
   font: 400 var(--text-sm)/16px var(--font-mono);
   color: var(--ink-muted);
+  overflow-wrap: anywhere;
 }
 
 /* kanban */
@@ -2088,6 +2096,11 @@ select.wb-select {
   min-width: 0;
   flex: 1 1 140px;
 }
+.vl-detail-side > .wb-field,
+.vl-detail-side > .vl-banner {
+  width: 100%;
+  box-sizing: border-box;
+}
 
 /* engagement + report */
 .eng-grid {
@@ -2449,14 +2462,6 @@ select.wb-select {
 .ap-node {
   cursor: pointer;
 }
-.ap-node:focus-visible {
-  outline: none;
-}
-.ap-node:focus-visible circle,
-.ap-node:focus-visible rect {
-  stroke: var(--focus-ring);
-  stroke-width: 3;
-}
 .ap-inet circle {
   fill: var(--signal-soft);
   stroke: var(--signal);
@@ -2473,6 +2478,14 @@ select.wb-select {
 .ap-node.is-on rect {
   stroke: var(--sev-critical);
   stroke-width: 2.5;
+}
+.ap-node:focus-visible {
+  outline: none;
+}
+.ap-node:focus-visible circle,
+.ap-node:focus-visible rect {
+  stroke: var(--focus-ring);
+  stroke-width: 3;
 }
 .ap-node.is-dim {
   opacity: var(--opacity-dimmed);

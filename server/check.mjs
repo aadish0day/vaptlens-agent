@@ -1017,6 +1017,30 @@ assert.equal(
   ).status,
   200,
 );
+/* editing report content after approval withdraws engagement approval & clears approvedBy */
+assert.equal(
+  (
+    await gput(
+      admin2,
+      "engagement",
+      { client: "Acme Corp", status: "Approved", approvedBy: "root2", approvedAt: "2026-10-21T00:00:00Z" },
+      await ever(),
+    )
+  ).status,
+  200,
+);
+const rptWithdraw = await gput(
+  admin,
+  "report",
+  { summary: "Edited after approval" },
+  await gver("report"),
+);
+assert.equal(rptWithdraw.status, 200);
+assert.ok(rptWithdraw.data.engagementVersion != null, "report withdrawal bumps engagementVersion");
+const engAfterWithdraw = await gdata("engagement");
+assert.equal(engAfterWithdraw.status, "In review");
+assert.equal(engAfterWithdraw.approvedBy, "");
+assert.equal(engAfterWithdraw.approvedAt, "");
 void eput;
 void rem2;
 
