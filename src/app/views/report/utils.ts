@@ -16,6 +16,8 @@ export var ENG_DEFAULT = {
   reviewer: "",
   status: "Draft",
   approvedAt: "",
+  approvedBy: "",
+  editedBy: "",
   logo: "",
 };
 
@@ -166,8 +168,10 @@ export function buildDocx(ctx, R) {
             (e.classification || "Confidential") +
             " · Status: " +
             (e.status || "Draft") +
-            (e.status === "Approved" && e.reviewer
-              ? " by " + e.reviewer + " on " + String(e.approvedAt).slice(0, 10)
+            (e.status === "Approved" && (e.approvedBy || e.reviewer)
+              ? " by " +
+                (e.approvedBy || e.reviewer) +
+                (e.approvedAt ? " on " + String(e.approvedAt).slice(0, 10) : "")
               : "") +
             " · Generated " +
             AS_OF,
@@ -498,6 +502,9 @@ export function buildDocx(ctx, R) {
             (e.reviewer || "—") +
             " · Status: " +
             (e.status || "Draft") +
+            (e.status === "Approved" && (e.approvedBy || e.reviewer)
+              ? " by " + (e.approvedBy || e.reviewer)
+              : "") +
             (e.approvedAt
               ? " · Approved " + String(e.approvedAt).slice(0, 10)
               : ""),

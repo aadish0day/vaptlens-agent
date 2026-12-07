@@ -57,10 +57,12 @@ export function ApprovalsModal(p) {
                   </span>
                   <span className="up-meta">
                     {(g0.requestedBy || g0.by || "?") +
-                      (g0.pendingRenewal
+                      (g0.pendingRenewal || g0.requestedRenewal
                         ? " — renewal requested until " +
                           (g0.requestedUntil || g0.until || "—") +
-                          (g0.until ? " (currently " + g0.until + ")" : "") +
+                          (g0.pendingRenewal && g0.until
+                            ? " (currently " + g0.until + ")"
+                            : "") +
                           ": "
                         : g0.requestedState === "fp"
                           ? " says false positive: "

@@ -101,10 +101,12 @@ export function Inbox(p) {
             <div key={f.key} className="inbox-req">
               {row(
                 f,
-                (g0.pendingRenewal
+                (g0.pendingRenewal || g0.requestedRenewal
                   ? "renewal requested until " +
                     (g0.requestedUntil || g0.until || "?") +
-                    (g0.until ? " (current until " + g0.until + ")" : "")
+                    (g0.pendingRenewal && g0.until
+                      ? " (current until " + g0.until + ")"
+                      : "")
                   : g0.requestedState === "fp"
                     ? "false positive"
                     : "exception until " +

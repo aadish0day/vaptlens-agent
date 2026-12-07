@@ -1,31 +1,133 @@
 import { openRow } from "@/app/components/utils";
-import { hostLabel } from "@/app/lib/common";
+import { SEV_LABEL, hostLabel } from "@/app/lib/common";
+import { saveFile, toCsv } from "@/app/lib/export";
 import { money, riskMoneyOf } from "@/app/views/governance/utils";
-import React, { useMemo } from "react";
+import { localDay } from "@/lib/engine";
+import React, { useMemo, useState } from "react";
 import * as V from "@/ui";
+
+var SCENARIOS = ["Top 10", "Top 25", "All KEV", "All Critical"];
+var DEFAULT_AV = { 1: 5000000, 2: 1000000, 3: 150000 };
 
 export function RiskMoney(p) {
   var ctx = p.ctx,
-    cur = (ctx.policy || {}).currency || "USD";
+    pol = ctx.policy || {},
+    cur = pol.currency || "USD",
+    av = pol.assetValue || DEFAULT_AV,
+    scen = useState("Top 10");
   var R = useMemo(
     function () {
       return riskMoneyOf(ctx);
     },
     [ctx.active, ctx.policy],
   );
-  var top10 = {};
-  R.items.slice(0, 10).forEach(function (x) {
-    top10[x.f.key] = 1;
-  });
+  var skipInfo = useMemo(
+    function () {
+      var skip = {},
+        n = 0;
+      if (scen[0] === "Top 10") {
+        R.items.slice(0, 10).forEach(function (x) {
+          skip[x.f.key] = 1;
+          n++;
+        });
+      } else if (scen[0] === "Top 25") {
+        R.items.slice(0, 25).forEach(function (x) {
+          skip[x.f.key] = 1;
+          n++;
+        });
+      } else if (scen[0] === "All KEV") {
+        R.items.forEach(function (x) {
+          if (x.f.kev) {
+            skip[x.f.key] = 1;
+            n++;
+          }
+        });
+      } else if (scen[0] === "All Critical") {
+        R.items.forEach(function (x) {
+          if (x.f.sev === "critical") {
+            skip[x.f.key] = 1;
+            n++;
+          }
+        });
+      }
+      return { skip: skip, count: n };
+    },
+    [R, scen[0]],
+  );
   var after = useMemo(
     function () {
-      return riskMoneyOf(ctx, top10);
+      return riskMoneyOf(ctx, skipInfo.skip);
     },
-    [ctx.active, ctx.policy],
+    [ctx.active, ctx.policy, skipInfo.skip],
   );
+  function exportCsv() {
+    saveFile(
+      ctx,
+      "vaptlens-risk-exposure-" + localDay() + ".csv",
+      toCsv(
+        [
+          [
+            "rank",
+            "finding",
+            "host",
+            "tier",
+            "exposure",
+            "business_unit",
+            "severity",
+            "cvss",
+            "epss",
+            "kev",
+            "currency",
+            "expected_annual_loss",
+          ],
+        ].concat(
+          R.items.map(function (x, i) {
+            return [
+              i + 1,
+              x.f.name,
+              hostLabel(x.f),
+              "Tier " + (x.f.tier || 2),
+              x.f.exposure || "internal",
+              x.f.bu || "Unassigned",
+              SEV_LABEL[x.f.sev] || x.f.sev,
+              x.f.cvss != null ? x.f.cvss : "",
+              x.f.epss != null ? (x.f.epss * 100).toFixed(1) + "%" : "",
+              x.f.kev ? "yes" : "no",
+              cur,
+              Math.round(x.ale),
+            ];
+          }),
+        ),
+      ),
+    );
+  }
   var maxBu = Math.max(1, R.bu.length ? R.bu[0].ale : 1);
+  var kpiLabel =
+    scen[0] === "Top 10"
+      ? "If the top 10 are fixed"
+      : scen[0] === "Top 25"
+        ? "If the top 25 are fixed"
+        : scen[0] === "All KEV"
+          ? "If all KEV (" + skipInfo.count + ") are fixed"
+          : "If all Critical (" + skipInfo.count + ") are fixed";
   return (
     <div className="stack">
+      <div className="row-wrap">
+        <V.SegmentedControl
+          label="What-if remediation"
+          options={SCENARIOS}
+          value={scen[0]}
+          onChange={scen[1]}
+        />
+        <V.Button
+          size="sm"
+          variant="ghost"
+          icon="download"
+          onClick={exportCsv}
+        >
+          CSV
+        </V.Button>
+      </div>
       <section className="kpis">
         <V.KpiCard
           label="Annualised loss exposure"
@@ -35,7 +137,7 @@ export function RiskMoney(p) {
           tone="critical"
         />
         <V.KpiCard
-          label="If the top 10 are fixed"
+          label={kpiLabel}
           value={money(after.total, cur)}
           sub={
             "−" +
@@ -108,10 +210,7 @@ export function RiskMoney(p) {
           [1, 2, 3]
             .map(function (t) {
               return (
-                "Tier " +
-                t +
-                " " +
-                money(((ctx.policy || {}).assetValue || {})[t], cur)
+                "Tier " + t + " " + money(av[t] != null ? av[t] : av[2] || 0, cur)
               );
             })
             .join(", ") +

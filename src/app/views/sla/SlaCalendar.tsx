@@ -191,30 +191,39 @@ export function SlaCalendar(p) {
       </div>
       {sel[0] != null ? (
         list.length ? (
-          <div className="stack-tight cal-list">
-            {list
-              .slice()
-              .sort(function (a, b) {
-                return dueOf(a) < dueOf(b) ? -1 : 1;
-              })
-              .slice(0, 50)
-              .map(function (x) {
-                return (
-                  <div
-                    {...Object.assign(
-                      {
-                        key: x.id,
-                      },
-                      openRow(ctx, x.key, "breach-item"),
-                    )}
-                  >
-                    <V.SeverityBadge severity={x.sev} />
-                    <span className="breach-name">{x.name}</span>
-                    <span className="vl-mono diff-host">{dueOf(x)}</span>
-                  </div>
-                );
-              })}
-          </div>
+          <>
+            <div className="stack-tight cal-list">
+              {list
+                .slice()
+                .sort(function (a, b) {
+                  return dueOf(a) < dueOf(b) ? -1 : 1;
+                })
+                .slice(0, 50)
+                .map(function (x) {
+                  return (
+                    <div
+                      {...Object.assign(
+                        {
+                          key: x.id,
+                        },
+                        openRow(ctx, x.key, "breach-item"),
+                      )}
+                    >
+                      <V.SeverityBadge severity={x.sev} />
+                      <span className="breach-name">{x.name}</span>
+                      <span className="vl-mono diff-host">{dueOf(x)}</span>
+                    </div>
+                  );
+                })}
+            </div>
+            {list.length > 50 ? (
+              <p className="up-help">
+                {"Showing first 50 of " +
+                  list.length +
+                  " findings due in this window."}
+              </p>
+            ) : null}
+          </>
         ) : (
           <p className="up-help">Nothing due then.</p>
         )

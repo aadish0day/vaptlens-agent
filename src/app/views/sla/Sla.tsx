@@ -75,10 +75,11 @@ export function Sla(ctx) {
       );
     });
     var br = count(r, function (x) {
+      var start0 = x.slaStart || x.firstSeen;
+      var lim = x.slaDays != null ? x.slaDays : SLA_DAYS[x.sev];
       return (
-        days(x.slaStart || x.firstSeen, b.date) >
-          (x.slaDays || SLA_DAYS[x.sev]) ||
-        (x.kevDue && x.kevDue < b.date)
+        days(start0, b.date) > lim ||
+        (x.kevDue && (!start0 || start0 <= x.kevDue) && x.kevDue < b.date)
       );
     });
     var lbl = (batchLabels[b.id] || b.label || "").replace(" 20", " ’");
@@ -104,10 +105,10 @@ export function Sla(ctx) {
     var gg = ctx.g(x);
     raci[gg.team] = raci[gg.team] || {};
     raci[gg.team][gg.raci] = (raci[gg.team][gg.raci] || 0) + 1;
-    raci["SecOps"] = raci["SecOps"] || {};
-    if (gg.team !== "SecOps") raci["SecOps"].I = (raci["SecOps"].I || 0) + 1;
-    if (x.sev === "critical" && !(gg.team === "SecOps" && gg.raci === "A")) {
-      raci["SecOps"].A = (raci["SecOps"].A || 0) + 1;
+    if (gg.team !== "SecOps") {
+      raci["SecOps"] = raci["SecOps"] || {};
+      if (x.sev === "critical") raci["SecOps"].A = (raci["SecOps"].A || 0) + 1;
+      else raci["SecOps"].I = (raci["SecOps"].I || 0) + 1;
     }
   });
   var breachedList = a

@@ -1,8 +1,18 @@
-import { nowIso } from "@/app/lib/common";
+import { nowIso, uniq } from "@/app/lib/common";
 import { ENG_DEFAULT } from "@/app/views/report/utils";
 import { imageToDataUrl } from "@/lib/store";
 import React, { useRef, useState } from "react";
 import * as V from "@/ui";
+
+var ENG_META_KEYS = { status: 1, approvedAt: 1, approvedBy: 1, editedBy: 1 };
+
+function engDiffers(a, b, skipMeta?) {
+  var keys = uniq(Object.keys(a || {}).concat(Object.keys(b || {})));
+  return keys.some(function (k) {
+    if (skipMeta && ENG_META_KEYS[k]) return false;
+    return ((a && a[k]) || "") !== ((b && b[k]) || "");
+  });
+}
 
 export function EngagementModal(p) {
   var ctx = p.ctx,
@@ -36,7 +46,7 @@ export function EngagementModal(p) {
     <V.Modal
       title="Engagement details"
       onCloseGuard={
-        JSON.stringify(e) !== JSON.stringify(e0)
+        engDiffers(e, e0)
           ? "Discard your changes to the engagement details?"
           : null
       }
@@ -56,10 +66,9 @@ export function EngagementModal(p) {
                who edited it (separation of duties), and any edit after approval sends it back to review */
             var prevE = ctx.engagement || {},
               prev = prevE.status,
-              meta = { status: 0, approvedAt: 0, approvedBy: 0, editedBy: 0 },
-              prevNorm = Object.assign({}, ENG_DEFAULT, prevE, meta),
-              nextNorm = Object.assign({}, ENG_DEFAULT, e, meta),
-              changed = JSON.stringify(nextNorm) !== JSON.stringify(prevNorm),
+              prevNorm = Object.assign({}, ENG_DEFAULT, prevE),
+              nextNorm = Object.assign({}, ENG_DEFAULT, e),
+              changed = engDiffers(nextNorm, prevNorm, true),
               next = Object.assign({}, e),
               sod = (ctx.policy || {}).sod !== false;
             if (changed) next.editedBy = ctx.me.username;

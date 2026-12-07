@@ -16,15 +16,17 @@ function slaWindowFor(sev, props) {
     return { label: props.windows[sev], title: undefined };
   }
   var base =
-    props.sla && props.sla[sev] > 0 ? props.sla[sev] : DEFAULT_SLA[sev];
+    props.sla && Number(props.sla[sev]) > 0
+      ? Number(props.sla[sev])
+      : DEFAULT_SLA[sev];
   var vals = [base];
   var overrides = [];
   var tier = props.slaTier || {};
   Object.keys(tier)
     .sort()
     .forEach(function (t) {
-      var v = tier[t] && tier[t][sev];
-      if (typeof v === "number" && v > 0) {
+      var v = tier[t] && Number(tier[t][sev]);
+      if (v > 0) {
         overrides.push("Tier " + t + ": " + v + "d");
         if (vals.indexOf(v) < 0) vals.push(v);
       }

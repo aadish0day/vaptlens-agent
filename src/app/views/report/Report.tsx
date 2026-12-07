@@ -125,7 +125,7 @@ function alignCanvasForPdf(paperEl: Element | null, cv: HTMLCanvasElement) {
     var scale = paperRect.width > 0 ? cv.width / paperRect.width : 2;
     var intervals: [number, number][] = [];
     var blocks = paperEl.querySelectorAll(
-      "tr, .psec > h2, .psec p, .kv, .threat-index, .rep-brand, svg",
+      "tr, .psec > h2, .psec p, .kv, .threat-index, .rep-brand, .vl-breach-row, .vl-risk, svg",
     );
     Array.prototype.forEach.call(blocks, function (node: Element) {
       var r = node.getBoundingClientRect();
@@ -337,10 +337,13 @@ export function Report(ctx) {
     })(Object.keys(ctx.eng.scope[ctx.latest] || {}).length) +
     " in the latest batch (" +
     ctx.batches.length +
-    " batches in total, " +
-    ctx.batches[0].date +
-    " to " +
-    ctx.batches[ctx.batches.length - 1].date +
+    " batches in total" +
+    (ctx.batches.length
+      ? ", " +
+        ctx.batches[0].date +
+        " to " +
+        ctx.batches[ctx.batches.length - 1].date
+      : "") +
     ").";
   var methodDefault =
     "Findings were parsed, de-duplicated and scored entirely in the analyst's browser; no scan data, hostnames or credentials left the device. Risk combines CVSS severity, exploit likelihood (CISA KEV, FIRST EPSS, exploit signals) and asset criticality; priority follows the CISA SSVC decision tree.";
@@ -373,9 +376,10 @@ export function Report(ctx) {
       g0.state === "fp" || g0.state === "accepted" || g0.state === "requested"
     );
   });
-  var title =
-    "Vulnerability Assessment · " +
-    (eng.client || ctx.batches[ctx.batches.length - 1].label);
+  var latestLabel = ctx.batches.length
+    ? ctx.batches[ctx.batches.length - 1].label
+    : "Latest scan";
+  var title = "Vulnerability Assessment · " + (eng.client || latestLabel);
   var R = {
     eng: eng,
     title: title,
@@ -390,9 +394,7 @@ export function Report(ctx) {
     scopeDefault: scopeDefault,
     methodDefault: methodDefault,
   };
-  var base =
-    "vaptlens-report-" +
-    slug(eng.client || ctx.batches[ctx.batches.length - 1].label);
+  var base = "vaptlens-report-" + slug(eng.client || latestLabel);
   var m = ctx.metrics;
   return (
     <div className="page">
