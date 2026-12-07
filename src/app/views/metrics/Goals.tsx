@@ -44,7 +44,7 @@ export function Goals(p) {
       type: "time",
       metric: "count",
       target: 0,
-      due: addDays(localDay(), 30),
+      due: addDays(AS_OF || localDay(), 30),
       filter: {
         sev: ["critical"],
       },

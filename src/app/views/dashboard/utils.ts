@@ -15,11 +15,12 @@ export function autoTitle(c) {
   if (c.chart === "hostrisk") return "Host risk";
   if (c.chart === "exposure") return "Threat exposure";
   if (c.chart === "heatmap") return "Severity heatmap";
+  if (c.chart === "radar" && c.group === "posture") return "Risk posture radar";
   if (c.chart === "kpi") return MEASURE_LABEL[c.measure || "count"];
   return (
     (MEASURE_LABEL[c.measure || "count"] || "Count") +
     " by " +
-    (DIM_LABEL[c.group] || c.group).toLowerCase() +
+    (DIM_LABEL[c.group] || c.group || "all").toLowerCase() +
     (c.colorBy ? " · " + (DIM_LABEL[c.colorBy] || "").toLowerCase() : "")
   );
 }

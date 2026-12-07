@@ -234,6 +234,11 @@ export function Retest(ctx) {
     [ctx.data, ctx.eng, bs, ba && ba.id, bb && bb.id],
   );
 
+  var role = ctx.role || (ctx.me && ctx.me.role) || "";
+  var canCheckRetests =
+    !ctx.readOnly &&
+    (role ? role === "Administrator" || role === "Remediation Lead" : true);
+
   var groups = diff.groups,
     untested = diff.untested,
     sa = diff.sa,
@@ -245,6 +250,15 @@ export function Retest(ctx) {
     }) || groups[1]
   )[1];
   var same = !ba || !bb || ba.id === bb.id;
+
+  useEffect(
+    function () {
+      if ((same || bs.length < 2) && cp[0]) {
+        cp[1](false);
+      }
+    },
+    [same, bs.length],
+  );
 
   var csv = useMemo(
     function () {
@@ -323,10 +337,14 @@ export function Retest(ctx) {
         <V.Button
           size="sm"
           loading={rtBusy[0]}
-          restricted={ctx.readOnly}
-          restrictedReason={RO_REASON}
+          restricted={!canCheckRetests}
+          restrictedReason={
+            ctx.readOnly
+              ? RO_REASON
+              : "Only Administrators and Remediation Leads can check due retests."
+          }
           onClick={function () {
-            if (rtBusy[0] || ctx.readOnly) return;
+            if (rtBusy[0] || !canCheckRetests) return;
             rtBusy[1](true);
             APPROVALS.checkRetests()
               .then(function (r) {

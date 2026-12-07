@@ -98,10 +98,13 @@ export function WidgetBuilder(p) {
       });
     });
   }
-  var needsGroup =
-    NO_GROUP_CHARTS.indexOf(c.chart) < 0 &&
-    !(c.chart === "radar" && c.group === "posture");
+  var isPosture = c.chart === "radar" && c.group === "posture";
+  var needsGroup = NO_GROUP_CHARTS.indexOf(c.chart) < 0;
   var fixedGroup = c.chart === "histogram";
+  var groupOpts =
+    c.chart === "radar"
+      ? [["posture", "Risk posture (threat attributes)"]].concat(DIM_OPTS)
+      : DIM_OPTS;
   return (
     <V.Modal
       title={p.widget.title ? "Edit widget" : "Widget builder"}
@@ -158,17 +161,17 @@ export function WidgetBuilder(p) {
               value={
                 fixedGroup
                   ? "cvssBucket"
-                  : isValidDim(c.group)
+                  : isPosture || isValidDim(c.group)
                     ? c.group
                     : DIM_OPTS[0][0]
               }
-              options={DIM_OPTS}
+              options={groupOpts}
               onChange={function (v) {
                 setC("group", v);
               }}
             />
           ) : null}
-          {needsGroup || c.chart === "kpi" ? (
+          {(needsGroup && !isPosture) || c.chart === "kpi" ? (
             <Sel
               id="wb-measure"
               label="Measure"
@@ -207,7 +210,7 @@ export function WidgetBuilder(p) {
               />
             </div>
           ) : null}
-          {needsGroup || c.chart === "heatmap" ? (
+          {(needsGroup && !isPosture) || c.chart === "heatmap" ? (
             <Sel
               id="wb-top"
               label="Show top"
@@ -224,7 +227,7 @@ export function WidgetBuilder(p) {
               }}
             />
           ) : null}
-          {needsGroup ? (
+          {needsGroup && !isPosture ? (
             <Sel
               id="wb-sort"
               label="Sort"
@@ -239,7 +242,7 @@ export function WidgetBuilder(p) {
               }}
             />
           ) : null}
-          {needsGroup && (ORDERS[c.group] || TIME_DIMS[c.group]) ? (
+          {needsGroup && !isPosture && (ORDERS[c.group] || TIME_DIMS[c.group]) ? (
             <p className="up-help">
               {(DIM_LABEL[c.group] || "") + " keeps its natural order."}
             </p>
@@ -247,7 +250,13 @@ export function WidgetBuilder(p) {
         </div>
         <div className="wb-preview">
           <V.WidgetCard title={cur.title || autoTitle(c)} draggable={false}>
-            <WidgetBody cfg={c} rows={p.rows} hist={p.hist} dc={previewDc} />
+            <WidgetBody
+              widgetId="preview"
+              cfg={c}
+              rows={p.rows}
+              hist={p.hist}
+              dc={previewDc}
+            />
           </V.WidgetCard>
         </div>
       </div>

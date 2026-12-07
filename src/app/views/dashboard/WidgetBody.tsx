@@ -10,10 +10,11 @@ import {
   dimValue,
 } from "@/lib/dash";
 import { SEV } from "@/lib/data";
-import React from "react";
+import React, { useId } from "react";
 import * as V from "@/ui";
 
 export function WidgetBody(p) {
+  var uid = useId();
   var c = p.cfg || {},
     dc = p.dc,
     bi = dc.bi,
@@ -96,7 +97,8 @@ export function WidgetBody(p) {
           sla={ctx.sla}
           slaTier={ctx.slaTier}
           onSelect={function (s) {
-            dc.setCross("severity", SEV_LABEL[s]);
+            var lbl = SEV_LABEL[s];
+            dc.setCross("severity", f.cross.severity === lbl ? null : lbl);
           }}
         />
       );
@@ -186,38 +188,41 @@ export function WidgetBody(p) {
         </div>
       );
     case "scatter":
+      var scatterGroup = c.group || "host";
       var agS = aggregate(
         src,
         {
-          group: c.group || "host",
+          group: scatterGroup,
           measure: c.measure || "count",
           topN: c.topN || undefined,
           sort: c.sort || "desc",
         },
         bi,
       );
+      var scatterPoints: any[] = [];
+      src.forEach(function (x) {
+        var vals = [].concat(dimValue(x, scatterGroup, bi));
+        vals.forEach(function (cat) {
+          if (agS.labels.indexOf(cat) >= 0) {
+            scatterPoints.push({
+              category: cat,
+              cvss: x.cvss || 0,
+              severity: x.sev,
+              name: x.name,
+            });
+          }
+        });
+      });
       return (
-        <V.ScatterChart
-          categories={agS.labels}
-          selected={sel}
-          onSelect={onSel}
-          points={src
-            .filter(function (x) {
-              return (
-                agS.labels.indexOf(
-                  [].concat(dimValue(x, c.group || "host", bi))[0],
-                ) >= 0
-              );
-            })
-            .map(function (x) {
-              return {
-                category: [].concat(dimValue(x, c.group || "host", bi))[0],
-                cvss: x.cvss || 0,
-                severity: x.sev,
-                name: x.name,
-              };
-            })}
-        />
+        <div className={xf ? undefined : "vl-static"}>
+          <V.ScatterChart
+            static={!xf}
+            categories={agS.labels}
+            selected={sel}
+            onSelect={onSel}
+            points={scatterPoints}
+          />
+        </div>
       );
     case "radar":
       if (c.group === "posture") {
@@ -242,7 +247,10 @@ export function WidgetBody(p) {
             return x.batch === b.id;
           });
           return {
-            label: b.label,
+            label:
+              (bi && bi.batchLabel && bi.batchLabel[b.id]) ||
+              b.label ||
+              "Batch " + b.id,
             dashed: i < arr.length - 1,
             color: i < arr.length - 1 ? "var(--chart-6)" : "var(--chart-1)",
             values: keys.map(function (k) {
@@ -300,32 +308,118 @@ export function WidgetBody(p) {
       var agR = aggregate(src, c, bi);
       var mxR = Math.max.apply(null, [1].concat(agR.values));
       return (
-        <V.RadarChart
-          selected={sel}
-          onSelect={onSel}
-          axes={agR.labels.slice(0, 8)}
-          series={[
-            {
-              label: MEASURE_LABEL[c.measure || "count"],
-              values: agR.values.slice(0, 8),
-            },
-          ]}
-          max={Math.ceil(mxR)}
-        />
+        <div className={xf ? undefined : "vl-static"}>
+          <V.RadarChart
+            static={!xf}
+            selected={sel}
+            onSelect={onSel}
+            axes={agR.labels.slice(0, 8)}
+            series={[
+              {
+                label: MEASURE_LABEL[c.measure || "count"],
+                values: agR.values.slice(0, 8),
+              },
+            ]}
+            max={Math.ceil(mxR)}
+          />
+        </div>
       );
   }
   var a: any = aggregate(src, c, bi);
   if (c.chart === "donut")
     return (
-      <V.DonutChart
+      <div className={xf ? undefined : "vl-static"}>
+        <V.DonutChart
+          static={!xf}
+          selected={sel}
+          onSelect={onSel}
+          totalLabel={(MEASURE_LABEL[c.measure || "count"] || "").toLowerCase()}
+          total={
+            c.measure && c.measure !== "count"
+              ? computeMeasure(src, c.measure)
+              : undefined
+          }
+          data={a.labels.map(function (l, i) {
+            return {
+              label: l,
+              value: a.values[i],
+              severity: isSev ? String(l).toLowerCase() : undefined,
+              color: colorOf(l, i),
+            };
+          })}
+        />
+      </div>
+    );
+  if (c.chart === "treemap")
+    return (
+      <div className={xf ? undefined : "vl-static"}>
+        <V.Treemap
+          static={!xf}
+          selected={sel}
+          onSelect={onSel}
+          height={240}
+          data={a.labels.map(function (l, i) {
+            return {
+              label: l,
+              value: a.values[i],
+              severity: isSev ? String(l).toLowerCase() : undefined,
+            };
+          })}
+        />
+      </div>
+    );
+  if (c.chart === "line" || c.chart === "area")
+    return (
+      <div className={xf ? undefined : "vl-static"}>
+        <V.LineChart
+          id={"w-" + String(p.widgetId || uid).replace(/[^a-zA-Z0-9_-]/g, "")}
+          static={!xf}
+          area={c.chart === "area"}
+          selected={sel}
+          onSelect={onSel}
+          labels={a.labels}
+          series={
+            a.series || [
+              {
+                label: MEASURE_LABEL[c.measure || "count"],
+                values: a.values,
+              },
+            ]
+          }
+          height={200}
+        />
+      </div>
+    );
+  if (a.series)
+    return (
+      <div className={xf ? undefined : "vl-static"}>
+        {c.stack === "grouped" ? (
+          <GroupedBarChart
+            static={!xf}
+            labels={a.labels}
+            series={a.series}
+            selected={sel}
+            onSelect={onSel}
+          />
+        ) : (
+          <V.StackedBarChart
+            static={!xf}
+            labels={a.labels}
+            series={a.series}
+            selected={sel}
+            onSelect={onSel}
+            height={200}
+          />
+        )}
+      </div>
+    );
+  return (
+    <div className={xf ? undefined : "vl-static"}>
+      <V.BarChart
+        static={!xf}
         selected={sel}
         onSelect={onSel}
-        totalLabel={(MEASURE_LABEL[c.measure || "count"] || "").toLowerCase()}
-        total={
-          c.measure && c.measure !== "count"
-            ? computeMeasure(src, c.measure)
-            : undefined
-        }
+        height={190}
         data={a.labels.map(function (l, i) {
           return {
             label: l,
@@ -335,71 +429,6 @@ export function WidgetBody(p) {
           };
         })}
       />
-    );
-  if (c.chart === "treemap")
-    return (
-      <V.Treemap
-        selected={sel}
-        onSelect={onSel}
-        height={240}
-        data={a.labels.map(function (l, i) {
-          return {
-            label: l,
-            value: a.values[i],
-            severity: isSev ? String(l).toLowerCase() : undefined,
-          };
-        })}
-      />
-    );
-  if (c.chart === "line" || c.chart === "area")
-    return (
-      <V.LineChart
-        id={"w" + Math.random().toString(36).slice(2, 6)}
-        area={c.chart === "area"}
-        selected={sel}
-        onSelect={onSel}
-        labels={a.labels}
-        series={
-          a.series || [
-            {
-              label: MEASURE_LABEL[c.measure || "count"],
-              values: a.values,
-            },
-          ]
-        }
-        height={200}
-      />
-    );
-  if (a.series)
-    return c.stack === "grouped" ? (
-      <GroupedBarChart
-        labels={a.labels}
-        series={a.series}
-        selected={sel}
-        onSelect={onSel}
-      />
-    ) : (
-      <V.StackedBarChart
-        labels={a.labels}
-        series={a.series}
-        selected={sel}
-        onSelect={onSel}
-        height={200}
-      />
-    );
-  return (
-    <V.BarChart
-      selected={sel}
-      onSelect={onSel}
-      height={190}
-      data={a.labels.map(function (l, i) {
-        return {
-          label: l,
-          value: a.values[i],
-          severity: isSev ? String(l).toLowerCase() : undefined,
-          color: colorOf(l, i),
-        };
-      })}
-    />
+    </div>
   );
 }

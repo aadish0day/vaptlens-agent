@@ -3,8 +3,9 @@ import { PageHead } from "@/app/components/PageHead";
 import { openRow } from "@/app/components/utils";
 import { SEV_LABEL, count } from "@/app/lib/common";
 import { saveFile, toCsv } from "@/app/lib/export";
-import { EMPTY_FILTERS } from "@/app/lib/filters";
+import { EMPTY_FILTERS, batchLabelMap } from "@/app/lib/filters";
 import { Goals } from "@/app/views/metrics/Goals";
+import { goalStatus } from "@/app/views/metrics/goals";
 import { GroupedBarChart } from "@/lib/dash";
 import { SEV, days } from "@/lib/data";
 import { AS_OF, MTTR_TARGET, forecastOf, localDay, threatIndex } from "@/lib/engine";
@@ -71,74 +72,90 @@ export function Metrics(ctx) {
   });
   var funnel = funnelOf(ctx);
   var threat = threatIndex(ctx.active || []);
-  var csv = toCsv(
-    [
-      ["metric", "value"],
-      ["Threat index (0-100)", threat],
-      ["Open active findings", (ctx.active || []).length],
-      ["MTTR all (days)", m.mttrAll],
-      ["MTTR fix cycles", m.cycles],
-    ]
-      .concat(
-        SEV.map(function (s) {
-          return ["MTTR " + s + " (days)", m.mttr[s]];
-        }),
-      )
-      .concat([
-        ["SLA compliance incl. open breaches (%)", m.slaCompliance],
-        ["SLA compliance on closed only (%)", m.slaClosedCompliance],
-        ["Open past SLA", m.openBreached],
-        ["Recurrence rate (%)", m.recurrence],
-        ["Reopened findings", m.reopened],
-        ["Regressions", regressionsCount],
-        ["Scan coverage (%)", m.coverage],
-        ["Hosts in latest scan", m.hostsLatest],
-        ["Known hosts (180d)", m.hostsKnown],
-        ["Coverage gaps (stale hosts)", m.stale.length],
-        ["Risk acceptance rate (%)", m.acceptanceRate],
-        ["Accepted risks", m.accepted],
-        ["False positives", m.fp],
-        ["Exceptions expiring (14d)", expiring.length],
-        ["KEV past due", m.kevOverdue],
-        ["Open findings", m.open],
-        ["Closed (verified)", m.closed],
-        ["Remediated, pending verification", m.manualPending],
-        ["Open CVSS sum", m.cvssSum],
-      ])
-      .concat(
-        fc
-          ? [
-              ["Forecast net per scan", fc.net],
-              ["Forecast inflow per scan", fc.inflow],
-              ["Forecast outflow per scan", fc.outflow],
-              ["Forecast clear in (scans)", fc.clearIn],
-            ]
-          : [],
-      )
-      .concat(
-        m.buckets.map(function (b) {
-          return [
-            "Open backlog age " + b.label,
-            b.values.reduce(function (a, v) {
-              return a + (v || 0);
-            }, 0),
-          ];
-        }),
-      )
-      .concat(
-        funnel.map(function (st) {
-          return ["Funnel: " + st.label, st.value];
-        }),
-      )
-      .concat(
-        m.flow.map(function (f) {
-          return [
-            "Scan " + f.label + " open/new/fixed/reopened",
-            [f.open, f.added, f.fixed, f.reopened].join("/"),
-          ];
-        }),
-      ),
-  );
+  var labelsById = batchLabelMap(ctx.batches || []);
+  var flowLabels = (m.flow || []).map(function (f, i) {
+    var b = ctx.batches && ctx.batches[i];
+    return (b && labelsById[b.id]) || f.label;
+  });
+  function buildCsv() {
+    return toCsv(
+      [
+        ["metric", "value"],
+        ["Threat index (0-100)", threat],
+        ["Open active findings", (ctx.active || []).length],
+        ["MTTR all (days)", m.mttrAll],
+        ["MTTR fix cycles", m.cycles],
+      ]
+        .concat(
+          SEV.map(function (s) {
+            return ["MTTR " + s + " (days)", m.mttr[s]];
+          }),
+        )
+        .concat([
+          ["SLA compliance incl. open breaches (%)", m.slaCompliance],
+          ["SLA compliance on closed only (%)", m.slaClosedCompliance],
+          ["Open past SLA", m.openBreached],
+          ["Recurrence rate (%)", m.recurrence],
+          ["Reopened findings", m.reopened],
+          ["Regressions", regressionsCount],
+          ["Scan coverage (%)", m.coverage],
+          ["Hosts in latest scan", m.hostsLatest],
+          ["Known hosts (180d)", m.hostsKnown],
+          ["Coverage gaps (stale hosts)", m.stale.length],
+          ["Risk acceptance rate (%)", m.acceptanceRate],
+          ["Accepted risks", m.accepted],
+          ["False positives", m.fp],
+          ["Exceptions expiring (14d)", expiring.length],
+          ["KEV past due", m.kevOverdue],
+          ["Open findings", m.open],
+          ["Closed (verified)", m.closed],
+          ["Remediated, pending verification", m.manualPending],
+          ["Open CVSS sum", m.cvssSum],
+        ])
+        .concat(
+          fc
+            ? [
+                ["Forecast net per scan", fc.net],
+                ["Forecast inflow per scan", fc.inflow],
+                ["Forecast outflow per scan", fc.outflow],
+                ["Forecast clear in (scans)", fc.clearIn],
+              ]
+            : [],
+        )
+        .concat(
+          m.buckets.map(function (b) {
+            return [
+              "Open backlog age " + b.label,
+              b.values.reduce(function (a, v) {
+                return a + (v || 0);
+              }, 0),
+            ];
+          }),
+        )
+        .concat(
+          funnel.map(function (st) {
+            return ["Funnel: " + st.label, st.value];
+          }),
+        )
+        .concat(
+          (ctx.goals || []).map(function (gl) {
+            var gs = goalStatus(gl, ctx);
+            return [
+              "Goal: " + gl.name + " (" + gs.status + ")",
+              (gs.value == null ? "—" : gs.value) + " / " + gl.target,
+            ];
+          }),
+        )
+        .concat(
+          m.flow.map(function (f, i) {
+            return [
+              "Scan " + flowLabels[i] + " open/new/fixed/reopened",
+              [f.open, f.added, f.fixed, f.reopened].join("/"),
+            ];
+          }),
+        ),
+    );
+  }
   return (
     <div className="page">
       <PageHead
@@ -158,7 +175,7 @@ export function Metrics(ctx) {
             key="c"
             icon="download"
             onClick={function () {
-              saveFile(ctx, "vaptlens-kpis-" + localDay() + ".csv", csv);
+              saveFile(ctx, "vaptlens-kpis-" + localDay() + ".csv", buildCsv());
             }}
           >
             KPIs as CSV
@@ -517,11 +534,7 @@ export function Metrics(ctx) {
           <V.LineChart
             id="burn"
             static={true}
-            labels={m.flow
-              .map(function (f) {
-                return f.label;
-              })
-              .concat(fc ? ["+1", "+2", "+3"] : [])}
+            labels={flowLabels.concat(fc ? ["+1", "+2", "+3"] : [])}
             series={(
               [
                 {
@@ -572,9 +585,8 @@ export function Metrics(ctx) {
         >
           <div className="vl-static">
             <GroupedBarChart
-              labels={m.flow.map(function (f) {
-                return f.label;
-              })}
+              static={true}
+              labels={flowLabels}
               series={[
                 {
                   label: "New",
@@ -711,7 +723,12 @@ export function funnelOf(ctx) {
     {
       label: "Ticketed",
       value: n(function (g0, f) {
-        return !!g0.ticket || !!g0.fixed || f.state === "fixed";
+        return (
+          !!g0.ticket ||
+          !!g0.fixed ||
+          g0.status === "Remediated" ||
+          f.state === "fixed"
+        );
       }),
       color: "var(--chart-3)",
     },

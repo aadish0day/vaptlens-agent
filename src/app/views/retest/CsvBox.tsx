@@ -1,5 +1,5 @@
 import { saveFile } from "@/app/lib/export";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as V from "@/ui";
 
 export function CsvBox(p) {
@@ -7,8 +7,13 @@ export function CsvBox(p) {
     String(p.name || "vaptlens-export.csv").trim() || "vaptlens-export.csv";
   var fileName = /\.csv$/i.test(rawName) ? rawName : rawName + ".csv";
   var csvText = String(p.csv || "");
-  var lines = csvText ? csvText.trimEnd().split(/\r?\n/) : [];
-  var rowCount = Math.max(0, lines.length - 1);
+  var rowCount = useMemo(
+    function () {
+      var lines = csvText ? csvText.trimEnd().split(/\r?\n/) : [];
+      return Math.max(0, lines.length - 1);
+    },
+    [csvText],
+  );
   var toast = typeof p.toast === "function" ? p.toast : function () {};
 
   var saving = useState(false);

@@ -237,7 +237,7 @@ export function Dashboard(ctx) {
       />,
     );
   function clear() {
-    setF(EMPTY_FILTERS);
+    setF(Object.assign({}, EMPTY_FILTERS, { cross: {} }));
   }
   var breach = ctx.active
     .filter(function (x) {
@@ -921,6 +921,7 @@ export function Dashboard(ctx) {
                   ]}
                 >
                   <WidgetBody
+                    widgetId={w.i}
                     cfg={w.cfg}
                     rows={rows}
                     hist={hist}
@@ -1012,7 +1013,8 @@ export function Dashboard(ctx) {
                       h: t.h,
                     });
                     setGallery(false);
-                    (setTimeout(function () {
+                    setGallery(false);
+                    setTimeout(function () {
                       var els = document.querySelectorAll(
                         ".dash-grid .react-grid-item",
                       );
@@ -1022,11 +1024,11 @@ export function Dashboard(ctx) {
                           behavior: "smooth",
                           block: "center",
                         });
-                    }, 200),
-                      ctx.toast({
-                        title: t.title + " added",
-                        message: "Scrolled to it at the end of the canvas.",
-                      }));
+                    }, 200);
+                    ctx.toast({
+                      title: t.title + " added",
+                      message: "Scrolled to it at the end of the canvas.",
+                    });
                   }}
                 />
               );

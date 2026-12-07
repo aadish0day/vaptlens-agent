@@ -7,11 +7,26 @@ export function SlaMatrix(p) {
   var base = p.base,
     tier = p.tier,
     draft = useState<Record<string, string>>({}),
-    lastEmitted = useRef(null);
+    lastEmitted = useRef(null),
+    prevBase = useRef(base);
   useEffect(
     function () {
+      var prev = prevBase.current;
+      prevBase.current = base;
       if (base !== lastEmitted.current) {
-        draft[1]({});
+        draft[1](function (d) {
+          var next = Object.assign({}, d);
+          var changed = false;
+          SEV.forEach(function (s2) {
+            if (!prev || base[s2] !== prev[s2]) {
+              if (next[s2] !== undefined) {
+                delete next[s2];
+                changed = true;
+              }
+            }
+          });
+          return changed ? next : d;
+        });
       }
       lastEmitted.current = null;
     },

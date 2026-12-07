@@ -340,6 +340,7 @@ export function aggregate(rows, cfg, ctx) {
 export function GroupedBarChart(props) {
   var labels = props.labels || [],
     series = props.series || [];
+  var interactive = !props.static && !!props.onSelect;
   var W = 480,
     H = 200,
     padL = 32,
@@ -387,15 +388,32 @@ export function GroupedBarChart(props) {
             sel = props.selected;
           return (
             <g
-              key={l}
+              key={l + "-" + i}
               className={
                 "vl-bar" +
                 (sel != null && sel !== l ? " is-dim" : "") +
                 (sel === l ? " is-sel" : "")
               }
-              onClick={function () {
-                if (props.onSelect) props.onSelect(sel === l ? null : l);
-              }}
+              role={interactive ? "button" : undefined}
+              tabIndex={interactive ? 0 : undefined}
+              aria-pressed={interactive ? sel === l : undefined}
+              onClick={
+                interactive
+                  ? function () {
+                      props.onSelect(sel === l ? null : l);
+                    }
+                  : undefined
+              }
+              onKeyDown={
+                interactive
+                  ? function (e) {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        props.onSelect(sel === l ? null : l);
+                      }
+                    }
+                  : undefined
+              }
             >
               {series.map(function (s, k) {
                 var v = s.values[i] || 0,

@@ -21,7 +21,7 @@ export function goalValue(g, ctx) {
       if (f.kev && !x.kev) return false;
       if (f.bu && x.bu !== f.bu) return false;
       if (f.tier && x.tier !== +f.tier) return false;
-      if (f.ssvc && x.ssvc.decision !== f.ssvc) return false;
+      if (f.ssvc && (!x.ssvc || x.ssvc.decision !== f.ssvc)) return false;
       if (f.path && !x.onPath) return false;
       return g.metric === "breached" ? x.breached : true;
     });
