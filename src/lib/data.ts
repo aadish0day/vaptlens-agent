@@ -310,6 +310,10 @@ export function subnetOf(host) {
 
   var low = h.toLowerCase();
 
+  /* IPv4 CIDR (e.g. 10.0.1.5/24) */
+  var cidr4 = /^(\d+\.\d+\.\d+)\.\d+\/\d+$/.exec(low);
+  if (cidr4) return cidr4[1] + ".0/24";
+
   /* Container digests & dependency lockfiles */
   if (/^sha(256|512):/i.test(low) || /\.(json|lock|txt)$/i.test(low)) {
     return "Containers / Packages";
@@ -351,6 +355,7 @@ export function subnetOf(host) {
 
   /* Domain / zone suffix (e.g. web01.corp.local -> *.corp.local) */
   var labels = bare.split(".").filter(Boolean);
+  if (labels.length === 1) return "Local / Hostnames";
   if (labels.length === 2) {
     var tld = labels[1];
     if (/^(local|internal|corp|lan|intranet|localdomain|home|arpa)$/.test(tld)) {

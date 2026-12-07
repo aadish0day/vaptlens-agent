@@ -8,8 +8,9 @@ export function HostAliases(q) {
   var p = q.p,
     v = useState(""),
     cf = useState(null),
+    hostLow = String(p.host || "").toLowerCase(),
     mine = Object.keys(p.aliases || {}).filter(function (a) {
-      return canonHost(a, p.aliases) === p.host;
+      return canonHost(a, p.aliases) === hostLow;
     });
   /* merging hosts can't be undone: administrators only, after a preview of what moves */
   function add(e) {
@@ -26,7 +27,7 @@ export function HostAliases(q) {
       cf[1](null);
       return;
     }
-    if (aliases[a] === host) {
+    if (String(aliases[a] || "").toLowerCase() === host) {
       p.toast({
         title: a + " is already an alias for " + p.host,
       });
@@ -78,12 +79,15 @@ export function HostAliases(q) {
       cf[1](null);
       return;
     }
-    var other = aliases[a] && aliases[a] !== host ? aliases[a] : null;
+    var other =
+      aliases[a] && String(aliases[a]).toLowerCase() !== host
+        ? aliases[a]
+        : null;
     if (!cf[0] || cf[0].a !== a) {
       var rows0 = uniq(
         p.data
           .filter(function (x) {
-            return x.host === a;
+            return String(x.host || "").toLowerCase() === a;
           })
           .map(function (x) {
             return x.key;

@@ -35,7 +35,10 @@ export function TopFixes(p) {
             x.sample.slice(0, 50) +
             (sorted.length > 1 ? " (" + sorted.length + ")" : ""),
           owner: ctx.g(lead).team,
-          due: addDays(localDay(), SLA_DAYS[lead.sev] || 30),
+          due: addDays(
+            localDay(),
+            (ctx.sla && ctx.sla[lead.sev]) || SLA_DAYS[lead.sev] || 30,
+          ),
           keys: keys,
           createdAt: nowIso(),
           createdBy: ctx.me.username,
@@ -122,10 +125,14 @@ export function TopFixes(p) {
                   return f.key;
                 }),
                 inCamp = activeCampaignFor(ctx, keys),
+                dl =
+                  lead.daysLeft != null
+                    ? lead.daysLeft
+                    : (ctx.sla && ctx.sla[lead.sev]) || SLA_DAYS[lead.sev] || 30,
                 slaTxt =
-                  lead.daysLeft < 0
-                    ? "SLA breached " + Math.abs(lead.daysLeft) + "d ago"
-                    : "SLA " + lead.daysLeft + "d left";
+                  dl < 0
+                    ? "SLA breached " + Math.abs(dl) + "d ago"
+                    : "SLA " + dl + "d left";
               return (
                 <tr key={x.key}>
                   <td className="vl-mono">{i + 1}</td>

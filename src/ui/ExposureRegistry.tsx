@@ -1,19 +1,11 @@
 import React from "react";
-import { EmptyState } from "@/ui/EmptyState";
 import { SeverityBadge } from "@/ui/SeverityBadge";
 import { ThreatTag } from "@/ui/ThreatTag";
 
 /* ---------- ExposureRegistry ---------- */
 export function ExposureRegistry(props) {
   var items = props.items || [];
-  if (!items.length) {
-    return (
-      <EmptyState
-        title={props.emptyTitle || "No EOL or zero-day exposures."}
-        hint={props.emptyHint}
-      />
-    );
-  }
+  if (!items.length) return null;
   return (
     <div className="vl-reg">
       {items.map(function (it, i) {

@@ -101,39 +101,68 @@ export function Assets(ctx) {
       });
       if (x.sev === "critical") zdBy[k].crit++;
     });
-  Object.keys(zdBy).forEach(function (k) {
-    var z = zdBy[k],
-      cves = uniq(z.cves);
-    reg.push({
-      kind: "zeroday",
-      name: z.name,
-      detail: cves.join(", ") || "No CVE yet",
-      hosts: uniq(z.hosts).length,
-      criticals: z.crit,
+  Object.keys(zdBy)
+    .map(function (k) {
+      var z = zdBy[k],
+        cves = uniq(z.cves);
+      return {
+        kind: "zeroday",
+        name: z.name,
+        detail: cves.join(", ") || "No CVE yet",
+        hosts: uniq(z.hosts).length,
+        criticals: z.crit,
+      };
+    })
+    .sort(function (a, b) {
+      return (
+        b.hosts - a.hosts ||
+        b.criticals - a.criticals ||
+        a.name.localeCompare(b.name)
+      );
+    })
+    .forEach(function (item) {
+      reg.push(item);
     });
-  });
   var eolBy = {};
   ctx.active
     .filter(function (x) {
       return x.eol;
     })
     .forEach(function (x) {
-      var n = x.name.replace(/ \(EOL\)| End-of-Life|Outdated /g, "").trim();
-      (eolBy[n] = eolBy[n] || {
-        hosts: [],
-        crit: 0,
-      }).hosts.push(x.host);
-      if (x.sev === "critical") eolBy[n].crit++;
+      var raw = String(x.name || "").trim();
+      var n =
+        raw.replace(/ \(EOL\)| End-of-Life|Outdated /gi, "").trim() || raw;
+      var k = n.toLowerCase();
+      if (!eolBy[k]) {
+        eolBy[k] = {
+          name: n,
+          hosts: [],
+          crit: 0,
+        };
+      }
+      eolBy[k].hosts.push(x.host);
+      if (x.sev === "critical") eolBy[k].crit++;
     });
-  Object.keys(eolBy).forEach(function (n) {
-    reg.push({
-      kind: "eol",
-      name: n,
-      detail: "End of life",
-      hosts: uniq(eolBy[n].hosts).length,
-      criticals: eolBy[n].crit,
+  Object.keys(eolBy)
+    .map(function (k) {
+      return {
+        kind: "eol",
+        name: eolBy[k].name,
+        detail: "End of life",
+        hosts: uniq(eolBy[k].hosts).length,
+        criticals: eolBy[k].crit,
+      };
+    })
+    .sort(function (a, b) {
+      return (
+        b.hosts - a.hosts ||
+        b.criticals - a.criticals ||
+        a.name.localeCompare(b.name)
+      );
+    })
+    .forEach(function (item) {
+      reg.push(item);
     });
-  });
   return (
     <div className="page">
       <PageHead
@@ -152,7 +181,10 @@ export function Assets(ctx) {
             label="Business unit"
             options={["All"].concat(busAll)}
             value={bf[0]}
-            onChange={bf[1]}
+            onChange={function (v) {
+              bf[1](v);
+              lim[1](200);
+            }}
           />,
           <V.DropdownMenu
             key="c"
@@ -200,6 +232,15 @@ export function Assets(ctx) {
           if (!f0) return;
           readFileText(f0)
             .then(function (t) {
+              if (!String(t || "").trim()) {
+                ctx.toast({
+                  title: "Empty CSV file",
+                  message:
+                    "Check that the file has a host column and at least one valid row.",
+                  tone: "info",
+                });
+                return;
+              }
               var got = parseAssetCsv(t, ctx),
                 n = Object.assign({}, ctx.assets),
                 k = Object.keys(got);
@@ -250,6 +291,7 @@ export function Assets(ctx) {
                 className={"bu-card" + (bf[0] === b.bu ? " is-on" : "")}
                 onClick={function () {
                   bf[1](bf[0] === b.bu ? "All" : b.bu);
+                  lim[1](200);
                 }}
               >
                 <span className="bu-name">{b.bu}</span>
@@ -385,27 +427,31 @@ export function Assets(ctx) {
         </V.WidgetCard>
         <div className="stack">
           <V.WidgetCard title="Host risk leaderboard" draggable={false}>
-            <div className="stack">
-              {hp.slice(0, 8).map(function (x) {
-                return (
-                  <button
-                    key={x.host}
-                    type="button"
-                    className="meter-btn"
-                    onClick={function () {
-                      ctx.openHost(x.host);
-                    }}
-                  >
-                    <V.RiskMeter
-                      host={x.host}
-                      score={x.score}
-                      max={max}
-                      criticals={x.counts.critical}
-                    />
-                  </button>
-                );
-              })}
-            </div>
+            {hp.length ? (
+              <div className="stack">
+                {hp.slice(0, 8).map(function (x) {
+                  return (
+                    <button
+                      key={x.host}
+                      type="button"
+                      className="meter-btn"
+                      onClick={function () {
+                        ctx.openHost(x.host);
+                      }}
+                    >
+                      <V.RiskMeter
+                        host={x.host}
+                        score={x.score}
+                        max={max}
+                        criticals={x.counts.critical}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <V.EmptyState title="No hosts to rank." />
+            )}
           </V.WidgetCard>
           <V.WidgetCard title="Tier mix" draggable={false}>
             <div className="tier-mix">
@@ -425,16 +471,14 @@ export function Assets(ctx) {
           </V.WidgetCard>
         </div>
       </section>
-      <V.WidgetCard
-        title={"Exposure registry · EOL & Zero-day"}
-        draggable={false}
-      >
-        <V.ExposureRegistry
-          items={reg}
-          emptyTitle="No EOL or zero-day exposures in active findings."
-          emptyHint="Zero-day vulnerabilities and end-of-life software detected across active assets appear here."
-        />
-      </V.WidgetCard>
+      {reg.length ? (
+        <V.WidgetCard
+          title={"Exposure registry · EOL & Zero-day"}
+          draggable={false}
+        >
+          <V.ExposureRegistry items={reg} />
+        </V.WidgetCard>
+      ) : null}
     </div>
   );
 }

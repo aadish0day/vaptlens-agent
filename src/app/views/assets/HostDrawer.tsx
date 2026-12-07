@@ -39,6 +39,8 @@ export function HostDrawer(p) {
     p.data.some(function (x) {
       return x.host === p.host;
     }) ||
+    !!(p.assets && p.assets[p.host]) ||
+    !!(p.eng && p.eng.hosts && p.eng.hosts[p.host]) ||
     p.batches.some(function (b) {
       return p.eng && p.eng.scope && p.eng.scope[b.id] && p.eng.scope[b.id][p.host];
     });
@@ -137,51 +139,58 @@ export function HostDrawer(p) {
           onChange={tb[1]}
         />
         {tb[0] === "Findings" ? (
-          <div className="drawer-list">
-            {r.length > 200 ? (
-              <p className="up-help">
-                {"The 200 riskiest of " +
-                  r.length +
-                  " — use “Filter dashboard to host” for all."}
-              </p>
-            ) : null}
-            {r
-              .sort(function (a, b) {
-                return b.risk - a.risk;
-              })
-              .slice(0, 200)
-              .map(function (x) {
-                return (
-                  <div
-                    {...Object.assign(
-                      {
-                        key: x.id,
-                      },
-                      openRow(p, x.key, "drawer-item"),
-                    )}
-                  >
-                    <V.SeverityBadge severity={x.sev} />
-                    <div className="drawer-item-main">
-                      <span className="drawer-item-t">{x.name}</span>
-                      <span className="drawer-item-m">
-                        {(x.port ? ":" + x.port + " · " : "") +
-                          "CVSS " +
-                          cvssTxt(x) +
-                          " · risk " +
-                          x.risk}
-                      </span>
+          r.length ? (
+            <div className="drawer-list">
+              {r.length > 200 ? (
+                <p className="up-help">
+                  {"The 200 riskiest of " +
+                    r.length +
+                    " — use “Filter dashboard to host” for all."}
+                </p>
+              ) : null}
+              {r
+                .sort(function (a, b) {
+                  return b.risk - a.risk;
+                })
+                .slice(0, 200)
+                .map(function (x) {
+                  return (
+                    <div
+                      {...Object.assign(
+                        {
+                          key: x.id,
+                        },
+                        openRow(p, x.key, "drawer-item"),
+                      )}
+                    >
+                      <V.SeverityBadge severity={x.sev} />
+                      <div className="drawer-item-main">
+                        <span className="drawer-item-t">{x.name}</span>
+                        <span className="drawer-item-m">
+                          {(x.port ? ":" + x.port + " · " : "") +
+                            "CVSS " +
+                            cvssTxt(x) +
+                            " · risk " +
+                            x.risk}
+                        </span>
+                      </div>
+                      <div className="row-wrap">
+                        {tagsOf(x)
+                          .slice(0, 2)
+                          .map(function (t) {
+                            return <V.ThreatTag key={t} kind={t} />;
+                          })}
+                      </div>
                     </div>
-                    <div className="row-wrap">
-                      {tagsOf(x)
-                        .slice(0, 2)
-                        .map(function (t) {
-                          return <V.ThreatTag key={t} kind={t} />;
-                        })}
-                    </div>
-                  </div>
-                );
-              })}
-          </div>
+                  );
+                })}
+            </div>
+          ) : (
+            <V.EmptyState
+              title="No active findings on this host."
+              hint="Closed, accepted, or false-positive findings are excluded from active risk."
+            />
+          )
         ) : (
           <div className="stack">
             <dl className="profile">
@@ -338,9 +347,9 @@ export function HostDrawer(p) {
                 />
                 <datalist id="bu-list">
                   {uniq(
-                    Object.keys(p.assets)
+                    Object.keys(p.assets || {})
                       .map(function (hh) {
-                        return p.assets[hh].bu;
+                        return p.assets[hh] && p.assets[hh].bu;
                       })
                       .filter(Boolean),
                   ).map(function (b) {

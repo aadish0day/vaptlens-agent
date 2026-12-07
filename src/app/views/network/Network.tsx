@@ -3,7 +3,7 @@ import { openRow } from "@/app/components/utils";
 import { hostProfiles } from "@/app/views/assets/utils";
 import { subnetOf } from "@/lib/data";
 import { assetBand } from "@/lib/engine";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import * as V from "@/ui";
 
 var FINDINGS_CAP = 8;
@@ -92,6 +92,20 @@ export function Network(ctx) {
 
   var hpFiltered = filterHp(subActive, portActive);
 
+  useEffect(
+    function () {
+      if (
+        sel[0] &&
+        !hpFiltered.some(function (x) {
+          return x.host === sel[0];
+        })
+      ) {
+        sel[1](hpFiltered.length ? hpFiltered[0].host : null);
+      }
+    },
+    [hpFiltered, sel[0]],
+  );
+
   function syncSelection(nextList) {
     if (!sel[0]) return;
     if (
@@ -123,11 +137,9 @@ export function Network(ctx) {
   var hp = hpFiltered.length > 400 ? hpFiltered.slice(0, 400) : hpFiltered;
   if (
     sel[0] &&
-    hp.indexOf(
-      hpFiltered.find(function (x) {
-        return x.host === sel[0];
-      }),
-    ) < 0
+    !hp.some(function (x) {
+      return x.host === sel[0];
+    })
   ) {
     var sx = hpFiltered.find(function (x) {
       return x.host === sel[0];
@@ -251,7 +263,7 @@ export function Network(ctx) {
         <V.WidgetCard title="Subnet topology" draggable={false}>
           {hp.length ? (
             <V.TopologyMap
-              selected={sel[0]}
+              selected={prof ? prof.host : null}
               onSelect={function (ip) {
                 sel[1](ip);
               }}
@@ -364,7 +376,13 @@ export function Network(ctx) {
               </V.Button>
             </div>
           ) : (
-            <V.EmptyState title="Select a host on the map." />
+            <V.EmptyState
+              title={
+                hp.length
+                  ? "Select a host on the map."
+                  : "No hosts match the selected filters."
+              }
+            />
           )}
         </V.WidgetCard>
       </section>

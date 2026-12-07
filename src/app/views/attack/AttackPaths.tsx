@@ -38,7 +38,8 @@ export function AttackPaths(ctx) {
   var col = {};
   g.paths.forEach(function (p) {
     p.hosts.forEach(function (hh, i) {
-      var c = i === 0 ? 1 : ctx.attack.hosts[hh].tier === 1 ? 3 : 2;
+      var hInfo = ctx.attack.hosts[hh];
+      var c = i === 0 ? 1 : hInfo && hInfo.tier === 1 ? 3 : 2;
       col[hh] = Math.max(col[hh] || 0, c);
     });
   });
@@ -325,7 +326,7 @@ export function AttackPaths(ctx) {
                 {Object.keys(col).map(function (hh) {
                   var P0 = pos[hh],
                     n = ctx.attack.hosts[hh],
-                    jew = n.tier === 1,
+                    jew = !!(n && n.tier === 1),
                     reach = g.reached.indexOf(hh) >= 0,
                     roleLabel = jew
                       ? reach
@@ -496,7 +497,8 @@ export function AttackPaths(ctx) {
                               <span
                                 className={
                                   "ap-hop" +
-                                  (ctx.attack.hosts[s.host].tier === 1
+                                  (ctx.attack.hosts[s.host] &&
+                                  ctx.attack.hosts[s.host].tier === 1
                                     ? " is-jewel"
                                     : "")
                                 }
