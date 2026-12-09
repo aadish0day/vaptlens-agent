@@ -247,7 +247,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #ffffff;
 }
-:root[data-vt="dark"] {
+:root[data-vt="dark"],
+:root[data-theme="dark"] {
   color-scheme: dark;
   --canvas: #0a0b0d;
   --surface-100: #111317;
@@ -330,7 +331,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="light"] {
+:root[data-vt="light"],
+:root[data-theme="light"] {
   color-scheme: light;
   --canvas: #f3f4f6;
   --surface-100: #ffffff;
@@ -412,7 +414,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #ffffff;
 }
-:root[data-vt="cvd"] {
+:root[data-vt="cvd"],
+:root[data-theme="cvd"] {
   color-scheme: dark;
   --canvas: #0a0b0d;
   --surface-100: #111317;
@@ -495,7 +498,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="hc"] {
+:root[data-vt="hc"],
+:root[data-theme="hc"] {
   color-scheme: dark;
   --canvas: #000000;
   --surface-100: #0a0a0a;
@@ -570,7 +574,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="midnight"] {
+:root[data-vt="midnight"],
+:root[data-theme="midnight"] {
   color-scheme: dark;
   --canvas: #0a0f1e;
   --surface-100: #0f1629;
@@ -653,7 +658,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="matrix"] {
+:root[data-vt="matrix"],
+:root[data-theme="matrix"] {
   color-scheme: dark;
   --canvas: #050907;
   --surface-100: #0a110d;
@@ -736,7 +742,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="neon"] {
+:root[data-vt="neon"],
+:root[data-theme="neon"] {
   color-scheme: dark;
   --canvas: #0a0a10;
   --surface-100: #111118;
@@ -819,7 +826,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="teal"] {
+:root[data-vt="teal"],
+:root[data-theme="teal"] {
   color-scheme: dark;
   --canvas: #0f171e;
   --surface-100: #141f28;
@@ -902,7 +910,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="paper"] {
+:root[data-vt="paper"],
+:root[data-theme="paper"] {
   color-scheme: light;
   --canvas: #f4efe4;
   --surface-100: #fffcf5;
@@ -984,7 +993,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #ffffff;
 }
-:root[data-vt="enterprise"] {
+:root[data-vt="enterprise"],
+:root[data-theme="enterprise"] {
   color-scheme: light;
   --canvas: #eef2f7;
   --surface-100: #ffffff;
@@ -1066,7 +1076,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #ffffff;
 }
-:root[data-vt="dramatic"] {
+:root[data-vt="dramatic"],
+:root[data-theme="dramatic"] {
   color-scheme: dark;
   --canvas: #09090b;
   --surface-100: #111113;
@@ -1149,7 +1160,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="graphite"] {
+:root[data-vt="graphite"],
+:root[data-theme="graphite"] {
   color-scheme: dark;
   --canvas: #111111;
   --surface-100: #181818;
@@ -1232,7 +1244,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="arcade"] {
+:root[data-vt="arcade"],
+:root[data-theme="arcade"] {
   color-scheme: dark;
   --canvas: #0c0a24;
   --surface-100: #131033;
@@ -1315,7 +1328,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #1a0409;
 }
-:root[data-vt="terracotta"] {
+:root[data-vt="terracotta"],
+:root[data-theme="terracotta"] {
   color-scheme: light;
   --canvas: #f6efe6;
   --surface-100: #fffaf4;
@@ -1397,7 +1411,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #ffffff;
 }
-:root[data-vt="stitch"] {
+:root[data-vt="stitch"],
+:root[data-theme="stitch"] {
   color-scheme: light;
   --canvas: #edeade;
   --surface-100: #fbfaf4;
@@ -1479,7 +1494,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #ffffff;
 }
-:root[data-vt="material"] {
+:root[data-vt="material"],
+:root[data-theme="material"] {
   color-scheme: light;
   --canvas: #f7f2fa;
   --surface-100: #fffbff;
@@ -1561,7 +1577,8 @@
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #ffffff;
 }
-:root[data-vt="vintage"] {
+:root[data-vt="vintage"],
+:root[data-theme="vintage"] {
   color-scheme: light;
   --canvas: #c3c3c3;
   --surface-100: #e4e4e4;

@@ -21,7 +21,7 @@ VAPTLens is a zero-trust, client-side vulnerability analytics workbench. The int
 
 ## Themes
 
-- Set `data-theme` on `<html>`: `dark` (default), `light`, `cvd` (colour-blind safe), `hc` (high contrast), or one of the thirteen palette themes below. Persist the choice as `vaptlens-theme`.
+- Set `data-vt` on `<html>` (omit it to follow the system light or dark setting): `dark` (default), `light`, `cvd` (colour-blind safe), `hc` (high contrast), or one of the thirteen palette themes below. Persist the choice as `vaptlens-theme`.
 - **Palette themes** inherit every token from a base (`dark` or `light`) and restyle only the neutrals, the chrome `signal`, the heat ramp and a few chart colours. The severity ramp stays the base's, so risk reads the same everywhere:
   - `midnight` (dark): deep navy grounds, periwinkle signal `#8fb0ff`.
   - `matrix` (dark): phosphor-green on near-black, signal `#39e08f`.
