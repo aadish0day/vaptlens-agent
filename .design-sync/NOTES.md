@@ -14,6 +14,10 @@
 - Popover is shown open via its controlled `open` prop; card is `single`.
 - Tooltip opens only on hover/focus. The preview uses `autoFocus` on the trigger, and since only one element can hold focus, the card is `single` with `primaryStory: Top`.
 
+- **Sync target moved (2026-12-09):** claude.ai/design project `d5d4ec8b-…` moved to a Claude Design System artifact; `.design-sync/artifact.json` names it. Syncs now publish there (`artifact-publish.mjs`), not to the old project.
+- **`motion/react` entrances vs capture:** Toast, Skeleton (rows), Modal, Popover, Tooltip and VulnTable's expanded row animate in with `motion` springs. `package-capture.mjs` freezes the page clock, so those surfaces stay at `opacity: 0` in the per-story sheets (blank/partial cells). The validate render check (real clock) shows them complete. Grade those cells from `ds-bundle/_screenshots/<group>__<Name>.png`, not the review sheet. `useReduced()` reads only the OS media query, so a preview can't switch the motion off.
+- Tooltip preview: trigger needs ~112px left padding, or the centered `Top` tooltip clips at the card's left edge.
+
 ## Preview scope (sync 2026-10-06, second run: +28 extended components, all authored)
 
 - Extended, authored + graded good (28): Accordion, ActivityTimeline, Avatar, AvatarGroup, Breadcrumbs, CalendarHeatmap, CopyButton, CountBadge, DateRangePicker, DiffView, FunnelChart, Gauge, JsonViewer, Kbd, KeyValueList, Pagination, Popover, ProgressBar, QueryBuilder, RadioGroup, Select, Slider, Spinner, StatusIndicator, TagInput, Textarea, TruncatedText, Wizard.
@@ -23,11 +27,12 @@
 ## Known render warns
 
 - none outstanding (Icon `[GRID_OVERFLOW]` resolved with `cardMode: column`).
+- Layout `[THEME_SKIPPED]` for every `:root[data-vt=…]` rule: the artifact's token pages read only `[data-theme]`/`.id` rules, so the 17 `data-vt` themes don't show as themes there. Previews and designs still apply them. Left as is (source CSS unchanged).
 
 ## Re-sync risks
 
 - `cfg.dtsPropsFor` / `.design-sync/docs/*.md` for the extended components are hand-written from source on 2026-10-06. They silently go stale when those components' props change.
-- Conventions header lists 8 `data-vt` themes; the build also has `enterprise` and `paper` (proposed addition, not applied).
+- Conventions header lists all 17 `data-vt` themes and the artifact's paths (`components/bundle.css`, `components/<Name>/README.md`, `components/index.d.ts`), updated 2026-12-09. Re-check when themes are added or the artifact layout changes.
 - Conventions header (`conventions.md`) names tokens, icon names and `data-vt` themes. Re-validate them if `src/styles/tokens.css` / `src/ui/icons.ts` change.
 - Preview data is copied from `design/components/*/preview.html`. If component props change, the previews and those examples can drift together.
 - Render verification depends on the system chromium version, not a pinned playwright build.

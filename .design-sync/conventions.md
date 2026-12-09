@@ -4,10 +4,10 @@ VAPTLens is a dark-first analytics UI for vulnerability (VAPT) data: severities,
 
 ## Setup
 
-- Load `styles.css`. It `@import`s `_ds_bundle.css`, which holds the design tokens, the IBM Plex fonts and every `vl-*` component class. Without it, components render as unstyled HTML.
+- Load `components/bundle.css` with `components/bundle.js`. The stylesheet holds the design tokens, the IBM Plex fonts and every `vl-*` component class. Without it, components render as unstyled HTML.
 - **No global body styles ship.** Set them on your root yourself, or any text outside a component falls back to the browser's serif font:
   `<div style={{ fontFamily: 'var(--font-sans)', color: 'var(--ink)', background: 'var(--canvas)', minHeight: '100vh' }}>`
-- **Theme**: follows `prefers-color-scheme` by default. To force one, set `data-vt` on `<html>`: `dark`, `light`, `cvd`, `hc`, `midnight`, `matrix`, `neon` or `teal`. Every token re-themes, so never hard-code colours.
+- **Theme**: follows `prefers-color-scheme` by default. To force one, set `data-vt` on `<html>`: `dark`, `light`, `paper`, `cvd`, `hc`, `midnight`, `matrix`, `neon`, `teal`, `arcade`, `dramatic`, `enterprise`, `graphite`, `material`, `stitch`, `terracotta` or `vintage`. Every token re-themes, so never hard-code colours.
 - `Modal` and `Drawer` render full-viewport `position: fixed` overlays. Render them conditionally (or pass `open={false}`), never inline in a layout.
 
 ## Styling idiom: CSS custom properties, no utility classes
@@ -34,8 +34,8 @@ Lay out your own glue (flex or grid wrappers, spacing, card frames) with inline 
 
 ## Where the truth lives
 
-- `styles.css` → `_ds_bundle.css`: every token and component class.
-- `components/<group>/<Name>/<Name>.prompt.md` and `<Name>.d.ts`: per-component API and examples.
+- `components/bundle.css`: every token and component class; `tokens.css` / `tokens.json`: the tokens alone.
+- `components/<Name>/README.md`: per-component usage and examples; `components/index.d.ts`: every `<Name>Props`.
 - `guidelines/design/DESIGN.md`: the VAPTLens design principles.
 
 ## Example
