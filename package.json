@@ -59,7 +59,7 @@
     "node": ">=22.13"
   },
   "overrides": {
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "esbuild": "^0.25.0"
   }
 }
