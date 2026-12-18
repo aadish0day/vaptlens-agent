@@ -1,0 +1,142 @@
+/* DB Studio sqled styles (Phase 6). Tokens only. */
+
+/* find / replace panel (Mod-f, Mod-h); selectors one level stronger than CodeMirror's injected base theme */
+.dbc-cm .cm-panels {
+  color: var(--ink);
+  background: var(--surface-200);
+}
+.dbc-cm .cm-panels.cm-panels-top {
+  border-bottom: 1px solid var(--border);
+}
+.dbc-cm .cm-panels.cm-panels-bottom {
+  border-top: 1px solid var(--border);
+}
+.dbc-cm .cm-panels .cm-search {
+  padding: var(--space-2) var(--space-8) var(--space-2) var(--space-2);
+  font: var(--text-sm) / var(--leading-lg) var(--font-sans);
+}
+.dbc-cm .cm-panels .cm-search label {
+  margin-right: var(--space-2);
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+.dbc-cm .cm-panels .cm-textfield {
+  max-width: 100%;
+  margin: var(--space-1) var(--space-1) var(--space-1) 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink);
+  background: var(--surface-100);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font: var(--text-sm) / var(--leading-lg) var(--font-mono);
+}
+.dbc-cm .cm-panels .cm-textfield:focus-visible {
+  outline: none;
+  border-color: var(--signal);
+  box-shadow: 0 0 0 1px var(--signal);
+}
+.dbc-cm .cm-panels .cm-button {
+  margin: var(--space-1) var(--space-1) var(--space-1) 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink);
+  background: var(--surface-100);
+  background-image: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font: var(--text-sm) / var(--leading-lg) var(--font-sans);
+  cursor: pointer;
+}
+.dbc-cm .cm-panels .cm-button:hover {
+  background: var(--surface-300);
+}
+.dbc-cm .cm-panels .cm-button:active {
+  background-image: none;
+  background: var(--signal-soft);
+}
+.dbc-cm .cm-panels .cm-button:focus-visible,
+.dbc-cm .cm-panels input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.dbc-cm .cm-panels input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--signal);
+}
+.dbc-cm .cm-panels button[name="close"] {
+  top: var(--space-2);
+  right: var(--space-2);
+  padding: 0 var(--space-1);
+  color: var(--ink-muted);
+  font-size: var(--text-lg);
+  line-height: 1;
+}
+.dbc-cm .cm-panels button[name="close"]:hover {
+  color: var(--ink);
+}
+
+/* search hits, selection matches, extra cursors */
+.dbc-cm .cm-searchMatch {
+  background: var(--status-warn-soft);
+  outline: 1px solid var(--status-warn);
+}
+.dbc-cm .cm-searchMatch.cm-searchMatch-selected {
+  background: var(--signal-soft);
+  outline: 1px solid var(--signal);
+}
+.dbc-cm .cm-selectionMatch {
+  background: var(--surface-300);
+}
+.dbc-cm .cm-cursor-secondary {
+  border-left-color: var(--signal);
+}
+.dbc-cm .cm-snippetField {
+  background: var(--signal-soft);
+  border-radius: var(--radius-xs);
+}
+.dbc-cm .cm-snippetFieldPosition {
+  border-left-color: var(--signal);
+}
+
+/* SnippetMenu */
+.dbc-snippets {
+  min-width: min(20rem, calc(100vw - var(--space-8)));
+}
+.dbc-snippets ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.dbc-snippets button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2);
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: var(--text-sm) / var(--leading-lg) var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.dbc-snippets button:hover {
+  background: var(--surface-200);
+}
+.dbc-snippets button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.dbc-snippets kbd {
+  color: var(--ink-subtle);
+  font: var(--text-xs) / var(--leading-lg) var(--font-mono);
+}
+.dbc-snippets-hint {
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-2);
+  color: var(--ink-subtle);
+  font-size: var(--text-xs);
+}

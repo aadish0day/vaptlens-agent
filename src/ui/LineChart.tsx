@@ -19,7 +19,11 @@ export function LineChart(props) {
       if (v > mx) mx = v;
     });
   });
-  var nice = Math.ceil(mx / 4) * 4 || 4;
+  /* top of the axis: 4 steps of 1, 2, 2.5 or 5 x 10^k (1305 -> 2000, not 1308 with steps of 327); at least 4 */
+  var raw = mx / 4,
+    mag = Math.pow(10, Math.floor(Math.log10(raw))),
+    f = raw / mag;
+  var nice = Math.max(4, (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag * 4);
   var hov = useState(null);
   var sel = useSel(props);
   var interactive = !props.static;

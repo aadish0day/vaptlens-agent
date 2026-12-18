@@ -958,7 +958,6 @@ a {
   overflow-x: auto;
 }
 .status .vl-btn {
-  margin-left: auto;
   flex: none;
 }
 .st-local {
@@ -2381,7 +2380,7 @@ select.wb-select {
   gap: var(--space-1\.5);
   height: 28px;
   padding: 0 var(--space-2);
-  margin-left: auto;
+  flex: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: transparent;
@@ -3784,4 +3783,322 @@ html {
   html {
     scroll-padding-top: calc(var(--nav-height) * 2 + var(--space-4));
   }
+}
+
+/* threat intelligence + AI triage (finding detail) */
+.ti-badge {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+.ti-badge.is-danger {
+  background: var(--sev-critical-soft);
+  color: var(--sev-critical);
+}
+.ti-badge.is-kev {
+  background: var(--sev-critical);
+  color: var(--on-danger);
+}
+.ti-badge.is-ok {
+  background: var(--status-ok-soft);
+  color: var(--status-ok);
+}
+.ti-badge.is-off {
+  background: var(--surface-300);
+  color: var(--ink-muted);
+}
+.ti-link {
+  font-size: var(--text-sm);
+  color: var(--lens);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ti-link.is-quiet {
+  color: var(--ink-muted);
+}
+.ti-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.ti-trace {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-200);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.ti-trace-row {
+  padding: var(--space-1) 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.ti-pre {
+  max-height: 220px;
+  margin-top: var(--space-1\.5);
+  padding: var(--space-2\.5);
+  overflow: auto;
+  font: var(--type-mono-sm);
+  background: var(--surface-200);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+/* status strip: one flexible gap, then evenly spaced controls; drop the least important items before the strip would scroll */
+.status > .st-k-btn {
+  margin-left: var(--space-2);
+}
+.status > .st-inbox {
+  margin-left: auto;
+}
+@media (max-width: 1279px) {
+  .status > .st-ti {
+    display: none;
+  }
+  .status {
+    padding-inline: var(--space-4);
+  }
+  .status > .st-item {
+    padding-inline: var(--space-3);
+  }
+}
+.status > .st-item {
+  align-items: center;
+  align-self: center;
+  height: 24px;
+  min-height: 24px;
+}
+.status > .st-item > .st-k,
+.status > .st-item > b {
+  line-height: 1;
+}
+
+/* threat intelligence: one section, one row per source record */
+.dt-intel {
+  grid-column: 1 / -1;
+}
+.lr {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.lr-h {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.lr-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--ink);
+}
+.lr-sub {
+  margin-top: var(--space-0\.5);
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+.lr-cves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.lr-cve {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.lr-cve:hover {
+  color: var(--ink);
+}
+.lr-cve.is-on {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.lr-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lr-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 120px) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "src id tags"
+    ". via via";
+  align-items: baseline;
+  column-gap: var(--space-3);
+  row-gap: var(--space-0\.5);
+  padding: var(--space-2\.5) var(--space-2);
+  border-top: 1px solid var(--border);
+}
+.lr-row:first-child {
+  border-top: 0;
+}
+.lr-row.is-kev {
+  background: var(--sev-critical-soft);
+  border-radius: var(--radius-sm);
+}
+.lr-src {
+  grid-area: src;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.lr-id {
+  grid-area: id;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+.lr-id a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+}
+.lr-id a:hover {
+  text-decoration-color: currentColor;
+}
+.lr-id a:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.lr-tags {
+  grid-area: tags;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.lr-via {
+  grid-area: via;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0\.5);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lr-val {
+  font-size: var(--text-base);
+  color: var(--ink);
+}
+.lr-val.is-danger {
+  color: var(--sev-critical);
+  font-weight: 600;
+}
+.lr-val.is-warn {
+  color: var(--status-warn);
+}
+.lr-meta {
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+.ti-badge.is-warn {
+  background: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+.lr-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+.lr-note-foot {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+.lr-skel {
+  height: var(--space-10);
+  margin-top: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-200);
+  animation: lr-pulse var(--duration-slow) ease-in-out infinite alternate;
+}
+.lr-retry {
+  margin-left: var(--space-2);
+}
+@keyframes lr-pulse {
+  from { opacity: 0.5; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lr-skel { animation: none; }
+}
+@media (max-width: 767px) {
+  .lr-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "src tags"
+      "id id"
+      "via via";
+    row-gap: var(--space-1);
+  }
+  .lr-id a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .lr-foot .ti-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+/* long activity entries (bulk ticket lists) collapse to two lines */
+.tl-long {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tl-long.is-open {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+.tl-long:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+/* expanded finding detail: 12px floor for labels, chips and timeline dates */
+.vl-detail .vl-label,
+.vl-drawer .vl-label {
+  font-size: var(--text-sm);
+  line-height: 16px;
+}
+.vl-detail .vl-threat,
+.vl-drawer .vl-threat,
+.vl-detail .ssvc,
+.vl-drawer .ssvc,
+.vl-detail .tl-when,
+.vl-drawer .tl-when {
+  font-size: var(--text-sm);
+}
+.lr-more {
+  align-items: center;
 }

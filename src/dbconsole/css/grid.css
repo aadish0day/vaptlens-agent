@@ -1,0 +1,136 @@
+/* DB Studio grid styles. Tokens only (node scripts/check-tokens.mjs). */
+
+/* keyboard grid: the focused cell draws an inset ring (outline would be clipped by the cell's overflow) */
+.dbc-grid td[data-r]:focus {
+  outline: none;
+}
+.dbc-grid td[data-r]:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+/* position of a column in a multi-column sort */
+.dbc-sortn {
+  min-width: var(--space-4);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--signal-soft);
+  color: var(--signal);
+  font: var(--weight-semibold) var(--text-2xs) / var(--leading-base) var(--font-mono);
+  text-align: center;
+}
+
+/* Export popover: a plain column of ghost buttons */
+.dbc-menu-list {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 14rem;
+}
+.dbc-menu-list .vl-btn {
+  justify-content: flex-start;
+}
+
+/* estimated row count + "Count exactly" */
+.dbc-estimate {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* totals of the selected rows: one compact block per numeric column, scrolls sideways on phones */
+.dbc-agg {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--surface-200);
+  font: var(--text-xs) / var(--leading-base) var(--font-mono);
+}
+.dbc-agg dl {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+}
+.dbc-agg dt {
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+}
+.dbc-agg dd {
+  margin: 0;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+/* paste preview */
+.dbc-paste {
+  display: grid;
+  gap: var(--space-3);
+}
+.dbc-paste p {
+  margin: 0;
+}
+.dbc-paste .dbc-gridwrap {
+  max-height: 40vh;
+}
+.dbc-grid .is-skip {
+  color: var(--ink-subtle);
+  text-decoration: line-through;
+}
+
+/* row drawer: "Referenced by" */
+.dbc-refby {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+.dbc-refby h4 {
+  margin: 0 0 var(--space-2);
+  font: var(--weight-semibold) var(--text-sm) var(--font-sans);
+  color: var(--ink-muted);
+}
+.dbc-refby ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-refby a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1\.5) var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  text-decoration: none;
+}
+.dbc-refby a:hover {
+  background: var(--surface-200);
+}
+.dbc-refby a:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.dbc-refby a .dbc-badge {
+  margin-left: auto;
+}
+.dbc-refby a.is-none {
+  color: var(--ink-muted);
+}
+
+@media (max-width: 767px) {
+  .dbc-agg {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+  }
+  .dbc-menu-list {
+    min-width: 0;
+  }
+}

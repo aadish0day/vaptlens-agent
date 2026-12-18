@@ -1079,7 +1079,7 @@ await build({
 const requireFromHere = createRequire(import.meta.url);
 const ssr = requireFromHere(ssrOutPath);
 
-await check("UI-SSR-01: Detail.tsx renders multi-CVE Threat Intelligence Hub, KEV, EPSS, and research links", async () => {
+await check("UI-SSR-01: Detail.tsx renders one multi-CVE threat-intel section, KEV, EPSS, and research links", async () => {
   const prevLS = globalThis.localStorage;
   const store = new Map([["vaptlens.ws.current", "Default"]]);
   globalThis.localStorage = {
@@ -1157,19 +1157,12 @@ await check("UI-SSR-01: Detail.tsx renders multi-CVE Threat Intelligence Hub, KE
     const html = ssr.renderToStaticMarkup(
       ssr.React.createElement(ssr.Detail, { row: { _f: f }, ctx }),
     );
-    assert.ok(html.includes("Threat Intelligence Hub (CVE-2015-3306, CVE-2007-2447)"));
-    assert.ok(html.includes("Select CVE:"));
-    assert.ok(html.includes("1. NIST NVD"));
-    assert.ok(html.includes("2. MITRE CVE"));
-    assert.ok(html.includes("3. Exploit-DB"));
-    assert.ok(html.includes("4. CISA KEV"));
-    assert.ok(html.includes("5. FIRST EPSS"));
-    assert.ok(html.includes("6. Google OSV.dev"));
-    assert.ok(html.includes("EUVD (ENISA)"));
-    assert.ok(html.includes("CIRCL Lookup"));
-    assert.ok(html.includes("Rapid7 / Metasploit"));
-    assert.ok(html.includes("Packet Storm"));
-    assert.ok(html.includes("ZDI Zero Day"));
+    // one consolidated section: heading, CVE picker, research links (no duplicate source cards)
+    assert.ok(html.includes("Threat intelligence"));
+    assert.ok(html.includes('aria-label="CVE"'));
+    assert.ok(html.includes(">CVE-2007-2447</button>"));
+    for (const name of ["EUVD", "CIRCL", "Rapid7", "Packet Storm", "ZDI", "OSV"]) assert.ok(html.includes(name + " ↗"), name);
+    assert.ok(!html.includes("6 feeds"), "old six-card hub is gone");
     assert.ok(html.includes("CISA KEV"));
     assert.ok(html.includes("2022-05-03"));
     assert.ok(html.includes("99.50%"));

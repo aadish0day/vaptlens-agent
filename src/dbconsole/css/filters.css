@@ -1,0 +1,222 @@
+/* DB Studio filters styles. Tokens only (node scripts/check-tokens.mjs). */
+
+/* ---------- filter panel (extends .dbc-filters in dbconsole.css) ---------- */
+.dbc-fpanel {
+  gap: var(--space-2);
+}
+.dbc-fempty {
+  margin: 0;
+}
+.dbc-fgroup {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.dbc-fgroup-head {
+  padding: 0 var(--space-1);
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+.dbc-fgroup-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.dbc-for {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-subtle);
+  font: var(--weight-semibold) var(--text-xs) var(--font-mono);
+  text-transform: uppercase;
+}
+.dbc-for::before,
+.dbc-for::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed var(--border);
+}
+.dbc-fcond {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) 11rem minmax(8rem, 2fr) var(--control-md);
+  gap: var(--space-2);
+  align-items: start;
+}
+.dbc-fcond.is-sql {
+  grid-template-columns: 11rem minmax(0, 1fr) var(--control-md);
+}
+.dbc-fcol,
+.dbc-fvalue {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.dbc-fvalue > .vl-input,
+.dbc-fcol .vl-sel,
+.dbc-fop {
+  min-width: 0;
+}
+.dbc-fbetween {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+}
+.dbc-fsql {
+  width: 100%;
+  min-height: var(--control-lg);
+  resize: vertical;
+  font: var(--text-sm) / var(--leading-base) var(--font-mono);
+}
+.dbc-fnote {
+  font-size: var(--text-xs);
+}
+
+/* ---------- sort editor (popover content) ---------- */
+.dbc-sorted {
+  display: grid;
+  gap: var(--space-2);
+  width: min(26rem, 85vw);
+}
+.dbc-sorted p {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.dbc-sortlist {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-sortlist li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.dbc-sortn {
+  width: var(--space-4);
+  font: var(--text-xs) var(--font-mono);
+  text-align: right;
+}
+.dbc-sortcol {
+  flex: 1;
+  min-width: 0;
+}
+.dbc-sortdir {
+  min-width: 4.5rem;
+}
+.dbc-sortfoot {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.dbc-sortfoot .vl-sel {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- saved views (popover content) ---------- */
+.dbc-views {
+  display: grid;
+  gap: var(--space-3);
+  width: min(24rem, 85vw);
+}
+.dbc-viewlist {
+  display: grid;
+  max-height: 18rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-viewlist li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.dbc-viewlist button:not(.vl-ibtn) {
+  all: unset;
+  box-sizing: border-box;
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-0\.5);
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.dbc-viewlist button:not(.vl-ibtn) > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dbc-viewlist button:not(.vl-ibtn) .dbc-faint {
+  font-size: var(--text-xs);
+}
+.dbc-viewlist button:not(.vl-ibtn):hover {
+  background: var(--surface-200);
+}
+.dbc-viewlist button:not(.vl-ibtn):focus-visible {
+  background: var(--surface-200);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.dbc-viewsave {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.dbc-viewsave .dbc-flabel {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.dbc-viewrow {
+  display: flex;
+  gap: var(--space-2);
+}
+.dbc-viewrow .vl-input {
+  flex: 1;
+  min-width: 0;
+}
+.dbc-viewsum {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.dbc-viewclash {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.dbc-viewclash span {
+  flex: 1 1 100%;
+}
+
+/* ---------- narrow screens: stack each condition ---------- */
+@media (max-width: 767px) {
+  .dbc-fcond,
+  .dbc-fcond.is-sql {
+    grid-template-columns: minmax(0, 1fr) var(--control-md);
+  }
+  .dbc-fcol,
+  .dbc-fop,
+  .dbc-fvalue {
+    grid-column: 1;
+  }
+  .dbc-fx {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .dbc-fgroup {
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+  }
+}

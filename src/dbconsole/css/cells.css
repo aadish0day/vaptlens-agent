@@ -1,0 +1,170 @@
+/* DB Studio cells styles. Tokens only (node scripts/check-tokens.mjs). */
+.dbc-null {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-badge);
+  color: var(--ink-subtle);
+  font: var(--weight-medium) var(--text-xs) var(--font-mono);
+  letter-spacing: 0.04em;
+}
+.dbc-cells-json,
+.dbc-cells-view,
+.dbc-cells-textview,
+.dbc-cells-bytea {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+.dbc-cells-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-xs);
+}
+.dbc-cells-seg {
+  display: inline-flex;
+  gap: var(--space-0\.5);
+}
+.dbc-cells-note {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.dbc-cells-text {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 6rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-100);
+  color: var(--ink);
+  font: var(--text-code) / var(--leading-base) var(--font-mono);
+  resize: vertical;
+  tab-size: 2;
+}
+.dbc-cells-text[aria-invalid="true"] {
+  border-color: var(--status-danger);
+}
+.dbc-cells-text:disabled {
+  background: var(--surface-200);
+  color: var(--ink-subtle);
+}
+.dbc-cells-status {
+  margin: 0;
+  color: var(--ink-subtle);
+  font: var(--text-xs) var(--font-mono);
+}
+.dbc-cells-status.is-error {
+  color: var(--status-danger);
+}
+.dbc-cells-pre {
+  max-height: 60vh;
+  overflow: auto;
+}
+.dbc-cells-pre.is-nowrap {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.dbc-cells-hex {
+  font-size: var(--text-xs);
+}
+.dbc-cells-img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  justify-self: start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-200);
+}
+.dbc-json {
+  min-width: 0;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+/* record view */
+.dbc-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  outline: none;
+}
+.dbc-record-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--canvas);
+}
+.dbc-record-pos {
+  min-width: 6ch;
+  text-align: center;
+  font: var(--weight-medium) var(--text-sm) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.dbc-record-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  margin: 0;
+}
+.dbc-record-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  min-width: 0;
+}
+.dbc-record-field dd {
+  margin: 0;
+  min-width: 0;
+}
+.dbc-record-val {
+  font: var(--text-code) / var(--leading-base) var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.dbc-record-more > summary {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  cursor: pointer;
+  font: var(--text-code) / var(--leading-base) var(--font-mono);
+}
+.dbc-record-more[open] > summary {
+  margin-bottom: var(--space-2);
+}
+.dbc-record-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dbc-record-more[open] .dbc-record-preview {
+  color: var(--ink-subtle);
+}
+@media (min-width: 768px) {
+  .dbc-record-field {
+    grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+}
+
+/* copy menu */
+.dbc-copymenu {
+  display: grid;
+  min-width: 14rem;
+}
+.dbc-copymenu .vl-menu-item {
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.dbc-copymenu .dbc-cells-status {
+  padding: var(--space-2);
+}

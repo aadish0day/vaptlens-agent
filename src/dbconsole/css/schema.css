@@ -1,0 +1,122 @@
+/* DB Studio schema styles (Phase 4). Tokens only (node scripts/check-tokens.mjs). */
+
+/* table comment under the title, column comment marker in the grid header */
+.dbc-tcomment {
+  flex-basis: 100%;
+  margin: 0;
+  max-width: 80ch;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+.dbc-cnote {
+  color: var(--ink-subtle);
+}
+.dbc-ccomment {
+  max-width: 40ch;
+  color: var(--ink-subtle);
+  font-size: var(--text-sm);
+  white-space: normal;
+}
+
+/* section headings with several actions wrap under the title on narrow screens */
+.dbc-structure h3 {
+  flex-wrap: wrap;
+}
+.dbc-h3acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+.dbc-structure h3 .dbc-h3acts .vl-btn {
+  margin-left: 0;
+}
+
+/* dependency lists and rename impact */
+.dbc-deps {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-deps li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dbc-depcols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-4);
+}
+.dbc-impact {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* definition: the SQL opens under its row */
+.dbc-defsql {
+  display: grid;
+  flex-basis: 100%;
+  justify-items: start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.dbc-defsql .dbc-pre {
+  justify-self: stretch;
+  max-height: 50vh;
+  overflow: auto;
+}
+.dbc-defrow > .vl-alert-clip {
+  flex-basis: 100%;
+}
+
+/* ordered parts: index columns, foreign key pairs, column order */
+.dbc-parts {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.dbc-parts legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+.dbc-part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dbc-part > :first-child,
+.dbc-part > .vl-sel {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.dbc-partbtns {
+  display: flex;
+  margin-left: auto;
+}
+.dbc-reorder {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-reorder li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+  overflow-wrap: anywhere;
+}

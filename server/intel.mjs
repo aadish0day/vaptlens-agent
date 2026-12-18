@@ -1013,11 +1013,88 @@ export async function triggerSync(feed = "all") {
   return { ok: true, message: `Sync started for ${target}` };
 }
 
-export async function getCveIntel(cve) {
+/* ---------- linked source records (one CVE, each source's own ID) ---------- */
+const ADVISORY_PATTERNS = [
+  [/debian\.org\/security\/\d{4}\/(dsa-\d+)/i, "Debian", (m) => m[1].toUpperCase()],
+  [/ubuntu\.com\/security\/notices\/(usn-[\d-]+)/i, "Ubuntu", (m) => m[1].toUpperCase()],
+  [/access\.redhat\.com\/errata\/(rh[a-z]{2}-[\d:-]+)/i, "Red Hat", (m) => m[1].toUpperCase()],
+  [/github\.com\/advisories\/(ghsa-[a-z0-9-]+)/i, "GitHub", (m) => m[1].toUpperCase()],
+  [/(?:msrc|portal\.msrc)\.microsoft\.com\/.*(CVE-\d{4}-\d+)/i, "Microsoft", (m) => m[1].toUpperCase()],
+  [/cert-in\.org\.in\/.*(CIAD-\d{4}-\d+)/i, "CERT-In", (m) => m[1].toUpperCase()],
+];
+
+/** state: listed | not_listed | unknown. An empty feed is "unknown", never "not listed". */
+export function kevState(cve) {
+  if (kevCache.has(cve)) return "listed";
+  return kevCache.size > 0 ? "not_listed" : "unknown";
+}
+
+export function buildLinkedRecords(cve, { exploits, references, kev, epss, cached }) {
+  const out = [];
+  const add = (r) => out.push(Object.assign({ verify: false }, r));
+  add({
+    source: "NVD", id: cve, url: `https://nvd.nist.gov/vuln/detail/${cve}`,
+    link: "explicit", via: "CVE identifier", checked: cached?.updated_at || null,
+    note: cached?.source ? `cached from ${cached.source}` : "no local copy yet",
+  });
+  add({
+    source: "MITRE CVE", id: cve, url: `https://www.cve.org/CVERecord?id=${cve}`,
+    link: "explicit", via: "CVE identifier", checked: null,
+  });
+  // Exploit-DB: dataset CVE field (explicit) merged with IDs parsed from NVD reference URLs
+  const edb = new Map();
+  for (const e of exploits) edb.set(e.id, { id: e.id, title: e.title, date: e.date, via: ["Exploit-DB dataset CVE field"] });
+  for (const u of references) {
+    const m = /exploit-db\.com\/exploits\/(\d+)/i.exec(u);
+    if (!m) continue;
+    const hit = edb.get(m[1]);
+    if (hit) hit.via.push("NVD reference URL");
+    else edb.set(m[1], { id: m[1], title: "", date: "", via: ["NVD reference URL"] });
+  }
+  for (const e of edb.values()) {
+    add({
+      source: "Exploit-DB", id: "EDB-" + e.id, url: `https://www.exploit-db.com/exploits/${e.id}`,
+      link: e.via.length > 1 ? "explicit" : "parsed", via: e.via.join(" + "),
+      checked: exploitdbMeta.updated_at || null, note: e.title || "", date: e.date || "",
+    });
+  }
+  // Vendor advisories and CERT-In: ID parsed from a reference URL pattern
+  const seen = new Set();
+  for (const u of references) {
+    for (const [re, vendor, idOf] of ADVISORY_PATTERNS) {
+      const m = re.exec(u);
+      if (!m) continue;
+      const id = idOf(m);
+      if (seen.has(vendor + id)) continue;
+      seen.add(vendor + id);
+      add({
+        source: vendor === "CERT-In" ? "CERT-In" : "Vendor advisory", id, url: u,
+        link: "parsed", via: "NVD reference URL", checked: cached?.updated_at || null,
+        note: vendor === "CERT-In" ? "" : vendor,
+      });
+    }
+  }
+  add({
+    source: "CISA KEV", id: cve, url: "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+    link: "explicit", via: "KEV catalog lookup", checked: kevMeta.updated_at || null, state: kev.state,
+  });
+  add({
+    source: "FIRST EPSS", id: cve, url: `https://api.first.org/data/v1/epss?cve=${cve}`,
+    link: "explicit", via: "EPSS lookup", checked: epssMeta.updated_at || null,
+    state: typeof epss.score === "number" ? "listed" : "unknown",
+  });
+  return out;
+}
+
+export async function getCveIntel(cve, opts = {}) {
   if (!cve || typeof cve !== "string") return null;
   const cleanCve = cve.trim().toUpperCase();
   if (!/^CVE-\d{4}-\d{4,}$/.test(cleanCve)) return null;
 
+  if (opts.refresh && dbQ && !isOffline()) {
+    await dbQ("DELETE FROM vl_cve_cache WHERE cve = $1", [cleanCve]);
+    epssCache.delete(cleanCve);
+  }
   const cached = await getOrFetchCve(cleanCve);
 
   // KEV info
@@ -1080,16 +1157,27 @@ export async function getCveIntel(cve) {
     references,
     kev: {
       listed: !!kevInfo.listed,
+      state: kevState(cleanCve),
       due: kevInfo.due || null,
       added: kevInfo.added || null,
       ransom: !!kevInfo.ransom,
+      checked: kevMeta.updated_at || null,
     },
     epss: {
       score: epssInfo.score !== undefined ? epssInfo.score : null,
       percentile:
         epssInfo.percentile !== undefined ? epssInfo.percentile : null,
+      checked: epssMeta.updated_at || null,
     },
     exploits,
+    linked: buildLinkedRecords(cleanCve, {
+      exploits,
+      references,
+      kev: { state: kevState(cleanCve) },
+      epss: epssInfo,
+      cached,
+    }),
+    offline: isOffline(),
     sources: {
       nvd: {
         name: "NVD (NIST)",
@@ -1317,16 +1405,27 @@ export async function lookupCves(cves) {
       references,
       kev: {
         listed: !!kevInfo.listed,
+        state: kevState(cve),
         due: kevInfo.due || null,
         added: kevInfo.added || null,
         ransom: !!kevInfo.ransom,
+        checked: kevMeta.updated_at || null,
       },
       epss: {
         score: epssInfo.score !== undefined ? epssInfo.score : null,
         percentile:
           epssInfo.percentile !== undefined ? epssInfo.percentile : null,
+        checked: epssMeta.updated_at || null,
       },
       exploits,
+      linked: buildLinkedRecords(cve, {
+        exploits,
+        references,
+        kev: { state: kevState(cve) },
+        epss: epssInfo,
+        cached,
+      }),
+      offline: isOffline(),
       sources: {
         nvd: {
           name: "NVD (NIST)",

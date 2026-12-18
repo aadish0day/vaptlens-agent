@@ -1,0 +1,189 @@
+/* DB Studio monitor styles (Phase 7). Tokens only. */
+
+/* Database → Overview: Cancel + Terminate side by side */
+.dbc-mon-acts {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+/* charts: two or three per row, one on narrow screens */
+.dbc-mon-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--space-4);
+}
+.dbc-mon-chart {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+}
+.dbc-mon-chart figcaption {
+  font-size: var(--text-sm);
+}
+.dbc-mon-sum {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+/* logs: monospace, newest first, level colour on the left edge */
+.dbc-mon-log {
+  max-height: 70vh;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  font: var(--type-mono-sm);
+}
+.dbc-mon-log li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--border);
+}
+.dbc-mon-log li.is-error {
+  border-left-color: var(--sev-critical);
+  background: var(--sev-critical-soft);
+}
+.dbc-mon-log li.is-warning {
+  border-left-color: var(--sev-medium);
+  background: var(--sev-medium-soft);
+}
+.dbc-mon-logtext {
+  flex: 1 1 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dbc-mon-hint {
+  display: block;
+  margin-top: var(--space-2);
+}
+
+/* replication facts */
+.dbc-mon-repl {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.dbc-mon-repl h4 {
+  margin: 0;
+  font: var(--type-label);
+}
+.dbc-mon-kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.dbc-mon-kv dt {
+  color: var(--ink-subtle);
+  text-transform: capitalize;
+}
+.dbc-mon-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* alerts list + thresholds form */
+.dbc-mon-alerts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-mon-alerts li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: start;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--sev-info);
+  border-radius: var(--radius-card);
+  background: var(--sev-info-soft);
+  font-size: var(--text-sm);
+}
+.dbc-mon-alerts li.is-error {
+  border-color: var(--sev-critical);
+  background: var(--sev-critical-soft);
+}
+.dbc-mon-alerts li.is-warning {
+  border-color: var(--sev-medium);
+  background: var(--sev-medium-soft);
+}
+.dbc-mon-form fieldset {
+  min-width: 0; /* fieldsets default to min-width: min-content and pushed the form 5px past the panel */
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.dbc-mon-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-3);
+  width: 100%;
+}
+.dbc-mon-fields > * {
+  min-width: 0;
+}
+
+/* banner: in flow at the top of <main>, one compact line */
+.dbc-mon-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-4) 0;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border: 1px solid var(--sev-info);
+  border-radius: var(--radius-control);
+  background: var(--sev-info-soft);
+  font-size: var(--text-sm);
+}
+.dbc-mon-banner.is-error {
+  border-color: var(--sev-critical);
+  background: var(--sev-critical-soft);
+}
+.dbc-mon-banner.is-warning {
+  border-color: var(--sev-medium);
+  background: var(--sev-medium-soft);
+}
+.dbc-mon-banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  .dbc-mon-banner {
+    margin: var(--space-2) var(--space-3) 0;
+  }
+}
+.dbc-mon-banner a {
+  color: inherit;
+  font-weight: var(--weight-semibold);
+  text-underline-offset: 0.2em;
+}
+.dbc-mon-banner a:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+/* the shared input's 220px minimum is wider than a threshold column at some widths */
+.dbc-mon-fields .vl-input {
+  box-sizing: border-box; /* its padding sits outside width: 100% otherwise */
+  min-width: 0;
+  width: 100%;
+}

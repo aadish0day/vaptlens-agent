@@ -13,6 +13,7 @@ import { EMPTY_FILTERS } from "@/app/lib/filters";
 import { Sel } from "@/app/views/dashboard/Sel";
 import { CvssCalc } from "@/app/views/findings/CvssCalc";
 import { Evidence } from "@/app/views/findings/Evidence";
+import { LinkedRecords } from "@/app/views/findings/LinkedRecords";
 import { SSVC_TONE, addDays } from "@/app/views/findings/utils";
 import { SlaPause } from "@/app/views/sla/SlaPause";
 import { AUTH } from "@/lib/auth";
@@ -57,6 +58,12 @@ export function Detail(p) {
   var intelSt = useState<Record<string, CveIntel>>({}),
     intelMap = intelSt[0],
     setIntelMap = intelSt[1];
+  var intelErrSt = useState(false),
+    intelFailed = intelErrSt[0],
+    setIntelFailed = intelErrSt[1];
+  var intelRefSt = useState(false),
+    intelRefreshing = intelRefSt[0],
+    setIntelRefreshing = intelRefSt[1];
   var intelLoadSt = useState(false),
     intelLoading = intelLoadSt[0],
     setIntelLoading = intelLoadSt[1];
@@ -101,6 +108,7 @@ export function Detail(p) {
       }
       var cancelled = false;
       setIntelMap({});
+      setIntelFailed(false);
       setIntelLoading(true);
       INTEL.lookup(cveList)
         .then(function (res) {
@@ -110,6 +118,7 @@ export function Detail(p) {
         })
         .catch(function (e) {
           console.warn("Could not load CVE intelligence:", e);
+          if (!cancelled) setIntelFailed(true);
         })
         .finally(function () {
           if (!cancelled) setIntelLoading(false);
@@ -120,6 +129,26 @@ export function Detail(p) {
     },
     [f.key, cveKey],
   );
+
+  function refreshCurCve() {
+    if (!curCve || intelRefreshing) return;
+    setIntelRefreshing(true);
+    setIntelFailed(false);
+    INTEL.cve(curCve, true)
+      .then(function (res) {
+        setIntelMap(function (m) {
+          var n = Object.assign({}, m);
+          n[curCve] = res;
+          return n;
+        });
+      })
+      .catch(function () {
+        setIntelFailed(true);
+      })
+      .finally(function () {
+        setIntelRefreshing(false);
+      });
+  }
 
   var allExploits: CveExploit[] = [];
   var seenEdbIds: Record<string, boolean> = {};
@@ -140,12 +169,6 @@ export function Detail(p) {
     }
   });
 
-  var curExploits: CveExploit[] =
-    activeIntel && Array.isArray(activeIntel.exploits)
-      ? activeIntel.exploits
-      : allExploits.filter(function (e) {
-          return e.cve === curCve;
-        });
 
   var kevInfo = (function (): {
     listed: boolean;
@@ -808,7 +831,7 @@ export function Detail(p) {
                           <span
                             style={{
                               marginLeft: 6,
-                              fontSize: 11,
+                              fontSize: "var(--text-sm)",
                               color:
                                 diff > 0
                                   ? "var(--sev-critical)"
@@ -844,15 +867,16 @@ export function Detail(p) {
                       style={{
                         display: "flex",
                         alignItems: "baseline",
+                        flexWrap: "wrap",
                         gap: 6,
                       }}
                     >
-                      <span style={{ fontWeight: 600 }}>
+                      <span style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
                         {(epssInfo.score * 100).toFixed(2) + "%"}
                       </span>
                       {epssInfo.percentile != null ? (
                         <span
-                          style={{ fontSize: 12, color: "var(--ink-muted)" }}
+                          style={{ fontSize: "var(--text-base)", color: "var(--ink-muted)" }}
                         >
                           {" · " +
                             Math.round(
@@ -931,33 +955,7 @@ export function Detail(p) {
               <dd>{cm.iso.join(", ")}</dd>
               <dt>NIST 800-53</dt>
               <dd>{cm.nist.join(", ")}</dd>
-              {kevInfo ? (
-                <>
-                  <dt>CISA KEV</dt>
-                  <dd>
-                    <span
-                      style={{
-                        fontWeight: 600,
-                        color: "var(--sev-critical)",
-                      }}
-                    >
-                      Listed in CISA KEV catalog
-                    </span>
-                    {kevInfo.due ? <span> · Due {kevInfo.due}</span> : null}
-                    {kevInfo.ransom ? (
-                      <span
-                        style={{
-                          display: "block",
-                          color: "var(--sev-critical)",
-                          fontWeight: 600,
-                        }}
-                      >
-                        ⚡ Known Ransomware Campaign Use
-                      </span>
-                    ) : null}
-                  </dd>
-                </>
-              ) : f.kevDue ? (
+              {!kevInfo && f.kevDue ? (
                 <>
                   <dt>KEV due date</dt>
                   <dd>{f.kevDue}</dd>
@@ -966,655 +964,19 @@ export function Detail(p) {
             </dl>
           </section>
           {cveList.length ? (
-            <section
-              className="dt-box dt-exploitdb"
-              style={{ gridColumn: "1 / -1" }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  marginBottom: 12,
-                }}
-              >
-                <div>
-                  <span className="vl-label" style={{ fontSize: 13, fontWeight: 700 }}>
-                    {"Threat Intelligence Hub (" + cveList.join(", ") + ")"}
-                  </span>
-                  <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
-                    6 Integrated Threat Feeds: NVD · MITRE CVE · Exploit-DB · CISA KEV · FIRST EPSS · OSV.dev
-                  </div>
-                </div>
-                {intelLoading ? (
-                  <span style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                    Refreshing threat intelligence…
-                  </span>
-                ) : null}
-              </div>
-
-              {/* Multi-CVE Selector when multiple CVEs exist */}
-              {cveList.length > 1 ? (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    marginBottom: 12,
-                    flexWrap: "wrap",
-                    padding: "6px 10px",
-                    background: "var(--surface-100)",
-                    borderRadius: "var(--radius-sm)",
-                    border: "1px solid var(--border)",
-                  }}
-                >
-                  <span style={{ fontSize: 11, fontWeight: 700, color: "var(--ink-muted)", textTransform: "uppercase" }}>
-                    Select CVE:
-                  </span>
-                  {cveList.map(function (c) {
-                    var isSel = c === curCve;
-                    return (
-                      <button
-                        key={c}
-                        type="button"
-                        className={"vl-btn vl-btn-sm " + (isSel ? "vl-btn-primary" : "vl-btn-secondary")}
-                        style={{
-                          fontSize: 11,
-                          padding: "2px 8px",
-                          fontWeight: isSel ? 700 : 500,
-                          borderRadius: "var(--radius-sm)",
-                          cursor: "pointer",
-                        }}
-                        onClick={function () {
-                          setSelectedCve(c);
-                        }}
-                      >
-                        {c}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-
-              {/* 7 Sources Grid */}
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                  gap: 10,
-                  marginBottom: 16,
-                }}
-              >
-                {/* 1. NVD */}
-                <div
-                  style={{
-                    padding: "10px 12px",
-                    background: "var(--surface-200)",
-                    borderRadius: "var(--radius-md)",
-                    border: "1px solid var(--border)",
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                      <strong style={{ fontSize: 12, color: "var(--ink)" }}>1. NIST NVD</strong>
-                      <span className="vl-badge" style={{ fontSize: 10, padding: "1px 6px" }}>Vulnerability DB</span>
-                    </div>
-                    <div style={{ fontSize: 12, color: "var(--ink)", marginBottom: 4 }}>
-                      {activeIntel && typeof activeIntel.cvss === "number" ? (
-                        <span>
-                          CVSS <strong>{activeIntel.cvss.toFixed(1)}</strong> / 10
-                          {activeIntel.severity ? " · " + activeIntel.severity : ""}
-                          {activeIntel.version ? " (v" + activeIntel.version + ")" : ""}
-                        </span>
-                      ) : intelLoading ? (
-                        <span>Loading NVD data…</span>
-                      ) : cveList.length === 1 && f.cvss ? (
-                        <span>{"CVSS " + f.cvss.toFixed(1) + " (scanner baseline)"}</span>
-                      ) : (
-                        <span>No data</span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                      {(activeIntel && activeIntel.vector) || "Structured CWE weakness and product impact"}
-                    </div>
-                  </div>
-                  <div style={{ marginTop: 8 }}>
-                    <a
-                      href={"https://nvd.nist.gov/vuln/detail/" + encodeURIComponent(curCve)}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ fontSize: 11, color: "var(--chart-1)", textDecoration: "underline" }}
-                    >
-                      Open NVD ↗
-                    </a>
-                  </div>
-                </div>
-
-                {/* 2. MITRE CVE */}
-                <div
-                  style={{
-                    padding: "10px 12px",
-                    background: "var(--surface-200)",
-                    borderRadius: "var(--radius-md)",
-                    border: "1px solid var(--border)",
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                      <strong style={{ fontSize: 12, color: "var(--ink)" }}>2. MITRE CVE</strong>
-                      <span className="vl-badge" style={{ fontSize: 10, padding: "1px 6px" }}>Canonical ID</span>
-                    </div>
-                    <div className="vl-mono" style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
-                      {curCve}
-                    </div>
-                    <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                      Official CNA registry & canonical record
-                    </div>
-                  </div>
-                  <div style={{ marginTop: 8 }}>
-                    <a
-                      href={"https://cve.mitre.org/cgi-bin/cvename.cgi?name=" + encodeURIComponent(curCve)}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ fontSize: 11, color: "var(--chart-1)", textDecoration: "underline" }}
-                    >
-                      Open CVE.org ↗
-                    </a>
-                  </div>
-                </div>
-
-                {/* 3. Exploit-DB */}
-                {(() => {
-                  var expList = curExploits;
-                  return (
-                    <div
-                      style={{
-                        padding: "10px 12px",
-                        background: "var(--surface-200)",
-                        borderRadius: "var(--radius-md)",
-                        border: "1px solid var(--border)",
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                          <strong style={{ fontSize: 12, color: "var(--ink)" }}>3. Exploit-DB</strong>
-                          <span
-                            className="vl-badge"
-                            style={{
-                              fontSize: 10,
-                              padding: "1px 6px",
-                              background: expList.length ? "rgba(239, 68, 68, 0.15)" : undefined,
-                              color: expList.length ? "var(--sev-critical)" : undefined,
-                            }}
-                          >
-                            {expList.length + " Public " + (expList.length === 1 ? "Exploit" : "Exploits")}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 12, color: "var(--ink)", marginBottom: 4 }}>
-                          {expList.length
-                            ? expList.map((e) => "EDB-" + String(e.id).replace(/^edb-/i, "")).slice(0, 3).join(", ") + (expList.length > 3 ? "…" : "")
-                            : intelLoading
-                              ? "Loading exploits…"
-                              : "No data"}
-                        </div>
-                        <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                          OffSec Exploit Archive & PoC research
-                        </div>
-                      </div>
-                      <div style={{ marginTop: 8 }}>
-                        <a
-                          href={"https://www.exploit-db.com/search?cve=" + encodeURIComponent(curCve.replace(/^CVE-/i, ""))}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{ fontSize: 11, color: "var(--chart-1)", textDecoration: "underline" }}
-                        >
-                          Search Exploit-DB ↗
-                        </a>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* 4. CISA KEV */}
-                {(() => {
-                  var thisKev =
-                    activeIntel &&
-                    activeIntel.kev &&
-                    typeof activeIntel.kev.listed === "boolean"
-                      ? activeIntel.kev.listed
-                        ? activeIntel.kev
-                        : null
-                      : cveList.length === 1
-                        ? kevInfo
-                        : null;
-                  return (
-                    <div
-                      style={{
-                        padding: "10px 12px",
-                        background: thisKev ? "rgba(239, 68, 68, 0.08)" : "var(--surface-200)",
-                        borderRadius: "var(--radius-md)",
-                        border: thisKev ? "1px solid rgba(239, 68, 68, 0.3)" : "1px solid var(--border)",
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                          <strong style={{ fontSize: 12, color: "var(--ink)" }}>4. CISA KEV</strong>
-                          <span
-                            className="vl-badge"
-                            style={{
-                              fontSize: 10,
-                              padding: "1px 6px",
-                              background: thisKev ? "var(--sev-critical)" : undefined,
-                              color: thisKev ? "#fff" : undefined,
-                            }}
-                          >
-                            {thisKev ? "Known Exploited" : "Clean"}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 12, color: "var(--ink)", marginBottom: 4 }}>
-                          {thisKev ? (
-                            <div>
-                              <span style={{ fontWeight: 600, color: "var(--sev-critical)" }}>
-                                Active exploitation in the wild
-                              </span>
-                              {thisKev.due ? <div style={{ fontSize: 11 }}>Due: {thisKev.due}</div> : null}
-                              {thisKev.ransom ? <div style={{ fontSize: 11, color: "var(--sev-critical)" }}>⚡ Ransomware campaign use</div> : null}
-                            </div>
-                          ) : (
-                            <span>Not listed in current CISA KEV catalog</span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                          Federal Known Exploited Vulnerabilities catalog
-                        </div>
-                      </div>
-                      <div style={{ marginTop: 8 }}>
-                        <a
-                          href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{ fontSize: 11, color: "var(--chart-1)", textDecoration: "underline" }}
-                        >
-                          Open KEV Catalog ↗
-                        </a>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* 5. FIRST EPSS */}
-                {(() => {
-                  var thisEpss =
-                    activeIntel && activeIntel.epss && typeof activeIntel.epss.score === "number"
-                      ? activeIntel.epss
-                      : cveList.length === 1
-                        ? epssInfo
-                        : null;
-                  return (
-                    <div
-                      style={{
-                        padding: "10px 12px",
-                        background: "var(--surface-200)",
-                        borderRadius: "var(--radius-md)",
-                        border: "1px solid var(--border)",
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                          <strong style={{ fontSize: 12, color: "var(--ink)" }}>5. FIRST EPSS</strong>
-                          <span className="vl-badge" style={{ fontSize: 10, padding: "1px 6px" }}>Prediction</span>
-                        </div>
-                        <div style={{ fontSize: 12, color: "var(--ink)", marginBottom: 4 }}>
-                          {thisEpss ? (
-                            <div>
-                              <span>
-                                <strong>{(thisEpss.score * 100).toFixed(1)}%</strong> probability
-                                {thisEpss.percentile != null
-                                  ? " (" +
-                                    (thisEpss.percentile <= 1
-                                      ? thisEpss.percentile * 100
-                                      : thisEpss.percentile
-                                    ).toFixed(0) +
-                                    "th pct)"
-                                  : ""}
-                              </span>
-                              <div
-                                style={{
-                                  width: "100%",
-                                  height: 6,
-                                  background: "var(--surface-300)",
-                                  borderRadius: 3,
-                                  overflow: "hidden",
-                                  marginTop: 4,
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    width: Math.min(100, Math.max(4, thisEpss.score * 100)) + "%",
-                                    height: "100%",
-                                    background:
-                                      thisEpss.score > 0.5
-                                        ? "var(--sev-critical)"
-                                        : thisEpss.score > 0.1
-                                          ? "var(--sev-high)"
-                                          : "var(--chart-1)",
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          ) : (
-                            <span>{intelLoading ? "Loading EPSS data…" : "No data"}</span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 2 }}>
-                          Predicted probability of exploitation in 30 days
-                        </div>
-                      </div>
-                      <div style={{ marginTop: 8 }}>
-                        <a
-                          href="https://www.first.org/epss/"
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{ fontSize: 11, color: "var(--chart-1)", textDecoration: "underline" }}
-                        >
-                          Open EPSS ↗
-                        </a>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* 6. Google OSV.dev */}
-                {(() => {
-                  var osvInfo = activeIntel && activeIntel.sources && activeIntel.sources.osv;
-                  var isIndexed = !!(osvInfo && osvInfo.indexed);
-                  return (
-                    <div
-                      style={{
-                        padding: "10px 12px",
-                        background: "var(--surface-200)",
-                        borderRadius: "var(--radius-md)",
-                        border: isIndexed ? "1px solid var(--border)" : "1px dashed var(--border)",
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "space-between",
-                        opacity: isIndexed ? 1 : 0.9,
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                          <strong style={{ fontSize: 12, color: "var(--ink)" }}>6. Google OSV.dev</strong>
-                          <span
-                            className={"vl-badge " + (isIndexed ? "vl-badge-success" : "")}
-                            style={{
-                              fontSize: 10,
-                              padding: "1px 6px",
-                              background: isIndexed ? "rgba(16, 185, 129, 0.15)" : "var(--surface-300)",
-                              color: isIndexed ? "var(--accent-green, #10b981)" : "var(--ink-muted)",
-                            }}
-                          >
-                            {isIndexed ? "● In OSV Catalog" : "Not in OSV (Package DB)"}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 12, color: "var(--ink)", marginBottom: 4 }}>
-                          {isIndexed ? "Open-source package advisory verified" : "Open-source package & library database"}
-                        </div>
-                        <div style={{ fontSize: 11, color: "var(--ink-muted)", lineHeight: "15px" }}>
-                          {isIndexed
-                            ? "Affected version range checks mapped (npm, PyPI, Go, Maven, Debian/Ubuntu)."
-                            : "OSV only catalogs open-source packages. Standalone software & OS CVEs are tracked via NVD, MITRE & Exploit-DB."}
-                        </div>
-                      </div>
-                      <div style={{ marginTop: 8 }}>
-                        {isIndexed ? (
-                          <a
-                            href={"https://osv.dev/vulnerability/" + encodeURIComponent(curCve)}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{ fontSize: 11, color: "var(--chart-1)", textDecoration: "underline", fontWeight: 600 }}
-                          >
-                            Open OSV Advisory ↗
-                          </a>
-                        ) : (
-                          <a
-                            href={"https://osv.dev/list?q=" + encodeURIComponent(curCve)}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{ fontSize: 11, color: "var(--ink-muted)", textDecoration: "underline" }}
-                            title="Search OSV.dev for any matching package aliases"
-                          >
-                            Search OSV Catalog ↗
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* Extended Research & Advisory Links */}
-              <div
-                style={{
-                  marginTop: 6,
-                  marginBottom: 12,
-                  padding: "10px 14px",
-                  background: "var(--surface-100)",
-                  borderRadius: "var(--radius-md)",
-                  border: "1px dashed var(--border)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 10,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-                    Extended Research ({curCve}):
-                  </span>
-                  <a
-                    className="vl-cve"
-                    href={"https://euvd.enisa.europa.eu/vulnerabilities?search=" + encodeURIComponent(curCve)}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ fontSize: 11, padding: "2px 8px" }}
-                  >
-                    🇪🇺 EUVD (ENISA) ↗
-                  </a>
-                  <a
-                    className="vl-cve"
-                    href={"https://vulnerability.circl.lu/vuln/" + encodeURIComponent(curCve)}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ fontSize: 11, padding: "2px 8px" }}
-                  >
-                    CIRCL Lookup ↗
-                  </a>
-                  <a
-                    className="vl-cve"
-                    href={"https://www.rapid7.com/db/search/?q=" + encodeURIComponent(curCve)}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ fontSize: 11, padding: "2px 8px" }}
-                  >
-                    Rapid7 / Metasploit ↗
-                  </a>
-                  <a
-                    className="vl-cve"
-                    href={"https://packetstormsecurity.com/search/?q=" + encodeURIComponent(curCve)}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ fontSize: 11, padding: "2px 8px" }}
-                  >
-                    Packet Storm ↗
-                  </a>
-                  <a
-                    className="vl-cve"
-                    href={"https://www.zerodayinitiative.com/advisories/search/?q=" + encodeURIComponent(curCve)}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ fontSize: 11, padding: "2px 8px" }}
-                  >
-                    ZDI Zero Day ↗
-                  </a>
-                </div>
-                <span style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                  One-click live advisory research
-                </span>
-              </div>
-
-              {/* Exploit-DB Exploit Details (Cards) */}
-              {curExploits.length ? (
-                <div style={{ marginTop: 12 }}>
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      marginBottom: 8,
-                    }}
-                  >
-                    <span
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: "var(--ink)",
-                      }}
-                    >
-                      {"Exploit-DB Public Exploits (" + curExploits.length + ")"}
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 8,
-                    }}
-                  >
-                    {curExploits.map(function (exp, idx) {
-                      var edbIdNum = String(exp.id).replace(/^edb-/i, "");
-                      var edbUrl =
-                        exp.url ||
-                        "https://www.exploit-db.com/exploits/" + edbIdNum;
-                      return (
-                        <div
-                          key={exp.id + "-" + idx}
-                          style={{
-                            padding: "8px 10px",
-                            background: "var(--surface-200)",
-                            borderRadius: "var(--radius-md)",
-                            border: "1px solid var(--border)",
-                            fontSize: 13,
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 6,
-                              flexWrap: "wrap",
-                              marginBottom: 4,
-                            }}
-                          >
-                            <span
-                              className="vl-mono"
-                              style={{
-                                background: "var(--surface-300)",
-                                padding: "2px 6px",
-                                borderRadius: "var(--radius-sm)",
-                                fontWeight: 600,
-                                fontSize: 11,
-                              }}
-                            >
-                              {"EDB-" + edbIdNum}
-                            </span>
-                            {exp.platform ? (
-                              <span
-                                style={{
-                                  fontSize: 11,
-                                  padding: "1px 5px",
-                                  borderRadius: "var(--radius-sm)",
-                                  background: "var(--surface-100)",
-                                  border: "1px solid var(--border)",
-                                }}
-                              >
-                                {exp.platform}
-                              </span>
-                            ) : null}
-                            {exp.type ? (
-                              <span
-                                style={{
-                                  fontSize: 11,
-                                  padding: "1px 5px",
-                                  borderRadius: "var(--radius-sm)",
-                                  background: "var(--surface-100)",
-                                  border: "1px solid var(--border)",
-                                  color: "var(--ink-muted)",
-                                }}
-                              >
-                                {exp.type}
-                              </span>
-                            ) : null}
-                            {exp.date ? (
-                              <span
-                                style={{
-                                  fontSize: 11,
-                                  color: "var(--ink-muted)",
-                                  marginLeft: "auto",
-                                }}
-                              >
-                                {exp.date}
-                              </span>
-                            ) : null}
-                          </div>
-                          <div>
-                            <a
-                              href={edbUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              style={{
-                                fontWeight: 500,
-                                color: "var(--chart-1)",
-                                textDecoration: "underline",
-                              }}
-                            >
-                              {exp.title || "Exploit #" + edbIdNum}
-                            </a>
-                          </div>
-                          {exp.author ? (
-                            <div
-                              style={{
-                                fontSize: 11,
-                                color: "var(--ink-muted)",
-                                marginTop: 2,
-                              }}
-                            >
-                              Author: {exp.author}
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
+            <section className="dt-box dt-intel">
+              <LinkedRecords
+                cve={curCve}
+                cves={cveList}
+                onPick={setSelectedCve}
+                intel={activeIntel}
+                loading={intelLoading}
+                failed={intelFailed}
+                refreshing={intelRefreshing}
+                readOnly={ro}
+                scannerKev={!!(f.kev)}
+                onRefresh={refreshCurCve}
+              />
             </section>
           ) : null}
           <section className="dt-box">
@@ -1694,7 +1056,7 @@ export function Detail(p) {
           <Evidence key={f.key} fkey={f.key} name={f.name} ctx={ctx} readOnly={ro} />
         </section>
         <section className="dt-box">
-          <span className="vl-label">AI Triage &amp; Agent Reasoning Trace</span>
+          <span className="vl-label">AI triage &amp; agent reasoning trace</span>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
             <V.Button
               size="sm"
@@ -1735,11 +1097,11 @@ export function Detail(p) {
                 }
               }}
             >
-              {triageSt[0].busy ? "Running 4-Agent Triage…" : "Run AI Triage"}
+              {triageSt[0].busy ? "Running 4-agent triage…" : "Run AI triage"}
             </V.Button>
           </div>
           {triageSt[0].err ? (
-            <div className="up-err" style={{ marginTop: 8 }}>
+            <div className="up-err" role="alert" style={{ marginTop: 8 }}>
               {triageSt[0].err}
             </div>
           ) : null}
@@ -1752,7 +1114,7 @@ export function Detail(p) {
                 var statusLabel = r.verified
                   ? "Verified"
                   : r.needs_review
-                    ? "Needs Human Review"
+                    ? "Needs human review"
                     : "Pending";
                 var retryCount = typeof r.retries === "number" ? r.retries : 0;
                 var rem = r.remediation || {};
@@ -1819,22 +1181,14 @@ export function Detail(p) {
                     {traces.length ? (
                       <div style={{ marginTop: 10 }}>
                         <span className="vl-label">
-                          {"Agent Reasoning Trace (" + traces.length + ")"}
+                          {"Agent reasoning trace (" + traces.length + ")"}
                         </span>
-                        <div
-                          style={{
-                            marginTop: 6,
-                            padding: 8,
-                            borderRadius: 6,
-                            background: "var(--bg-subtle, rgba(0,0,0,0.04))",
-                          }}
-                        >
+                        <div className="ti-trace">
                           {traces.map(function (t, ti) {
                             return (
                               <div
                                 key={ti}
-                                className="vl-mono"
-                                style={{ padding: "3px 0", fontSize: 11 }}
+                                className="vl-mono ti-trace-row"
                               >
                                 {"[" +
                                   String(t.agent || "").toUpperCase() +
@@ -2158,6 +1512,8 @@ export function Detail(p) {
                   <V.Button
                     size="sm"
                     variant="primary"
+                    restricted={ro}
+                    restrictedReason={RO_REASON}
                     disabled={
                       rs[0].trim().length < 5 ||
                       (mode === "accepted" && (!until[0] || until[0] < AS_OF))
@@ -2180,6 +1536,8 @@ export function Detail(p) {
                   <V.Button
                     size="sm"
                     icon="shield"
+                    restricted={ro}
+                    restrictedReason={RO_REASON}
                     onClick={function () {
                       setMode("accepted");
                     }}
@@ -2191,6 +1549,8 @@ export function Detail(p) {
                   <V.Button
                     size="sm"
                     icon="ban"
+                    restricted={ro}
+                    restrictedReason={RO_REASON}
                     onClick={function () {
                       setMode("fp");
                     }}
@@ -2204,6 +1564,8 @@ export function Detail(p) {
                   size="sm"
                   variant="ghost"
                   icon="book"
+                  restricted={ro}
+                  restrictedReason={RO_REASON}
                   onClick={toLibrary}
                 >
                   Save write-up to library

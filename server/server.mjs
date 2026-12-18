@@ -85,6 +85,19 @@ const rawDbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
 export const isPostgres = !!(
   /^postgres(ql)?:\/\//.test(rawDbUrl) || process.env.POSTGRES_HOST
 );
+/* Postgres is the only supported deployment. SQLite only on explicit opt-in (dev/tests): VL_DEV_SQLITE=1, --dev-sqlite, or DB_PATH. */
+const sqliteOptIn =
+  process.env.VL_DEV_SQLITE === "1" ||
+  process.argv.includes("--dev-sqlite") ||
+  !!process.env.DB_PATH;
+if (!isPostgres && !sqliteOptIn) {
+  console.error(
+    "VAPTLens: PostgreSQL is required and no database is configured. Set DATABASE_URL=postgres://user:password@host:5432/dbname " +
+      "(or POSTGRES_HOST with POSTGRES_USER/POSTGRES_PASSWORD/POSTGRES_DB) and start again; docker compose sets it for you. " +
+      "SQLite is for local development and tests only: opt in with VL_DEV_SQLITE=1, `npm run server:sqlite` (--dev-sqlite) or an explicit DB_PATH.",
+  );
+  process.exit(1);
+}
 
 /* ---------- database adapter: one SQL dialect ($1 params, TEXT/INTEGER columns) for both engines ---------- */
 let pool = null;
@@ -136,9 +149,12 @@ if (isPostgres) {
   };
 } else {
   const { DatabaseSync } = await import("node:sqlite");
-  const dbPath =
-    process.env.DB_PATH ||
-    (existsSync("/data") ? "/data/vaptlens.db" : "./vaptlens.db");
+  const dbPath = process.env.DB_PATH || "./vaptlens.db";
+  console.error(
+    "WARNING: using SQLite at " +
+      dbPath +
+      " - development/testing only, not a supported deployment. Set DATABASE_URL for Postgres.",
+  );
   const dir = dirname(dbPath);
   if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true });
   sqlite = new DatabaseSync(dbPath);
@@ -2409,7 +2425,9 @@ route("GET", "/api/intel/cve/:cve", {}, async (req, ctx) => {
   if (!/^CVE-\d{4}-\d{4,}$/i.test(cve)) {
     fail(400, "Invalid CVE format. Expected CVE-YYYY-NNNN");
   }
-  const data = await intel.getCveIntel(cve);
+  const refresh = ctx.url.searchParams.get("refresh") === "1";
+  if (refresh && ctx.user.role === AUDITOR) fail(403, "Your role can't refresh intelligence.");
+  const data = await intel.getCveIntel(cve, { refresh });
   if (!data) fail(404, "CVE not found");
   return { body: data };
 });

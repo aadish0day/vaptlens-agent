@@ -426,6 +426,19 @@ export type CveExploit = {
   url?: string;
 };
 
+export type LinkedRecord = {
+  source: string;
+  id: string;
+  url: string;
+  link: "explicit" | "parsed" | "inferred";
+  via: string;
+  verify: boolean;
+  checked?: string | null;
+  state?: "listed" | "not_listed" | "unknown";
+  note?: string;
+  date?: string;
+};
+
 export type CveIntel = {
   cve: string;
   description?: string;
@@ -437,6 +450,8 @@ export type CveIntel = {
   references?: string[];
   kev?: {
     listed: boolean;
+    state?: "listed" | "not_listed" | "unknown";
+    checked?: string | null;
     due?: string;
     added?: string;
     ransom?: boolean;
@@ -446,6 +461,8 @@ export type CveIntel = {
     percentile?: number;
   };
   exploits?: CveExploit[];
+  linked?: LinkedRecord[];
+  offline?: boolean;
   sources?: Record<string, { name: string; url?: string; [key: string]: any }>;
   source?: string;
 };
@@ -480,8 +497,8 @@ export var INTEL = {
       body: feed ? { feed: feed } : {},
     });
   },
-  cve: function (cve: string): Promise<CveIntel> {
-    return api("/api/intel/cve/" + enc(cve));
+  cve: function (cve: string, refresh?: boolean): Promise<CveIntel> {
+    return api("/api/intel/cve/" + enc(cve) + (refresh ? "?refresh=1" : ""));
   },
   lookup: function (cves: string[]): Promise<Record<string, CveIntel>> {
     return api("/api/intel/lookup", {
