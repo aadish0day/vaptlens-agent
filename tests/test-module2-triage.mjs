@@ -1015,8 +1015,8 @@ await check("UI-DETAIL-01: Detail.tsx renders AI Triage & Agent Reasoning Trace 
     const html = ssr.renderToStaticMarkup(
       ssr.React.createElement(ssr.Detail, { row: { _f: f }, ctx: mockCtx, onClose: () => {} }),
     );
-    assert.ok(html.includes("AI Triage") && html.includes("Reasoning Trace"), "Expected AI Triage & Agent Reasoning Trace section in Detail drawer");
-    assert.ok(html.includes("Run AI Triage"), "Expected Run AI Triage button");
+    assert.ok(html.includes("AI triage") && html.includes("reasoning trace"), "Expected AI Triage & Agent Reasoning Trace section in Detail drawer");
+    assert.ok(html.includes("Run AI triage"), "Expected Run AI Triage button");
   } finally {
     globalThis.localStorage = prevLS;
   }

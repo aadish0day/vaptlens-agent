@@ -241,7 +241,7 @@ The academic core of the project includes a formal benchmarking experiment evalu
 | **Frontend UI**            | React 18, TypeScript, Vite, Tailwind CSS, Radix UI, Lucide Icons, react-grid-layout |
 | **Client-Side Processing** | PapaParse, fast-xml-parser, jsPDF, html2canvas, docx, DOMPurify                     |
 | **Backend API**            | Node.js 22 LTS, Express / native HTTP, REST, scrypt password hashing                |
-| **Database**               | PostgreSQL 16 (production/Docker) & node:sqlite (local development fallback)        |
+| **Database**               | PostgreSQL 16 (required); node:sqlite only for tests and local hacking              |
 | **Workflow Automation**    | n8n (Docker container, Webhook integrations, signed expiring URLs)                  |
 | **AI & LLM Services**      | Anthropic Claude API, Google Gemini API, OpenAI API, NVD REST API v2                |
 | **Container & Hosting**    | Docker, Docker Compose, Nginx (TLS, CSP `connect-src 'self'`)                       |
@@ -271,10 +271,12 @@ The academic core of the project includes a formal benchmarking experiment evalu
 
 ## 11. Quick Start & Setup
 
+Postgres is required to run VAPTLens. SQLite is only for `npm test` and quick local hacking (`npm run server:sqlite`).
+
 ### Prerequisites
 
 - Node.js 22+ & npm
-- Docker & Docker Compose (optional for full containerized stack)
+- PostgreSQL 16 (or Docker & Docker Compose, which run it for you)
 - Git
 
 ### Local Development Setup
@@ -297,13 +299,16 @@ The academic core of the project includes a formal benchmarking experiment evalu
    ```bash
    cp .env.example .env
    # Edit .env to supply your LLM API keys (GEMINI_API_KEY, ANTHROPIC_API_KEY, etc.)
+   # and DATABASE_URL=postgres://user:password@localhost:5432/vaptlens
    ```
 
 4. **Run the local development stack:**
 
    ```bash
-   # Terminal 1: Start API server (SQLite mode)
+   # Terminal 1: Start API server (needs DATABASE_URL; it refuses to start without Postgres)
    npm run server
+   # or, for quick hacking without Postgres (SQLite, dev/test only):
+   # npm run server:sqlite
 
    # Terminal 2: Start Vite frontend
    npm run dev
@@ -313,9 +318,24 @@ The academic core of the project includes a formal benchmarking experiment evalu
 
 5. **Run tests:**
    ```bash
-   npm test
+   npm test                                   # API check on a temporary SQLite database
+   DATABASE_URL=postgres://… node server/check.mjs   # same check against Postgres
    npm run typecheck
    ```
+
+### Moving data from SQLite to Postgres
+
+If you ran an older version that stored data in `./vaptlens.db`, move it with `scripts/backup.mjs`. The restore verifies the archive's SHA-256 checksum and the audit hash chain first, then replaces everything in the target database.
+
+```bash
+# 1. Back up the SQLite database (writes a .json.gz and a .sha256 file to ./backups, or BACKUP_DIR)
+DB_PATH=./vaptlens.db node scripts/backup.mjs backup
+
+# 2. Restore it into Postgres (keep the .sha256 file next to the archive)
+DATABASE_URL=postgres://… node scripts/backup.mjs restore backups/<file>.json.gz
+```
+
+Set `BACKUP_SECRET` (or pass `--secret <key>`) on both commands to sign and verify the archive with an HMAC.
 
 ---
 

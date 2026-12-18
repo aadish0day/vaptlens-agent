@@ -11,6 +11,23 @@ const FILES = [
   "src/styles/app.css",
   "src/styles/ui.css",
   "src/styles/ui-extra.css",
+  "src/dbconsole/dbconsole.css",
+  "src/dbconsole/css/filters.css",
+  "src/dbconsole/css/cells.css",
+  "src/dbconsole/css/grid.css",
+  "src/dbconsole/css/side.css",
+  "src/dbconsole/css/schema.css",
+  "src/dbconsole/css/objects.css",
+  "src/dbconsole/css/migrate.css",
+  "src/dbconsole/css/sqled.css",
+  "src/dbconsole/css/results.css",
+  "src/dbconsole/css/library.css",
+  "src/dbconsole/css/plan.css",
+  "src/dbconsole/css/health.css",
+  "src/dbconsole/css/monitor.css",
+  "src/dbconsole/css/security.css",
+  "src/dbconsole/css/data.css",
+  "src/dbconsole/css/shell.css",
 ];
 
 /* Breakpoints usable in media queries (CSS variables can't be used there).
