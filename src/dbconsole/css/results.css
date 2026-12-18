@@ -1,0 +1,149 @@
+/* DB Studio results styles (Phase 6). Tokens only. */
+
+/* editor toolbar: snippets, format; secondary actions inline, or in "More" on phones */
+.dbc-edbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-4) 0;
+}
+.dbc-rs-wide {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+.dbc-rs-more {
+  display: none;
+}
+.dbc-moremenu,
+.dbc-dlmenu {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 12rem;
+}
+.dbc-moremenu .vl-btn,
+.dbc-dlmenu .vl-btn {
+  justify-content: flex-start;
+}
+.dbc-dlmenu p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+}
+
+/* result bar: one tab per statement, grid/chart, download */
+.dbc-resbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-2);
+}
+.dbc-rtabs {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.dbc-rtab {
+  all: unset;
+  flex: none;
+  box-sizing: border-box;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+  color: var(--ink-muted);
+  font: var(--text-xs) var(--font-mono);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dbc-rtab:hover {
+  color: var(--ink);
+}
+.dbc-rtab.is-active {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--ink);
+}
+.dbc-rtab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* chart view */
+.dbc-chart {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.dbc-chartbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+.dbc-ycols {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.dbc-ycols legend {
+  float: left;
+  margin-right: var(--space-2);
+  font-size: var(--text-xs);
+}
+.dbc-pt {
+  fill: var(--chart-1);
+  opacity: var(--opacity-muted);
+}
+.dbc-pt-2 {
+  fill: var(--chart-2);
+}
+.dbc-pt-3 {
+  fill: var(--chart-3);
+}
+.dbc-pt-4 {
+  fill: var(--chart-4);
+}
+.dbc-pt-5 {
+  fill: var(--chart-5);
+}
+.dbc-pt-6 {
+  fill: var(--chart-6);
+}
+
+/* parameters dialog */
+.dbc-params {
+  display: grid;
+  gap: var(--space-2);
+}
+.dbc-param {
+  display: grid;
+  grid-template-columns: minmax(4rem, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+}
+.dbc-param label {
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 767px) {
+  .dbc-edbar,
+  .dbc-resbar {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+  }
+  .dbc-rs-wide {
+    display: none;
+  }
+  .dbc-rs-more {
+    display: inline-flex;
+  }
+  .dbc-chart {
+    padding: var(--space-2) var(--space-3);
+  }
+}

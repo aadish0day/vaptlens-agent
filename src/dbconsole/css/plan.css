@@ -1,0 +1,196 @@
+/* DB Studio plan styles (Phase 6). Tokens only. */
+
+/* EXPLAIN graph (71) */
+.dbc-planhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+.dbc-planhead p {
+  margin: 0;
+  flex: 1 1 16rem;
+}
+.dbc-pgraph {
+  overflow: auto;
+  max-height: 70vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+  overscroll-behavior: contain;
+}
+.dbc-pgraph-in {
+  position: relative;
+}
+.dbc-pedges {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+.dbc-pedges .is-sub {
+  stroke-dasharray: 4 4;
+}
+.dbc-pbox {
+  position: absolute;
+  display: grid;
+  grid-template-rows: auto auto auto 1fr;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--canvas);
+  color: var(--ink);
+  text-align: left;
+  font: var(--text-xs) var(--font-mono);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+.dbc-pbox:hover {
+  border-color: var(--border-strong);
+}
+.dbc-pbox > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dbc-pbox-name b {
+  font-size: var(--text-sm);
+}
+.dbc-pbox.is-hot {
+  border-color: var(--signal);
+  box-shadow: inset 3px 0 0 var(--signal);
+}
+.dbc-pbox.is-sel {
+  border-color: var(--signal);
+  box-shadow: var(--ring-signal);
+}
+.dbc-pbox.is-never {
+  opacity: 0.6;
+}
+.dbc-pbox .is-warn {
+  color: var(--status-warn);
+}
+.dbc-pbox-share {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  align-self: end;
+  color: var(--ink-subtle);
+}
+.dbc-pbar {
+  flex: 1;
+  height: var(--space-1);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--surface-200);
+}
+.dbc-pbar > span {
+  display: block;
+  height: 100%;
+  background: var(--signal);
+}
+.dbc-phint {
+  margin: var(--space-2) 0 0;
+}
+.dbc-pprops {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--canvas);
+}
+.dbc-pprops-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  font-family: var(--font-mono);
+}
+.dbc-pprops dl {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  font: var(--text-xs) var(--font-mono);
+}
+.dbc-pprops dt {
+  color: var(--ink-subtle);
+}
+.dbc-pprops dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 479px) {
+  .dbc-pprops dl {
+    grid-template-columns: 1fr;
+  }
+  .dbc-pprops dd {
+    margin-bottom: var(--space-2);
+  }
+}
+
+/* Query builder (74) */
+.dbc-qb {
+  display: grid;
+  gap: var(--space-4);
+}
+.dbc-qb section {
+  display: grid;
+  gap: var(--space-2);
+}
+.dbc-qb h3 {
+  margin: 0;
+  color: var(--ink-muted);
+  font: var(--text-label) var(--font-sans);
+}
+.dbc-qb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dbc-qb-row > .vl-sel,
+.dbc-qb-row > .vl-input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.dbc-qb-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--space-1) var(--space-3);
+  max-height: 16rem;
+  overflow: auto;
+}
+.dbc-qb-col {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.dbc-qb-col .vl-input {
+  flex: 1;
+  min-width: 0;
+}
+.dbc-qb-sql {
+  margin: 0;
+  max-height: 14rem;
+  overflow: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+  font: var(--text-sm) var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dbc-pbox-hot {
+  color: var(--signal);
+  font-weight: inherit;
+}

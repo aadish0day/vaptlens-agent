@@ -1,0 +1,66 @@
+/* DB Studio library styles (Phase 6). Tokens only. Lists reuse .dbc-hist* from dbconsole.css. */
+.dbc-lib-folder > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--ink-subtle);
+  font: var(--weight-semibold) var(--text-label) var(--font-mono);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.dbc-lib-folder > summary:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+.dbc-lib-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.dbc-lib-desc {
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.dbc-lib .dbc-hist-open code {
+  -webkit-line-clamp: 2;
+}
+.dbc-lib-note,
+.dbc-lib-err {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-200);
+}
+.dbc-lib-err {
+  border-color: var(--status-danger);
+}
+.dbc-lib-note p,
+.dbc-lib-err p {
+  margin: 0;
+}
+.dbc-lib-filters {
+  display: grid;
+  gap: var(--space-3);
+}
+.dbc-lib-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+.dbc-lib-row > .dbc-field {
+  flex: 1 1 8rem;
+  min-width: 0;
+  margin: 0;
+}

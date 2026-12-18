@@ -1,0 +1,59 @@
+/* DB Studio objects styles (Phase 4). Tokens only (node scripts/check-tokens.mjs). */
+.dbc-obj-tabs {
+  overflow-x: auto; /* eight object types: scroll sideways on narrow screens */
+}
+.dbc-obj-cmt {
+  max-width: 36rem;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dbc-grid td.dbc-obj-act {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+.dbc-obj-code textarea {
+  font: var(--text-code) / var(--leading-base) var(--font-mono);
+  tab-size: 2;
+}
+.dbc-deps {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-deps li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  font: var(--type-mono-sm);
+  overflow-wrap: anywhere;
+}
+.dbc-deps a {
+  color: inherit;
+}
+.dbc-deps a:hover {
+  color: var(--signal);
+}
+.dbc-structure h3.dbc-deps-h,
+h3.dbc-deps-h {
+  margin: 0 0 var(--space-2);
+  font: var(--type-label);
+  color: var(--ink-subtle);
+}
+.dbc-obj-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.dbc-obj-note {
+  margin: 0;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

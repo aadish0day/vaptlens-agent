@@ -1,0 +1,113 @@
+/* DB Studio migrations page styles (Phase 5). Tokens only. */
+
+/* pickers: source/target or left/right side by side, stacked on narrow screens */
+.dbc-mg-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--space-3) var(--space-4);
+  align-items: start;
+  width: 100%;
+}
+.dbc-mg-pair > :last-child:not(fieldset) {
+  grid-column: 1 / -1;
+}
+.dbc-mg-side {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.dbc-mg-side legend {
+  padding: 0 var(--space-1);
+  font: var(--type-title);
+  font-size: var(--text-base);
+}
+.dbc-mg-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+}
+.dbc-mg-key .dbc-field {
+  flex: 1 1 16rem;
+}
+.dbc-mg-list {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+/* diff statements, grouped by object */
+.dbc-mg-stmts {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-mg-stmts > li {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+  min-width: 0;
+}
+.dbc-mg-stmt {
+  display: flex;
+  align-items: start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-left: var(--space-2);
+  border-left: 2px solid transparent;
+}
+.dbc-mg-stmt.is-destructive {
+  border-left-color: var(--status-danger);
+}
+.dbc-mg-stmtbody {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.dbc-mg-stmtbody code {
+  color: var(--ink-muted);
+  font: var(--text-sm) var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* long SQL scrolls inside its box */
+.dbc-mg-script {
+  justify-self: stretch;
+  max-height: 60vh;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+/* data compare: changed cells, subtle tones */
+.dbc-grid td.dbc-diff-old {
+  background: var(--status-danger-soft);
+}
+.dbc-grid td.dbc-diff-new {
+  background: var(--status-ok-soft);
+}
+.dbc-grid tr.dbc-mg-pairtop > * {
+  border-top: 1px solid var(--border-strong);
+}
+.dbc-mg-sql textarea {
+  font-family: var(--font-mono);
+}
+
+/* History with nothing recorded: centred in the panel rather than in the left-aligned settings column */
+.dbc-mg-empty {
+  justify-self: stretch;
+  padding-block: var(--space-12);
+}
+.dbc-mg-empty .vl-state-title {
+  display: block; /* .dbc-set h3 makes headings a left-aligned flex row */
+}

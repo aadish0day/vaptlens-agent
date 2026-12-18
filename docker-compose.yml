@@ -73,6 +73,35 @@ services:
     security_opt: ["no-new-privileges:true"]
     volumes: ["backups:/data/backups"]
 
+  # DB Studio: Postgres console (tables, row editor, SQL, structure) → http://localhost:5050
+  # Opt-in: docker compose --profile db up -d --build dbconsole   (password: set DBCONSOLE_PASSWORD, or read the generated one with `docker compose logs dbconsole`)
+  # Always loopback-only: it can read and change every row, so never publish it on BIND_ADDR.
+  dbconsole:
+    profiles: ["db"]
+    build: { context: ., target: dbconsole }
+    image: vaptlens-dbconsole:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports: ["127.0.0.1:${DBCONSOLE_PORT:-5050}:5050"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-vaptlens}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-vaptlens}
+      DBCONSOLE_HOST: 0.0.0.0 # inside the container; the host side is bound to 127.0.0.1 above
+      DBCONSOLE_PASSWORD: ${DBCONSOLE_PASSWORD:-} # empty = a random password is generated and printed in the logs
+      DBCONSOLE_READONLY: ${DBCONSOLE_READONLY:-0}
+      DBCONSOLE_IDLE_MINUTES: ${DBCONSOLE_IDLE_MINUTES:-30}
+      DBCONSOLE_BACKUP_DIR: /backups # scheduled backups (Database → Backups); the schedule itself is set in the page
+      DBCONSOLE_PROTECTED: ${DBCONSOLE_PROTECTED:-vl_audit,vl_users,vl_sessions,vl_meta,vl_settings,vl_workspaces,dbconsole.activity,dbconsole.users,dbconsole.settings,dbconsole.migrations,dbconsole.queries,dbconsole.history,dbconsole.metrics,dbconsole.prefs,dbconsole.sessions}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5050/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    read_only: true
+    volumes: ["dbconsole-backups:/backups"]
+    security_opt: ["no-new-privileges:true"]
+
   # Vite dev server with hot reload → http://localhost:5173
   dev:
     profiles: ["dev"]
@@ -120,4 +149,5 @@ services:
 volumes:
   pg-data:
   backups:
+  dbconsole-backups:
   n8n-data:

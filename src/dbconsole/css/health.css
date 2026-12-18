@@ -1,0 +1,178 @@
+/* DB Studio health styles (Phase 7). Tokens only. */
+
+/* advisor: findings grouped by level, each a native <details> */
+.dbc-hl-group h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+/* one panel per group, findings divided by rules: 30+ separate cards read as a wall of boxes */
+.dbc-hl-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+  overflow: hidden;
+}
+.dbc-hl-list > li + li {
+  border-top: 1px solid var(--border);
+}
+.dbc-hl-item {
+  min-width: 0;
+}
+.dbc-hl-item[open] {
+  background: var(--surface-200);
+}
+.dbc-hl-item summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+}
+.dbc-hl-item summary:hover {
+  background: var(--surface-200);
+}
+.dbc-hl-item summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px; /* inside: the panel clips anything outside */
+}
+.dbc-hl-title {
+  flex: 1 1 12rem;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+.dbc-hl-dot {
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--ink-subtle);
+}
+.dbc-hl-item.is-error .dbc-hl-dot {
+  background: var(--status-danger);
+}
+.dbc-hl-item.is-warning .dbc-hl-dot {
+  background: var(--status-warn);
+}
+.dbc-hl-body {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
+  min-width: 0;
+}
+.dbc-hl-body p {
+  margin: 0;
+}
+
+/* maintenance form */
+.dbc-hl-maint {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.dbc-hl-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-3) var(--space-4);
+  align-items: end;
+}
+.dbc-hl-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  grid-column: 1 / -1;
+}
+.dbc-hl-explain {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+}
+.dbc-hl-explain dt {
+  color: var(--ink-subtle);
+  font: var(--type-label);
+}
+.dbc-hl-explain dd {
+  margin: 0;
+}
+.dbc-hl-result {
+  display: grid;
+  gap: var(--space-2);
+}
+.dbc-hl-result p {
+  margin: 0;
+}
+.dbc-hl-notices {
+  max-height: 20rem;
+  overflow: auto;
+}
+.dbc-hl-avform {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-3);
+}
+.dbc-grid tr.dbc-hl-set td:first-child {
+  color: var(--signal);
+}
+
+/* statistics */
+.dbc-hl-filter {
+  width: min(100%, 14rem);
+}
+.dbc-hl-idx {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.dbc-grid tr.dbc-hl-unused td {
+  background: var(--status-warn-soft);
+}
+.dbc-hl-warn {
+  color: var(--status-warn);
+}
+.dbc-hl-bar {
+  min-width: 10rem;
+}
+.dbc-hl-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .dbc-hl-explain {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.dbc-hl-chev {
+  flex: none;
+  color: var(--ink-subtle);
+  transition: transform var(--duration-fast);
+}
+.dbc-hl-item[open] .dbc-hl-chev {
+  transform: rotate(90deg);
+}
+.dbc-hl-item summary::-webkit-details-marker {
+  display: none;
+}
+/* links in a finding: ink + underline like the alert banner, not the browser's blue/purple */
+.dbc-hl-body a {
+  color: var(--ink);
+  text-underline-offset: 0.2em;
+}
+.dbc-hl-body a:hover {
+  text-decoration-thickness: 2px;
+}

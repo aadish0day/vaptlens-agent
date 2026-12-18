@@ -1,0 +1,1740 @@
+/* DB Studio (dbconsole): layout and data grid on top of tokens.css + the @/ui component styles. Tokens only. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  overflow: hidden; /* panes scroll themselves */
+  background: var(--canvas);
+  color: var(--ink);
+  font: var(--type-body);
+  font-size: var(--text-base);
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.dbc-grow {
+  flex: 1;
+}
+.dbc-muted {
+  color: var(--ink-muted);
+  margin: 0;
+}
+.dbc-faint {
+  color: var(--ink-subtle);
+  font-weight: var(--weight-regular);
+}
+.dbc-mono,
+.dbc-mono input {
+  font-family: var(--font-mono);
+}
+.dbc-pad {
+  margin: 0;
+  padding: var(--space-3);
+}
+.dbc-center {
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+.dbc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--space-5);
+  padding: 0 var(--space-1\.5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  font: var(--weight-medium) var(--text-xs) var(--font-mono);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+.dbc-badge.is-signal {
+  color: var(--signal);
+  border-color: var(--signal);
+}
+.dbc-badge.is-ok {
+  color: var(--status-ok);
+  border-color: var(--status-ok);
+}
+
+/* ---------- sign in ---------- */
+.dbc-login {
+  height: 100%;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+}
+.dbc-login form {
+  width: min(100%, 22rem);
+  display: grid;
+  gap: var(--space-4);
+}
+.dbc-login h1 {
+  margin: 0;
+  font: var(--type-title-lg);
+  letter-spacing: var(--tracking-tight);
+}
+
+/* ---------- shell ---------- */
+.dbc-shell {
+  height: 100%;
+  display: grid;
+  grid-template: var(--nav-height) 1fr / var(--sidebar-width) minmax(0, 1fr);
+  grid-template-areas: "top top" "side main";
+}
+.dbc-top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-100);
+  min-width: 0;
+}
+.dbc-menu {
+  display: none;
+}
+.dbc-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.dbc-db {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-muted);
+  font: var(--text-xs) var(--font-mono);
+}
+.dbc-side {
+  grid-area: side;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--surface-100);
+}
+/* pages (SQL editor, Database, Diagram) share the table-link look: one navigation vocabulary */
+.dbc-pages {
+  display: grid;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.dbc-pages a {
+  font-family: var(--font-sans);
+  font-weight: var(--weight-medium);
+}
+.dbc-pages a[aria-current="page"] svg {
+  color: var(--signal);
+}
+.dbc-side-head {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+.dbc-side-head > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.dbc-tables {
+  flex: 1;
+  overflow: auto;
+  padding: var(--space-1) 0 var(--space-4);
+}
+.dbc-schema {
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  font: var(--weight-semibold) var(--text-label) var(--font-mono);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--ink-subtle);
+}
+.dbc-pages a,
+.dbc-tables a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--row-height-compact);
+  padding: 0 var(--space-3);
+  border-left: 2px solid transparent;
+  color: var(--ink-muted);
+  text-decoration: none;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.dbc-pages a:hover,
+.dbc-tables a:hover {
+  background: var(--surface-200);
+  color: var(--ink);
+}
+.dbc-pages a[aria-current="page"],
+.dbc-tables a[aria-current="page"] {
+  background: var(--surface-200);
+  color: var(--ink);
+  border-left-color: var(--signal);
+}
+.dbc-tname {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.dbc-est {
+  font: var(--text-xs) var(--font-mono);
+  color: var(--ink-subtle);
+}
+.dbc-side-empty {
+  margin: 0;
+  padding: var(--space-4) var(--space-3);
+  color: var(--ink-subtle);
+}
+.dbc-scrim {
+  display: none;
+}
+.dbc-main {
+  grid-area: main;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- page header, tabs, toolbar ---------- */
+.dbc-ph {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-4) var(--space-4) 0;
+}
+.dbc-ph h2 {
+  margin: 0;
+  font: var(--weight-semibold) var(--text-xl) var(--font-mono);
+  letter-spacing: var(--tracking-tight);
+  overflow-wrap: anywhere;
+}
+.dbc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-bottom: var(--space-0\.5);
+}
+.dbc-tabs {
+  padding: var(--space-2) var(--space-4) 0;
+  border-bottom: 1px solid var(--border);
+}
+.dbc-tabs .vl-tabs {
+  border-bottom: 0; /* .dbc-tabs draws the rule */
+  overflow-y: hidden;
+}
+.dbc-tabs .vl-tab-indicator {
+  bottom: 0;
+}
+.dbc-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+.dbc-note {
+  margin: 0 var(--space-4) var(--space-3);
+}
+.dbc-filters {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 var(--space-4) var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+}
+.dbc-frow {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) 8rem minmax(8rem, 2fr) var(--control-md);
+  gap: var(--space-2);
+  align-items: center;
+}
+.dbc-fval {
+  min-width: 0;
+}
+.dbc-factions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ---------- data grid ---------- */
+.dbc-gridwrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  background: var(--surface-100);
+}
+.dbc-gridwrap.is-boxed {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.dbc-grid {
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font: var(--text-base) / var(--leading-base) var(--font-mono);
+}
+.dbc-grid th,
+.dbc-grid td {
+  height: var(--row-height-compact);
+  max-width: 22rem;
+  padding: 0 var(--space-3);
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.dbc-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-raised);
+  height: auto;
+  padding: var(--space-2) var(--space-3);
+  vertical-align: bottom;
+  background: var(--surface-200);
+}
+.dbc-sort {
+  all: unset;
+  display: block;
+  width: 100%;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.dbc-sort:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.dbc-sort:hover .dbc-col {
+  color: var(--signal);
+}
+.dbc-col {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--weight-semibold) var(--text-base) var(--font-sans);
+  color: var(--ink);
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+.dbc-type {
+  display: block;
+  font: var(--text-xs) var(--font-mono);
+  color: var(--signal);
+}
+.dbc-arrow {
+  color: var(--signal);
+}
+.dbc-grid .dbc-sel {
+  position: sticky;
+  left: 0;
+  z-index: var(--z-grid);
+  width: var(--control-lg);
+  min-width: var(--control-lg);
+  padding: 0;
+  text-align: center;
+  background: var(--surface-100);
+}
+.dbc-grid thead .dbc-sel {
+  z-index: var(--z-sticky);
+  background: var(--surface-200);
+}
+.dbc-sel input {
+  accent-color: var(--signal);
+}
+.dbc-num {
+  width: var(--control-lg);
+  color: var(--ink-subtle);
+  text-align: right;
+}
+.dbc-grid tbody tr:hover td {
+  background: var(--surface-200);
+}
+.dbc-grid tbody tr[aria-selected="true"] td {
+  background: var(--signal-soft);
+}
+.dbc-grid td.is-null {
+  color: var(--ink-subtle);
+  font-style: italic;
+}
+.dbc-grid td.is-edit {
+  cursor: cell;
+}
+.dbc-grid td.is-saving {
+  opacity: var(--opacity-dimmed);
+}
+.dbc-grid td.is-editing {
+  padding: 0;
+  overflow: visible;
+}
+.dbc-grid td.is-editing input {
+  width: 100%;
+  min-width: 12rem;
+  height: var(--row-height-compact);
+  padding: 0 var(--space-3);
+  border: 0;
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+  background: var(--surface-100);
+  color: var(--ink);
+  font: inherit;
+}
+.dbc-open {
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.dbc-grid tr:hover .dbc-open,
+.dbc-open:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .dbc-open {
+    opacity: 1;
+  }
+}
+.dbc-loadbar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: var(--z-sticky);
+  height: 2px;
+  overflow: hidden;
+}
+.dbc-loadbar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 30%;
+  background: var(--signal);
+  animation: dbc-slide calc(var(--duration-slow) * 3) var(--ease-standard) infinite;
+}
+@keyframes dbc-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+.dbc-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--surface-100);
+}
+.dbc-foot .vl-pager {
+  flex: 1;
+}
+
+/* ---------- structure ---------- */
+.dbc-structure {
+  /* fills the rest of the page: sized to a short tab's content it stopped mid-screen and, with the vertical
+     scrollbar taking width, could tip the content into a horizontal scrollbar too */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* wide tables scroll inside their box, not the page */
+  grid-auto-rows: max-content; /* keeps clipped children (alerts) at full height */
+  gap: var(--space-8);
+  align-content: start;
+  padding: var(--space-4);
+}
+.dbc-structure h3 {
+  margin: 0 0 var(--space-2);
+  font: var(--type-title);
+  font-size: var(--text-md);
+}
+.dbc-structure .dbc-grid td {
+  max-width: 36rem;
+}
+.dbc-deflist {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-deflist li {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+}
+.dbc-defname {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--weight-semibold) var(--text-base) var(--font-mono);
+}
+.dbc-deflist code {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink-muted);
+  font: var(--text-sm) var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- row drawer ---------- */
+.dbc-rowform {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.dbc-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+.dbc-flabel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dbc-flabel b {
+  font: var(--weight-semibold) var(--text-base) var(--font-mono);
+}
+.dbc-flabel .dbc-type {
+  display: inline;
+}
+.dbc-default {
+  font: var(--text-xs) var(--font-mono);
+}
+.dbc-native {
+  height: var(--control-md);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-100);
+  color: var(--ink);
+  font: var(--text-base) var(--font-mono);
+}
+.dbc-fopts {
+  display: flex;
+  gap: var(--space-4);
+}
+.dbc-pre {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--canvas);
+  font: var(--text-code) / var(--leading-base) var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- SQL editor ---------- */
+.dbc-editor {
+  display: grid;
+  padding: var(--space-3) var(--space-4) 0;
+}
+/* CodeMirror: frame like an input, token colours */
+.dbc-cm {
+  min-height: 10rem;
+  height: 30vh;
+  overflow: hidden;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-100);
+}
+.dbc-cm:focus-within {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 1px var(--signal);
+}
+.dbc-cm .cm-editor {
+  height: 100%;
+  color: var(--ink);
+  background: transparent;
+  font: var(--text-md) / var(--leading-lg) var(--font-mono);
+}
+.dbc-cm .cm-editor.cm-focused {
+  outline: none;
+}
+.dbc-cm .cm-scroller {
+  font-family: var(--font-mono);
+}
+.dbc-cm .cm-gutters {
+  color: var(--ink-subtle);
+  background: var(--surface-200);
+  border-right: 1px solid var(--border);
+}
+.dbc-cm .cm-activeLine,
+.dbc-cm .cm-activeLineGutter {
+  background: var(--signal-soft);
+}
+.dbc-cm .cm-cursor {
+  border-left-color: var(--ink);
+}
+.dbc-cm .cm-selectionBackground,
+.dbc-cm .cm-focused .cm-selectionBackground,
+.dbc-cm .cm-content ::selection {
+  background: var(--signal-soft);
+}
+.dbc-cm .cm-matchingBracket {
+  background: var(--surface-300);
+  outline: 1px solid var(--border-strong);
+}
+.dbc-cm .cm-tooltip {
+  color: var(--ink);
+  background: var(--surface-100);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+.dbc-cm .cm-tooltip-autocomplete ul li[aria-selected] {
+  color: var(--ink);
+  background: var(--signal-soft);
+}
+.dbc-cm .cm-completionDetail {
+  color: var(--ink-subtle);
+}
+.dbc-cm-kw {
+  color: var(--signal);
+  font-weight: var(--weight-semibold);
+}
+.dbc-cm-str {
+  color: var(--status-ok);
+}
+.dbc-cm-num {
+  color: var(--chart-3);
+}
+.dbc-cm-comment {
+  color: var(--ink-subtle);
+  font-style: italic;
+}
+.dbc-cm-type {
+  color: var(--chart-2);
+}
+.dbc-cm-op {
+  color: var(--ink-muted);
+}
+
+/* query tabs */
+.dbc-qtabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  overflow-x: auto;
+  padding: var(--space-3) var(--space-4) 0;
+}
+.dbc-qtab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+}
+.dbc-qtab.is-active {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
+.dbc-qtab button[role="tab"],
+.dbc-qtab input {
+  all: unset;
+  box-sizing: border-box;
+  max-width: 12rem;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  overflow: hidden;
+  font: var(--weight-medium) var(--text-sm) var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dbc-qtab input {
+  width: 9rem;
+  cursor: text;
+}
+.dbc-qtab button[role="tab"]:focus-visible,
+.dbc-qtab input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* EXPLAIN plan */
+.dbc-plan {
+  padding: var(--space-3) var(--space-4);
+}
+.dbc-plan > p {
+  margin: 0 0 var(--space-3);
+}
+.dbc-plantree,
+.dbc-plantree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-plantree ul {
+  margin-left: var(--space-3);
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--border);
+}
+.dbc-plantree li {
+  padding-top: var(--space-2);
+}
+.dbc-pnode {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--canvas);
+}
+.dbc-pnode.is-hot {
+  border-color: var(--signal);
+  box-shadow: inset 3px 0 0 var(--signal);
+}
+.dbc-pname {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font: var(--text-base) var(--font-mono);
+}
+.dbc-pnode code {
+  color: var(--ink-muted);
+  font: var(--text-sm) var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.dbc-pstats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  color: var(--ink-subtle);
+  font: var(--text-xs) var(--font-mono);
+}
+.dbc-pstats .is-warn {
+  color: var(--status-warn);
+}
+.dbc-runbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.dbc-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-muted);
+  font: var(--text-xs) var(--font-mono);
+}
+.dbc-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--ink-subtle);
+}
+.dbc-status.is-ok .dbc-dot {
+  background: var(--status-ok);
+}
+.dbc-status.is-err .dbc-dot {
+  background: var(--status-danger);
+}
+.dbc-status.is-run .dbc-dot {
+  background: var(--signal);
+  animation: dbc-pulse calc(var(--duration-slow) * 3) var(--ease-standard) infinite alternate;
+}
+@keyframes dbc-pulse {
+  to {
+    opacity: var(--opacity-dimmed);
+  }
+}
+.dbc-sqlerr {
+  margin: 0 var(--space-4) var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--status-danger);
+  border-radius: var(--radius-card);
+  background: var(--status-danger-soft);
+  color: var(--ink);
+  font: var(--text-sm) / var(--leading-base) var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dbc-history {
+  width: min(28rem, 80vw);
+  max-height: 18rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-history button {
+  all: unset;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  font: var(--text-sm) var(--font-mono);
+}
+.dbc-history button:hover,
+.dbc-history button:focus-visible {
+  background: var(--surface-200);
+  color: var(--ink);
+}
+
+/* ---------- toasts ---------- */
+.dbc-toasts {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--z-dropdown); /* below drawers and dialogs: a toast must never cover their buttons (errors there show inline) */
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: min(24rem, calc(100vw - var(--space-8)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dbc-loadbar::after,
+  .dbc-status.is-run .dbc-dot {
+    animation: none;
+  }
+}
+
+/* ---------- small screens: sidebar becomes a drawer ---------- */
+@media (max-width: 767px) {
+  .dbc-shell {
+    grid-template: var(--nav-height) 1fr / minmax(0, 1fr);
+    grid-template-areas: "top" "main";
+  }
+  .dbc-menu {
+    display: inline-flex;
+  }
+  .dbc-top {
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+  }
+  .dbc-hide-sm {
+    /* visually hidden, still the button's accessible name */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .dbc-side {
+    position: fixed;
+    inset: var(--nav-height) auto 0 0;
+    z-index: var(--z-drawer);
+    width: min(var(--sidebar-width), 85vw);
+    transform: translateX(-100%);
+    transition: transform var(--duration-slow) var(--ease-out);
+    box-shadow: var(--shadow-overlay);
+  }
+  .dbc-side.is-open {
+    transform: none;
+  }
+  .dbc-scrim {
+    display: block;
+    position: fixed;
+    inset: var(--nav-height) 0 0 0;
+    z-index: var(--z-dropdown);
+    background: var(--scrim);
+  }
+  .dbc-ph,
+  .dbc-toolbar,
+  .dbc-runbar,
+  .dbc-editor,
+  .dbc-structure,
+  .dbc-foot {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+  }
+  .dbc-tabs {
+    padding-left: var(--space-3);
+  }
+  .dbc-frow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--control-md);
+  }
+  .dbc-fval {
+    grid-column: 1 / -1;
+    order: 1;
+  }
+}
+
+/* ---------- database page ---------- */
+.dbc-toolbar.is-flat {
+  padding: 0;
+}
+.dbc-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--space-3);
+}
+.dbc-stat {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+  font-size: var(--text-xs);
+}
+.dbc-stat-label {
+  color: var(--ink-subtle);
+  font: var(--type-label);
+}
+.dbc-stat-value {
+  font: var(--type-kpi);
+  font-size: var(--text-xl);
+}
+.dbc-codecell {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  color: inherit;
+  font: var(--type-mono-sm);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.dbc-codecell:hover {
+  color: var(--signal);
+}
+.dbc-codecell:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+.dbc-grid tbody tr.is-warn td {
+  background: var(--status-warn-soft);
+}
+.dbc-grid td.is-warn {
+  color: var(--status-warn);
+}
+.dbc-grid td a {
+  color: inherit;
+}
+.dbc-grid td a:hover {
+  color: var(--signal);
+}
+.dbc-details summary {
+  cursor: pointer;
+  font: var(--type-title);
+  font-size: var(--text-md);
+}
+.dbc-details[open] summary {
+  margin-bottom: var(--space-2);
+}
+
+/* ---------- data browsing: search, columns, foreign keys, import ---------- */
+.dbc-grid .dbc-sel + .dbc-sel {
+  left: var(--control-lg);
+}
+.dbc-search {
+  width: min(16rem, 100%);
+}
+.dbc-grid td.dbc-pin {
+  z-index: var(--z-grid);
+  background: var(--surface-100);
+  box-shadow: inset -1px 0 0 var(--border-strong);
+}
+.dbc-grid thead th.dbc-pin {
+  z-index: var(--z-sticky);
+}
+.dbc-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-raised);
+  width: var(--space-2);
+  cursor: col-resize;
+}
+.dbc-resize:hover {
+  background: var(--signal-soft);
+}
+.dbc-fk {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-right: var(--space-1);
+  color: var(--ink-subtle);
+}
+.dbc-fk:hover,
+.dbc-fk:focus-visible {
+  color: var(--signal);
+}
+.dbc-colmenu {
+  display: grid;
+  gap: var(--space-2);
+  width: min(18rem, 80vw);
+}
+.dbc-colmenu ul {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 18rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-colmenu li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.dbc-colmenu p {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.dbc-fkpick {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+}
+.dbc-fkpick ul {
+  max-height: 14rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-fkpick button {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1\.5) var(--space-2);
+  overflow: hidden;
+  font: var(--type-mono-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.dbc-fkpick button:hover,
+.dbc-fkpick button:focus-visible {
+  background: var(--surface-200);
+}
+.dbc-fkpick button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+.dbc-import {
+  display: grid;
+  gap: var(--space-3);
+}
+.dbc-import p {
+  margin: 0;
+}
+.dbc-import .dbc-grid thead th {
+  vertical-align: top;
+}
+.dbc-import .dbc-col {
+  margin-bottom: var(--space-1);
+}
+.dbc-drop {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-8) var(--space-4);
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-card);
+  cursor: pointer;
+}
+.dbc-drop:hover,
+.dbc-drop:focus-within {
+  border-color: var(--signal);
+}
+.dbc-drop input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* ---------- schema editing ---------- */
+.dbc-structure h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dbc-structure h3 .vl-btn {
+  margin-left: auto;
+}
+.dbc-structure > .vl-alert-clip {
+  margin-bottom: calc(var(--space-4) * -1);
+}
+/* table settings: quiet, at the end, destructive action last */
+.dbc-danger {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.dbc-danger > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+.dbc-danger > div + div {
+  border-top: 1px solid var(--border);
+}
+.dbc-danger p {
+  margin: 0;
+  max-width: 60ch;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+.dbc-danger b {
+  display: block;
+  color: var(--ink);
+  font-size: var(--text-base);
+}
+.dbc-defname .vl-ibtn:last-child {
+  margin-left: auto;
+}
+.dbc-grid td.dbc-rowactions {
+  width: 1%;
+  padding: 0 var(--space-1);
+  text-align: right;
+}
+.dbc-prewrap {
+  white-space: pre-wrap;
+}
+.dbc-sqlpreview {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+  white-space: pre-wrap;
+}
+.dbc-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.dbc-checks legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+.dbc-ntrow {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) 2fr;
+  gap: var(--space-3);
+}
+.dbc-coltable {
+  width: 100%;
+  border-collapse: collapse;
+}
+.dbc-coltable th {
+  padding: 0 var(--space-1) var(--space-1);
+  color: var(--ink-subtle);
+  font: var(--type-label);
+  text-align: left;
+}
+.dbc-coltable td {
+  padding: var(--space-1);
+  vertical-align: middle;
+}
+.dbc-coltable input[type="checkbox"] {
+  accent-color: var(--signal);
+}
+@media (max-width: 767px) {
+  .dbc-ntrow {
+    grid-template-columns: 1fr;
+  }
+  .dbc-coltable thead {
+    display: none;
+  }
+  .dbc-coltable tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+/* ---------- diagram: a pannable, zoomable canvas ---------- */
+.dbc-dgbar {
+  border-bottom: 1px solid var(--border);
+}
+.dbc-dglegend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-subtle);
+  font-size: var(--text-xs);
+}
+.dbc-dglegend svg:first-child {
+  color: var(--signal);
+}
+.dbc-dglegend svg:last-child {
+  margin-left: var(--space-3);
+  color: var(--chart-2);
+}
+.dbc-zoom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--space-12);
+  padding: 0 var(--space-1);
+  border-block: 1px solid var(--border);
+  color: var(--ink-muted);
+  font: var(--text-xs) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.dbc-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-100);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.dbc-canvas.is-dragging {
+  cursor: grabbing;
+}
+.dbc-canvas:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+}
+.dbc-canvas > svg {
+  display: block;
+}
+.dbc-dot {
+  fill: var(--border-strong);
+}
+.dbc-dgempty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.dbc-dg-section {
+  fill: var(--ink-subtle);
+  font: var(--weight-semibold) var(--text-label) var(--font-mono);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.dbc-edge {
+  fill: none;
+  stroke: var(--ink-subtle);
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.dbc-edge path {
+  stroke-width: 1.5;
+}
+.dbc-edge circle {
+  fill: var(--surface-100);
+  stroke-width: 1.5;
+}
+.dbc-edge line {
+  stroke-width: 2;
+}
+.has-focus .dbc-edge {
+  opacity: var(--opacity-dimmed);
+}
+.has-focus .dbc-edge.is-on {
+  opacity: 1;
+  stroke: var(--signal);
+}
+.dbc-edge.is-on path {
+  stroke-width: 2;
+}
+.dbc-node {
+  cursor: pointer;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.dbc-node.is-dim {
+  opacity: var(--opacity-dimmed);
+}
+.dbc-node:focus-visible {
+  outline: none;
+}
+.dbc-node-box {
+  fill: var(--surface-200);
+  stroke: var(--border-strong);
+  rx: var(--radius-control);
+}
+.dbc-node-rule {
+  stroke: var(--border);
+}
+.dbc-node:hover .dbc-node-box,
+.dbc-node.is-focus .dbc-node-box,
+.dbc-node:focus-visible .dbc-node-box {
+  stroke: var(--signal);
+  stroke-width: 2;
+}
+.dbc-node text {
+  dominant-baseline: central;
+}
+.dbc-node-title {
+  fill: var(--ink);
+  font: var(--weight-semibold) var(--text-sm) var(--font-mono);
+}
+.dbc-node-meta,
+.dbc-node-type {
+  fill: var(--ink-subtle);
+  font: var(--text-xs) var(--font-mono);
+  text-anchor: end;
+}
+.dbc-node-col {
+  fill: var(--ink-muted);
+  font: var(--text-xs) var(--font-mono);
+}
+.dbc-node-faint {
+  fill: var(--ink-subtle);
+  font: var(--text-xs) var(--font-mono);
+}
+.dbc-node .is-pk {
+  color: var(--signal);
+}
+.dbc-node .is-pk .dbc-node-col {
+  fill: var(--ink);
+  font-weight: var(--weight-semibold);
+}
+.dbc-node .is-fk {
+  color: var(--chart-2);
+}
+.dbc-node .is-fk .dbc-node-col {
+  fill: var(--ink);
+}
+.vl-btn.dbc-btn-danger {
+  color: var(--status-danger);
+}
+.vl-btn.dbc-btn-danger:hover {
+  border-color: var(--status-danger);
+  background: var(--status-danger-soft);
+}
+.dbc-dghint {
+  font-size: var(--text-xs);
+}
+
+/* ---------- query history drawer ---------- */
+.dbc-hist {
+  display: grid;
+  gap: var(--space-4);
+}
+.dbc-hist ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+.dbc-hist li {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+}
+.dbc-hist li + li {
+  border-top: 1px solid var(--border);
+}
+.dbc-hist-day {
+  margin: 0 0 var(--space-2);
+  color: var(--ink-subtle);
+  font: var(--weight-semibold) var(--text-label) var(--font-mono);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+.dbc-hist-open {
+  all: unset;
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+.dbc-hist-open:hover {
+  background: var(--surface-200);
+}
+.dbc-hist-open:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+}
+.dbc-hist-open code {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: var(--text-xs) / 1.6 var(--font-mono);
+}
+.dbc-hist-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  color: var(--ink-subtle);
+  font: var(--text-xs) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.dbc-hist-dot {
+  width: var(--space-1\.5);
+  height: var(--space-1\.5);
+  border-radius: 50%;
+  background: var(--status-ok);
+}
+.is-err .dbc-hist-dot {
+  background: var(--status-danger);
+}
+.dbc-hist-error {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--status-danger);
+}
+.dbc-hist-actions {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2) 0 0;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.dbc-hist li:hover .dbc-hist-actions,
+.dbc-hist li:focus-within .dbc-hist-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .dbc-hist-actions {
+    opacity: 1;
+  }
+}
+
+/* ---------- settings (accounts, two-factor, safe mode) and write confirmation ---------- */
+.dbc-settings {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: var(--space-8);
+  padding: var(--space-4);
+}
+.dbc-settings > * {
+  max-width: 60rem;
+}
+.dbc-set {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+.dbc-set > * {
+  max-width: 100%;
+}
+.dbc-set h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  margin: 0;
+  font: var(--type-title);
+  font-size: var(--text-md);
+}
+.dbc-set h3 .vl-btn {
+  margin-left: auto;
+}
+.dbc-set h4 {
+  margin: var(--space-4) 0 0;
+  font: var(--type-title);
+  font-size: var(--text-base);
+}
+.dbc-set .dbc-muted,
+.dbc-set .dbc-faint {
+  max-width: 65ch;
+  margin: 0;
+}
+.dbc-set .dbc-gridwrap {
+  justify-self: stretch;
+}
+.dbc-users td {
+  max-width: none;
+  overflow: visible;
+}
+.dbc-users td .vl-sel {
+  min-width: 15rem;
+}
+.dbc-setform {
+  display: grid;
+  gap: var(--space-3);
+  width: min(100%, 26rem);
+}
+.dbc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.dbc-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.dbc-actions > * + * {
+  margin-left: var(--space-1);
+}
+.dbc-err {
+  margin: 0;
+  color: var(--status-danger);
+  font-size: var(--text-sm);
+}
+.dbc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1\.5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-code input {
+  letter-spacing: var(--tracking-caps);
+  font-size: var(--text-md);
+}
+.dbc-steps {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+.dbc-steps li {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+.dbc-secret {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+}
+.dbc-secret code {
+  font: var(--weight-medium) var(--text-base) var(--font-mono);
+  letter-spacing: var(--tracking-caps);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.dbc-setform .dbc-field {
+  margin: 0;
+}
+.dbc-risk {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbc-risk b {
+  color: var(--status-danger);
+}
+.dbc-risk pre {
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+  font-size: var(--text-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 10rem;
+  overflow: auto;
+}
+.dbc-affected {
+  margin: 0;
+  color: var(--ink-muted);
+}
+.dbc-affected b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- SQL editor: transaction and timeout ---------- */
+.dbc-tx {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dbc-tx.is-open {
+  padding: var(--space-0\.5) var(--space-0\.5) var(--space-0\.5) var(--space-2\.5);
+  border: 1px solid var(--signal);
+  border-radius: var(--radius-control);
+}
+.dbc-tx.is-failed {
+  border-color: var(--status-danger);
+}
+.dbc-txstate {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--signal);
+  font: var(--weight-medium) var(--text-xs) var(--font-mono);
+  white-space: nowrap;
+}
+.dbc-txstate .dbc-dot {
+  background: var(--signal);
+}
+.dbc-tx.is-failed .dbc-txstate {
+  color: var(--status-danger);
+}
+.dbc-tx.is-failed .dbc-dot {
+  background: var(--status-danger);
+}
+.dbc-timeout {
+  width: 9rem;
+}
+a.dbc-badge {
+  text-decoration: none;
+}
+a.dbc-badge:hover {
+  color: var(--ink);
+}
+
+/* ---------- staged changes (review before saving) ---------- */
+.dbc-grid td.is-dirty {
+  background: var(--signal-soft);
+  box-shadow: inset 2px 0 0 var(--signal);
+}
+.dbc-grid tr.is-doomed td:not(.dbc-sel) {
+  color: var(--ink-subtle);
+  text-decoration: line-through;
+  text-decoration-color: var(--status-danger);
+}
+.dbc-pending {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--signal);
+  background: var(--signal-soft);
+}
+.dbc-review {
+  max-height: 50vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dbc-user {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1\.5);
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  text-decoration: none;
+  border-radius: var(--radius-control);
+}
+.dbc-user:hover {
+  color: var(--ink);
+}
+
+/* ---------- backups, restore, branches ---------- */
+.dbc-optgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-3);
+  width: 100%;
+}
+.dbc-optgrid .dbc-field {
+  margin: 0;
+}
+.dbc-setform-wide {
+  width: min(100%, 36rem);
+}
+.dbc-w-sm {
+  width: 12rem;
+}
+.dbc-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+.vl-input.dbc-num-sm {
+  width: 5rem;
+  min-width: 0; /* .vl-input has a 220px floor */
+}
+.vl-input.dbc-num-sm input {
+  width: 100%;
+  min-width: 0;
+}
+.dbc-ml {
+  margin-left: var(--space-2);
+}
+.dbc-users td.dbc-note {
+  white-space: normal;
+  min-width: 12rem;
+}
+.dbc-set code,
+.dbc-set .vl-alert code {
+  font: var(--text-code) var(--font-mono);
+}
+
+/* fieldsets default to min-width: min-content, so a wide form inside one pushes past its panel and adds a
+   horizontal scrollbar (seen on Monitor → Alerts); let them shrink like any block */
+fieldset {
+  min-width: 0;
+}

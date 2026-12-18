@@ -1,0 +1,69 @@
+/* DB Studio side styles. Tokens only (node scripts/check-tokens.mjs). */
+
+/* table row = link + pin toggle (sibling button). The pin shows on hover/focus, stays visible once pinned,
+   and is always visible on touch screens (no hover). */
+.dbc-trow {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.dbc-trow > a {
+  flex: 1;
+  min-width: 0;
+}
+.dbc-trow .dbc-pin {
+  position: absolute;
+  right: var(--space-1);
+  opacity: 0;
+}
+.dbc-trow:hover .dbc-pin,
+.dbc-trow:focus-within .dbc-pin,
+.dbc-trow.is-pinned .dbc-pin {
+  opacity: 1;
+}
+.dbc-trow.is-pinned .dbc-pin {
+  color: var(--signal);
+}
+/* the row estimate makes room for the pin while it is shown */
+.dbc-trow:hover .dbc-est,
+.dbc-trow:focus-within .dbc-est,
+.dbc-trow.is-pinned .dbc-est {
+  visibility: hidden;
+}
+@media (hover: none) {
+  .dbc-trow .dbc-pin {
+    position: static;
+    opacity: 1;
+  }
+  .dbc-trow .dbc-est {
+    visibility: visible;
+  }
+}
+
+/* global object search below the matching tables */
+.dbc-gsearch {
+  margin-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+.dbc-ghead {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--ink-subtle);
+}
+.dbc-side-note {
+  margin: 0;
+  padding: 0 var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--ink-subtle);
+}
+.dbc-side-note:empty {
+  display: none;
+}
+.dbc-hctx {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--text-xs) var(--font-mono);
+  color: var(--ink-subtle);
+}

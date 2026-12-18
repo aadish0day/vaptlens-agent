@@ -31,6 +31,23 @@ USER node
 EXPOSE 8787
 CMD ["node", "server.mjs"]
 
+# ---- DB Studio: Postgres console (table editor, SQL, structure). Opt-in: docker compose --profile db up -d dbconsole ----
+# the React page is built from the same sources as the app (src/dbconsole + @/ui), into its own folder
+FROM build AS dbconsole-build
+RUN npx vite build --config dbconsole/vite.config.ts
+
+FROM node:24-alpine AS dbconsole
+WORKDIR /app
+# pg_dump for the "Download backup" button; a newer pg_dump dumps older servers (the postgres service is 16)
+RUN apk add --no-cache postgresql18-client && npm install --no-save --no-audit --no-fund pg@8.23.1
+COPY --chmod=0444 dbconsole/server.mjs dbconsole/ddl.mjs dbconsole/sqlguard.mjs dbconsole/schemadiff.mjs dbconsole/mockgen.mjs ./
+COPY --from=dbconsole-build /src/dbconsole/dist ./dist
+# scheduled backups land here (a named volume in docker-compose.yml; the image's owner carries into a new volume)
+RUN mkdir -p /backups && chown node:node /backups
+USER node
+EXPOSE 5050
+CMD ["node", "server.mjs"]
+
 # ---- 2. runtime (default target): nginx serves the built files and proxies /api/ to the API server ----
 FROM nginx:1.27-alpine AS runtime
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf

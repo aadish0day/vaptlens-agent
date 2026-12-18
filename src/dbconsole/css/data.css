@@ -1,0 +1,88 @@
+/* DB Studio data styles (Phase 8). Tokens only. */
+
+/* mock data: rows + seed side by side, then one row per column (name | generator), stacked on phones */
+.dbc-mock-opts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+.dbc-mock-cols {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 40vh;
+  overflow: auto;
+  padding-right: var(--space-1);
+}
+.dbc-mock-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+}
+.dbc-mock-col > .dbc-mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dbc-mock-col > .vl-input {
+  grid-column: 2;
+}
+.dbc-mock-preview {
+  max-height: 40vh;
+}
+@media (max-width: 40rem) {
+  .dbc-mock-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dbc-mock-col > .vl-input {
+    grid-column: 1;
+  }
+}
+
+/* import options: labelled groups that wrap */
+.dbc-import-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.dbc-import-opts legend {
+  padding: 0 var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--ink-muted);
+}
+.dbc-import-sql {
+  max-height: 40vh;
+  overflow: auto;
+}
+
+/* reason under disabled items of the table's More menu */
+.dbc-menu-note {
+  max-width: 14rem;
+  margin: 0;
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+}
+
+/* activity filters */
+.dbc-actdate {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+@media (max-width: 40rem) {
+  .dbc-actfilters > .vl-sel,
+  .dbc-actfilters > .dbc-actdate,
+  .dbc-actfilters > .vl-search {
+    flex: 1 1 100%;
+  }
+  .dbc-actdate .vl-input {
+    flex: 1;
+  }
+}
