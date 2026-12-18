@@ -808,20 +808,7 @@ export function Upload(p) {
                 <div className="up-err">{trg[0].err}</div>
               ) : null}
               {pv[0] ? (
-                <pre
-                  style={{
-                    maxHeight: 220,
-                    overflow: "auto",
-                    fontFamily: "var(--font-mono, monospace)",
-                    fontSize: 11,
-                    lineHeight: 1.45,
-                    padding: 10,
-                    marginTop: 6,
-                    borderRadius: 6,
-                    border: "1px solid var(--border, rgba(128,128,128,0.25))",
-                    background: "var(--bg-subtle, rgba(0,0,0,0.04))",
-                  }}
-                >
+                <pre className="ti-pre">
                   {JSON.stringify(redacted.findings.slice(0, 3), null, 2)}
                 </pre>
               ) : null}

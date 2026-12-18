@@ -592,7 +592,7 @@ export function Priority(ctx) {
                 <div
                   key={fid}
                   style={{
-                    borderBottom: "1px solid var(--border, rgba(128,128,128,0.2))",
+                    borderBottom: "1px solid var(--border)",
                     padding: "8px 0",
                   }}
                 >
@@ -651,20 +651,12 @@ export function Priority(ctx) {
                           requestApproval(r, fid, finding);
                         }}
                       >
-                        {apBusy[0][fid] ? "Requesting…" : "Request Approval (n8n)"}
+                        {apBusy[0][fid] ? "Requesting…" : "Request approval (n8n)"}
                       </V.Button>
                     </div>
                   </div>
                   {expanded ? (
-                    <div
-                      style={{
-                        marginTop: 8,
-                        padding: 10,
-                        borderRadius: 6,
-                        background: "var(--bg-subtle, rgba(0,0,0,0.04))",
-                        fontSize: 12,
-                      }}
-                    >
+                    <div className="ti-trace">
                       {r.remediation && r.remediation.summary ? (
                         <div style={{ marginBottom: 8 }}>
                           <strong>Remediation ({r.remediation.status || "ok"}): </strong>
@@ -673,14 +665,7 @@ export function Priority(ctx) {
                       ) : null}
                       {traces.map(function (t, ti) {
                         return (
-                          <div
-                            key={ti}
-                            style={{
-                              padding: "4px 0",
-                              fontFamily: "var(--font-mono, monospace)",
-                              fontSize: 11,
-                            }}
-                          >
+                          <div key={ti} className="vl-mono ti-trace-row">
                             {"[" +
                               t.agent.toUpperCase() +
                               " · attempt " +

@@ -97,7 +97,7 @@ export function CopyButton(props) {
       )}
       onClick={copy}
       whileTap={reduced ? undefined : { y: 1 }}
-      aria-label={props.iconOnly ? label : undefined}
+      aria-label={label}
       title={props.iconOnly ? label : undefined}
     >
       <span className="vl-copy-icon" aria-hidden="true">

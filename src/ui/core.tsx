@@ -236,7 +236,7 @@ export function chartFrame(W, H, padL, padB, padT, max, ticks) {
       <g key={"g" + t}>
         <line className="vl-grid" x1={padL} x2={W} y1={y} y2={y} />
         <text className="vl-axis" x={padL - 6} y={y + 4} textAnchor="end">
-          {Math.round(max * t)}
+          {Math.round(max * t * 10) / 10}
         </text>
       </g>
     );

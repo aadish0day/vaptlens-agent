@@ -370,7 +370,14 @@ export function Sla(ctx) {
           title="Open findings within SLA · by scan"
           draggable={false}
         >
-          <V.SlaTrend months={months} />
+          {months.length ? (
+            <V.SlaTrend months={months} />
+          ) : (
+            <V.EmptyState
+              title="No scans yet."
+              hint="Import a scan to see SLA compliance per scan."
+            />
+          )}
         </V.WidgetCard>
         <V.WidgetCard
           title="Breached findings"

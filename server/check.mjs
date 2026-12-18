@@ -14,6 +14,19 @@ if (!process.env.DATABASE_URL) {
     "test.db",
   );
 }
+/* no Postgres config and no SQLite opt-in: the server must refuse to start and must not create a database file */
+{
+  const { spawnSync } = await import("node:child_process");
+  const { readdirSync } = await import("node:fs");
+  const cwd = mkdtempSync(join(tmpdir(), "vl-nodb-"));
+  const env = Object.assign({}, process.env);
+  for (const k of ["DATABASE_URL", "POSTGRES_URL", "POSTGRES_HOST", "DB_PATH", "VL_DEV_SQLITE"]) delete env[k];
+  const r = spawnSync(process.execPath, [new URL("./server.mjs", import.meta.url).pathname], { cwd, env, encoding: "utf8", timeout: 15000 });
+  assert.equal(r.status, 1, "server without a database exits 1");
+  assert.match(r.stderr, /PostgreSQL is required/);
+  assert.match(r.stderr, /VL_DEV_SQLITE=1/);
+  assert.deepEqual(readdirSync(cwd), [], "no database file created");
+}
 process.env.VL_QUIET = "1";
 process.env.VL_TEST = "1";
 const { handler, verifyAuditChain, q, intel } = await import("./server.mjs");
@@ -1122,6 +1135,26 @@ const parsedRows = parseCsv(sampleCsv);
 assert.equal(parsedRows.length, 2);
 assert.equal(parsedRows[1][0], "99999");
 assert.equal(parsedRows[1][2], 'Test Exploit, with comma and "quotes"');
+
+step("threat intel: linked records keep each source's own ID and KEV is tri-state");
+{
+  const { buildLinkedRecords } = await import("./intel.mjs");
+  const rows = buildLinkedRecords("CVE-2015-3306", {
+    exploits: [{ id: "36803", title: "t", date: "" }],
+    references: ["https://www.exploit-db.com/exploits/36803", "https://www.exploit-db.com/exploits/36742"],
+    kev: { state: "unknown" },
+    epss: { score: null },
+    cached: null,
+  });
+  const edb = rows.filter((r) => r.source === "Exploit-DB").map((r) => r.id).sort();
+  assert.deepEqual(edb, ["EDB-36742", "EDB-36803"]);
+  assert.equal(rows.find((r) => r.id === "EDB-36742").link, "parsed");
+  assert.equal(rows.find((r) => r.source === "CISA KEV").state, "unknown", "unknown is not 'not listed'");
+  // the UI loads intel through the bulk route, so it must carry the same fields
+  const bulk = await intel.lookupCves(["CVE-2015-3306"]);
+  assert.ok(Array.isArray(bulk["CVE-2015-3306"].linked), "bulk lookup returns linked records");
+  assert.ok(["listed", "not_listed", "unknown"].includes(bulk["CVE-2015-3306"].kev.state));
+}
 
 step("threat intel: status endpoint requires authentication");
 const unauth = client();

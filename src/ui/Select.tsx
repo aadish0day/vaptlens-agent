@@ -95,7 +95,14 @@ export function Select(props) {
         aria-haspopup="listbox"
         aria-expanded={open[0]}
         aria-controls={open[0] ? id : undefined}
-        aria-label={props.ariaLabel || props.label}
+        aria-label={
+          /* aria-label replaces the button's text, so it must carry the value too */
+          props.ariaLabel || props.label
+            ? (props.ariaLabel || props.label) +
+              ": " +
+              (cur ? cur.label : props.placeholder || "Choose…")
+            : undefined
+        }
         disabled={props.disabled}
         onClick={function () {
           open[0] ? close(false) : openMenu();

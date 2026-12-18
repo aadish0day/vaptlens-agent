@@ -8,11 +8,12 @@ export function RiskMeter(props) {
     ? String(props.band).toLowerCase() === "severe"
       ? "critical"
       : String(props.band).toLowerCase()
-    : pct >= 85
+    : /* same cut-offs as assetBand() in engine.ts, on the absolute score */
+      props.score >= 850
       ? "critical"
-      : pct >= 70
+      : props.score >= 700
         ? "high"
-        : pct >= 50
+        : props.score >= 500
           ? "medium"
           : "low";
   return (

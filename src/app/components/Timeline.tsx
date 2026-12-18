@@ -7,6 +7,7 @@ export function Timeline(p) {
   var f = p.f,
     ctx = p.ctx,
     all = useState(false),
+    open = useState({}),
     keys = [f.key].concat((ctx.gov[f.key] || {}).oldKeys || []);
   function mine(e) {
     return (
@@ -84,7 +85,22 @@ export function Timeline(p) {
                     ? fmtTime(x.at)
                     : x.at.slice(0, 10)}
                 </span>
-                <span className="tl-what">{x.what}</span>
+                {String(x.what || "").length > 140 ? (
+                  <button
+                    type="button"
+                    className={"tl-what tl-long" + (open[0][i] ? " is-open" : "")}
+                    aria-expanded={!!open[0][i]}
+                    onClick={function () {
+                      var o = Object.assign({}, open[0]);
+                      o[i] = !o[i];
+                      open[1](o);
+                    }}
+                  >
+                    {x.what}
+                  </button>
+                ) : (
+                  <span className="tl-what">{x.what}</span>
+                )}
                 <span className="tl-who">{x.who}</span>
               </li>
             );
