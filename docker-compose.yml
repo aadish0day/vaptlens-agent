@@ -136,7 +136,7 @@ services:
 
   # n8n workflow automation → http://localhost:5678
   n8n:
-    image: n8nio/n8n:latest
+    image: n8nio/n8n:3.7.4 # pinned: upgrade on purpose after reading n8n's security advisories
     depends_on:
       - mailpit
     restart: unless-stopped
@@ -145,8 +145,23 @@ services:
       - N8N_SECURE_COOKIE=false
       - N8N_HOST=${N8N_HOST:-localhost}
       - N8N_PORT=5678
-      - WEBHOOK_URL=${N8N_PUBLIC_URL:-http://localhost:5678/}
+      - N8N_WEBHOOK_URL=${N8N_PUBLIC_URL:-http://localhost:5678/}
       - GENERIC_TIMEZONE=${TZ:-UTC}
+      # Credentials are encrypted with this key; without it they can't be decrypted. Back up .env.
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env (openssl rand -hex 16)}
+      # No calls home (project rule: no analytics or third-party fetches)
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_VERSION_NOTIFICATIONS_ENABLED=false
+      - N8N_TEMPLATES_ENABLED=false
+      # Runs hold manager emails and AI reasoning: keep 7 days
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=168
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     volumes:
       - n8n-data:/home/node/.n8n
       - ./docker/n8n/workflows:/home/node/workflows:ro
