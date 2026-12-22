@@ -30,7 +30,8 @@
     "test:dbconsole": "node dbconsole/check.mjs",
     "backup": "node scripts/backup.mjs backup",
     "backup:verify": "node scripts/backup.mjs verify",
-    "backup:restore": "node scripts/backup.mjs restore"
+    "backup:restore": "node scripts/backup.mjs restore",
+    "n8n:setup": "sh scripts/n8n-setup.sh"
   },
   "dependencies": {
     "@codemirror/lang-sql": "^6.10.0",

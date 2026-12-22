@@ -1,4 +1,5 @@
 {
+  "id": "O6FU1blraXfrOd2c",
   "name": "VAPTLens Retest Scheduler",
   "description": "Runs daily and on-demand via webhook to check VAPTLens for due or still-open retests and emails assigned analysts for verification.",
   "nodes": [
@@ -433,6 +434,17 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [1952, 576]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'Retest check failed: ' + ($json.error || 'unknown error') }}"
+      },
+      "id": "a1b2c3d4-0003-4000-8000-000000000030",
+      "name": "Fail: Retest Check",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [2192, 576],
+      "notes": "Fails the execution on purpose so the VAPTLens Error Alerts workflow emails the on-call address."
     }
   ],
   "connections": {
@@ -598,12 +610,35 @@
           }
         ]
       ]
+    },
+    "Capture Scheduled Retest Error": {
+      "main": [
+        [
+          {
+            "node": "Fail: Retest Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 502 Upstream Error": {
+      "main": [
+        [
+          {
+            "node": "Fail: Retest Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "pinData": {},
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "errorWorkflow": "vlErrorAlerts001"
   },
   "meta": {
     "templateCredsSetupCompleted": false,
