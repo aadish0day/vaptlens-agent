@@ -31,7 +31,7 @@
     },
     {
       "parameters": {
-        "content": "### Replies and failures\nValid requests get **202 Accepted** right away, before email and callback, so VAPTLens never times out and re-sends. Repeats of the same approval within 24 h get **200 duplicate_ignored**. Invalid payloads get **400**. If the email or the API callback still fails after retries, **Fail: Approval Dispatch** stops the run and the *VAPTLens Error Alerts* workflow emails on-call.",
+        "content": "### Replies and failures\nValid requests get **202 Accepted** right away, before email and callback, so VAPTLens never times out and re-sends. Repeats of the same approval within 24 h get **200 duplicate_ignored**. Invalid payloads get **400**. If the email or the API callback still fails after retries, the failure is reported back to VAPTLens (event `approval_email_failed`, shown as failed in its workflow trail) and **Fail: Approval Dispatch** stops the run and the *VAPTLens Error Alerts* workflow emails on-call.",
         "height": 304,
         "width": 768,
         "color": 3
@@ -303,6 +303,36 @@
       "typeVersion": 1,
       "position": [2256, 496],
       "notes": "Fails the execution on purpose so the VAPTLens Error Alerts workflow emails the on-call address."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://sync:8787/api/approvals/webhook",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  event: 'approval_email_failed',\n  findingId: $('Check Duplicate Request').item.json.body.findingId,\n  approvalId: $('Check Duplicate Request').item.json.body.approvalId || null,\n  failedStep: 'Send Approval Email to Manager',\n  error: typeof $json.error === 'string' ? $json.error : (($json.error && $json.error.message) || 'unknown error'),\n  executionId: $execution.id,\n  failedAt: $now.toISO()\n}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000026",
+      "name": "Report Failure to VAPTLens",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2016, 496],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "VAPTLens already got 202, so this is how its approval trail learns the email never went out (shown as failed, audit APPROVAL_DISPATCH_FAILED).",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_API_HEADER_AUTH_ID",
+          "name": "VAPTLens API Header Auth"
+        }
+      }
     }
   ],
   "connections": {
@@ -397,7 +427,7 @@
         ],
         [
           {
-            "node": "Fail: Approval Dispatch",
+            "node": "Report Failure to VAPTLens",
             "type": "main",
             "index": 0
           }
@@ -409,6 +439,24 @@
         [
           {
             "node": "Approval Dispatch Complete",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail: Approval Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report Failure to VAPTLens": {
+      "main": [
+        [
+          {
+            "node": "Fail: Approval Dispatch",
             "type": "main",
             "index": 0
           }

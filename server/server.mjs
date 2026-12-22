@@ -3465,6 +3465,27 @@ route("POST", "/api/approvals/webhook", { auth: false }, async (req, ctx) => {
   }
 
   const approvalId = String(ctx.body?.approvalId || "").trim();
+  if (ctx.body?.event === "approval_email_failed" && approvalId) {
+    // n8n already answered 202, so this is the only way the app learns the email never went out.
+    const approval = (
+      await q("SELECT workspace, id FROM vl_approvals WHERE id = $1", [approvalId])
+    )[0];
+    if (!approval) fail(404, "Approval request not found");
+    const reason = String(ctx.body?.error || "unknown error").slice(0, 300);
+    const failedStep = String(ctx.body?.failedStep || "unknown").slice(0, 100);
+    await recordWorkflowExecution({
+      workspace: approval.workspace,
+      workflowName: "critical_approval",
+      approvalId: approval.id,
+      executionId: ctx.body?.executionId ? String(ctx.body.executionId) : null,
+      direction: "inbound",
+      status: "failed",
+      payload: { via: "n8n_failure_callback", failedStep },
+      response: { error: reason },
+    });
+    await appendAudit(approval.workspace, null, "APPROVAL_DISPATCH_FAILED", approval.id, { failedStep, error: reason });
+    return { status: 200, body: { ok: true, approvalId: approval.id, event: "approval_email_failed" } };
+  }
   if (ctx.body?.event === "approval_email_dispatched" && approvalId) {
     const approval = (
       await q("SELECT workspace, id FROM vl_approvals WHERE id = $1", [approvalId])
@@ -3526,11 +3547,15 @@ route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
   const slaHours = Math.max(0, Number(ctx.body?.slaHours ?? 24));
   const force = ctx.body?.force === true;
   const nowMs = Date.now();
+  // n8n's scheduled run names no workspace: check them all (a signed-in user only ever gets their own).
+  const allWs = auth.mode === "webhook" && !ctx.body?.workspace;
 
-  const pending = await q(
-    "SELECT * FROM vl_approvals WHERE workspace = $1 AND status IN ('pending', 'escalated')",
-    [ws],
-  );
+  const pending = allWs
+    ? await q("SELECT * FROM vl_approvals WHERE status IN ('pending', 'escalated')", [])
+    : await q(
+        "SELECT * FROM vl_approvals WHERE workspace = $1 AND status IN ('pending', 'escalated')",
+        [ws],
+      );
 
   const reminded = [];
   const escalated = [];
@@ -3545,6 +3570,7 @@ route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
           [escalatedAt, a.id],
         );
         const item = {
+          workspace: a.workspace,
           approvalId: a.id,
           title: a.title,
           severity: a.severity,
@@ -3555,7 +3581,7 @@ route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
         };
         escalated.push(item);
         await recordWorkflowExecution({
-          workspace: ws,
+          workspace: a.workspace,
           workflowName: "escalation",
           approvalId: a.id,
           direction: "outbound",
@@ -3568,14 +3594,16 @@ route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
       const remAt = now();
       await q("UPDATE vl_approvals SET reminder_sent_at = $1 WHERE id = $2", [remAt, a.id]);
       const item = {
+        workspace: a.workspace,
         approvalId: a.id,
         title: a.title,
+        severity: a.severity,
         approverEmail: a.approver_email,
         reminderSentAt: remAt,
       };
       reminded.push(item);
       await recordWorkflowExecution({
-        workspace: ws,
+        workspace: a.workspace,
         workflowName: "escalation",
         approvalId: a.id,
         direction: "outbound",
@@ -3586,10 +3614,11 @@ route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
     }
   }
 
-  if (escalated.length || reminded.length) {
-    await appendAudit(ws, auth.user, "APPROVAL_ESCALATED", ws, {
-      remindedCount: reminded.length,
-      escalatedCount: escalated.length,
+  const touched = [...new Set([...escalated, ...reminded].map((it) => it.workspace))];
+  for (const w of touched) {
+    await appendAudit(w, auth.user, "APPROVAL_ESCALATED", w, {
+      remindedCount: reminded.filter((it) => it.workspace === w).length,
+      escalatedCount: escalated.filter((it) => it.workspace === w).length,
     });
   }
 
@@ -3597,7 +3626,7 @@ route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
     status: 200,
     body: {
       ok: true,
-      workspace: ws,
+      workspace: allWs ? null : ws,
       checked: pending.length,
       remindedCount: reminded.length,
       escalatedCount: escalated.length,
@@ -3618,16 +3647,17 @@ route("POST", "/api/retests/check", { auth: false }, async (req, ctx) => {
   const nowIso = now();
 
   const dueRows = [];
-  const scheduled = await q(
-    "SELECT * FROM vl_retests WHERE workspace = $1 AND status = 'scheduled'",
-    [ws],
-  );
+  // n8n's scheduled run names no workspace: check them all (a signed-in user only ever gets their own).
+  const allWs = auth.mode === "webhook" && !ctx.body?.workspace;
+  const scheduled = allWs
+    ? await q("SELECT * FROM vl_retests WHERE status = 'scheduled'", [])
+    : await q("SELECT * FROM vl_retests WHERE workspace = $1 AND status = 'scheduled'", [ws]);
   for (const rt of scheduled) {
     if (forceDue || rt.due_at <= nowIso) {
       await q("UPDATE vl_retests SET status = 'due' WHERE id = $1", [rt.id]);
       dueRows.push({ ...rt, status: "due" });
       await recordWorkflowExecution({
-        workspace: ws,
+        workspace: rt.workspace,
         workflowName: "retest_scheduler",
         approvalId: rt.approval_id,
         direction: "outbound",
@@ -3639,7 +3669,7 @@ route("POST", "/api/retests/check", { auth: false }, async (req, ctx) => {
   }
 
   let correlated = null;
-  if (scanId) {
+  if (scanId && !allWs) {
     const dbFindings = await q(
       "SELECT id, title, cve_ids, asset_ref FROM vl_redacted_findings WHERE scan_id = $1 AND workspace = $2",
       [scanId, ws],
@@ -3658,7 +3688,7 @@ route("POST", "/api/retests/check", { auth: false }, async (req, ctx) => {
     status: 200,
     body: {
       ok: true,
-      workspace: ws,
+      workspace: allWs ? null : ws,
       dueCount: dueRows.length,
       dueRetests: dueRows,
       correlated,

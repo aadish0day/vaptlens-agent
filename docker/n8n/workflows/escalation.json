@@ -1,7 +1,7 @@
 {
   "id": "IqrMh9eIxOjieSAY",
   "name": "VAPTLens SLA Escalation",
-  "description": "Polls VAPTLens every hour for overdue critical finding approvals and emails the secondary approver for each escalated item.",
+  "description": "Polls VAPTLens every hour across all workspaces for pending approvals: emails a reminder to the approver after 12 h and escalates to the secondary approver once the SLA (24 h) is exceeded.",
   "nodes": [
     {
       "parameters": {
@@ -136,7 +136,7 @@
         "toEmail": "={{ $json.secondaryApproverEmail || $json.escalateTo || $json.managerEmail }}",
         "subject": "={{ '[VAPTLens SLA Escalation] Approval Overdue: ' + ($json.title || $json.findingId || 'Critical Finding') }}",
         "emailFormat": "html",
-        "html": "={{ (() => {\n  const item = $json || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens SLA Escalation Notice</h2>',\n    '<p>A pending approval has exceeded its SLA window and has been escalated to you as secondary approver.</p>',\n    '<p><strong>Finding:</strong> ' + esc(item.title || item.findingId) + (item.findingId ? ' (<code>' + esc(item.findingId) + '</code>)' : '') + '</p>',\n    item.severity ? '<p><strong>Severity:</strong> ' + esc(item.severity) + '</p>' : '',\n    item.originalApprover ? '<p><strong>Primary Approver:</strong> ' + esc(item.originalApprover) + '</p>' : '',\n    item.hoursOverdue !== undefined ? '<p><strong>Hours Overdue:</strong> ' + esc(item.hoursOverdue) + '</p>' : '',\n    item.approveUrl && /^https?:\\/\\//i.test(item.approveUrl) ? '<p><a href=\"' + esc(item.approveUrl) + '\">Review &amp; Decide in VAPTLens</a></p>' : ''\n  ].join('\\n');\n})() }}",
+        "html": "={{ (() => {\n  const item = $json || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens SLA Escalation Notice</h2>',\n    '<p>A pending approval has exceeded its SLA window and has been escalated to you as secondary approver.</p>',\n    '<p><strong>Finding:</strong> ' + esc(item.title || item.findingId) + (item.findingId ? ' (<code>' + esc(item.findingId) + '</code>)' : '') + '</p>',\n    item.severity ? '<p><strong>Severity:</strong> ' + esc(item.severity) + '</p>' : '',\n    (item.originalApprover || item.approverEmail) ? '<p><strong>Primary Approver:</strong> ' + esc(item.originalApprover || item.approverEmail) + '</p>' : '',\n    item.workspace ? '<p><strong>Workspace:</strong> ' + esc(item.workspace) + '</p>' : '',\n    item.hoursOverdue !== undefined ? '<p><strong>Hours Overdue:</strong> ' + esc(item.hoursOverdue) + '</p>' : '',\n    item.approveUrl && /^https?:\\/\\//i.test(item.approveUrl) ? '<p><a href=\"' + esc(item.approveUrl) + '\">Review &amp; Decide in VAPTLens</a></p>' : ''\n  ].join('\\n');\n})() }}",
         "options": {}
       },
       "id": "b1b2c3d4-0002-4000-8000-000000000014",
@@ -216,6 +216,94 @@
       "typeVersion": 1,
       "position": [1632, 464],
       "notes": "Fails the execution on purpose so the VAPTLens Error Alerts workflow emails the on-call address."
+    },
+    {
+      "parameters": {
+        "content": "### Approver Reminders\nThe API marks approvals pending longer than 12 h as reminded and returns them in `reminded`; this branch emails each one to its approver (once: the API never returns the same approval twice).",
+        "height": 240,
+        "width": 768,
+        "color": 5
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000040",
+      "name": "Note: Approver Reminders",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1056, 600]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "reminded-count-check",
+              "leftValue": "={{ Array.isArray($json.reminded) ? $json.reminded.length : ($json.remindedCount ?? 0) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000041",
+      "name": "If Reminder Items > 0",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [816, 720]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "reminded",
+        "options": {}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000042",
+      "name": "Split Reminder Items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [1104, 720]
+    },
+    {
+      "parameters": {
+        "fromEmail": "vaptlens-noreply@example.com",
+        "toEmail": "={{ $json.approverEmail }}",
+        "subject": "={{ '[VAPTLens Reminder] Approval waiting: ' + ($json.title || $json.approvalId || 'Critical Finding') }}",
+        "emailFormat": "html",
+        "html": "={{ (() => {\n  const item = $json || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens Approval Reminder</h2>',\n    '<p>An approval request is still waiting for your decision. If it is not decided within the SLA window it will be escalated to the secondary approver.</p>',\n    '<p><strong>Finding:</strong> ' + esc(item.title || item.approvalId) + '</p>',\n    item.severity ? '<p><strong>Severity:</strong> ' + esc(item.severity) + '</p>' : '',\n    item.workspace ? '<p><strong>Workspace:</strong> ' + esc(item.workspace) + '</p>' : '',\n    '<p>Use the approve or reject link in the original request email.</p>'\n  ].join('\\n');\n})() }}",
+        "options": {}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000043",
+      "name": "Send Reminder Email to Approver",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1392, 720],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Emails the primary approver once per reminded approval; retries transient SMTP errors (3x / 5000ms).",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_VAPTLENS_SMTP_ID",
+          "name": "VAPTLens SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "b1b2c3d4-0002-4000-8000-000000000044",
+      "name": "No Reminders Due",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1104, 880]
     }
   ],
   "connections": {
@@ -235,6 +323,11 @@
         [
           {
             "node": "If Escalated Items > 0",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If Reminder Items > 0",
             "type": "main",
             "index": 0
           }
@@ -294,6 +387,47 @@
         [
           {
             "node": "Fail: Escalation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Reminder Items > 0": {
+      "main": [
+        [
+          {
+            "node": "Split Reminder Items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Reminders Due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Reminder Items": {
+      "main": [
+        [
+          {
+            "node": "Send Reminder Email to Approver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reminder Email to Approver": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Capture Escalation Error",
             "type": "main",
             "index": 0
           }

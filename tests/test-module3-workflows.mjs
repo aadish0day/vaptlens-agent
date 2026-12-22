@@ -839,6 +839,50 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     assert.ok(saved3.escalated_at);
   });
 
+  await check("WF-B-ESCALATE-02: n8n's scheduled run (no workspace) covers every workspace; email failure is recorded", async () => {
+    const wh = { "x-vaptlens-webhook-secret": process.env.N8N_WEBHOOK_SECRET };
+    assert.equal((await admin("/api/workspaces", { method: "POST", body: { name: "Second WS" } })).status < 300, true);
+    const reqB = await admin("/api/approvals/request", {
+      method: "POST",
+      body: {
+        workspace: "Second WS",
+        title: "Second workspace finding",
+        severity: "critical",
+        riskScore: 88,
+        aiReasoning: "Needs a decision.",
+        approverEmail: "mgr-b@corp.example",
+      },
+    });
+    assert.equal(reqB.status, 201);
+    const idB = reqB.data.approvalId;
+
+    // As n8n calls it: webhook header, no workspace in the body
+    const rem = await anon("/api/approvals/escalate", {
+      method: "POST",
+      headers: wh,
+      body: { checkedAt: new Date().toISOString(), reminderHours: 0, slaHours: 999 },
+    });
+    assert.equal(rem.status, 200);
+    const item = rem.data.reminded.find((r) => r.approvalId === idB);
+    assert.ok(item, "approval in a non-Default workspace is reminded");
+    assert.equal(item.workspace, "Second WS");
+    assert.equal(item.approverEmail, "mgr-b@corp.example");
+
+    // n8n reports that the approval email could not be sent
+    const failRes = await anon("/api/approvals/webhook", {
+      method: "POST",
+      headers: wh,
+      body: { event: "approval_email_failed", approvalId: idB, failedStep: "Send Approval Email to Manager", error: "SMTP 554" },
+    });
+    assert.equal(failRes.status, 200);
+    const stateB = await admin("/api/approvals?workspace=" + encodeURIComponent("Second WS"));
+    const failed = stateB.data.executions.find(
+      (e) => e.approval_id === idB && e.direction === "inbound" && e.status === "failed",
+    ) || stateB.data.executions.find((e) => (e.approvalId || e.approval_id) === idB && e.status === "failed");
+    assert.ok(failed, "failure shows in the workflow trail");
+    assert.ok(JSON.stringify(failed).includes("SMTP 554"), "the error reason is kept");
+  });
+
   await check("WF-C-RETEST-01: POST /api/retests/check marks due; follow-up scans correlate still_open and fixed", async () => {
     // Transition scheduled retest -> due
     const dueRes = await admin("/api/retests/check", {
