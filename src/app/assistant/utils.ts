@@ -31,6 +31,8 @@ export function formatAssistantMode(meta?: AssistantMeta | null) {
   if (p === "claude") return "Anthropic Claude" + model;
   if (p === "gemini") return "Google Gemini" + model;
   if (p === "openai") return "OpenAI" + model;
+  if (p === "groq") return "Groq" + model;
+  if (p === "openrouter") return "OpenRouter" + model;
   if (p === "local") return "Local Analyst (offline deterministic)";
   return (meta.provider || "Assistant") + model;
 }

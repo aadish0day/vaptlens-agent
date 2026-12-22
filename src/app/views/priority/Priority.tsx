@@ -81,9 +81,15 @@ export function Priority(ctx) {
       };
       addRows(ctx.active || []);
       addRows(ctx.data || []);
+      /* triage ids are redacted keys (deterministic pseudonyms): index the rows a run can contain */
+      var top = a.slice(0, 25);
+      var red = redactFindings(top, { aliases: ctx.aliases || {} }).findings;
+      for (var j = 0; j < red.length; j++) {
+        if (red[j].key && !map[red[j].key]) map[red[j].key] = top[j];
+      }
       return map;
     },
-    [ctx.active, ctx.data],
+    [ctx.active, ctx.data, a, ctx.aliases],
   );
 
   var tracesByFinding = useMemo(

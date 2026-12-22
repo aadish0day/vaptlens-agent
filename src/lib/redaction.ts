@@ -42,6 +42,8 @@ type Category = "HOST" | "IP" | "USER" | "EMAIL";
 const PSEUDO_RE = /^(?:HOST|IP|USER|EMAIL)-[0-9A-F]{4}$/;
 
 const TEXT_FIELDS = [
+  "key", // engine fingerprint host|port|plugin: the server uses it as the finding id in LLM prompts
+  "id",
   "name",
   "title",
   "desc",

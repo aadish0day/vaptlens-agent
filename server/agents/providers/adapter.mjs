@@ -10,12 +10,14 @@ export const DEFAULT_MODELS = {
   claude: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5",
   gemini: process.env.GEMINI_MODEL || "gemini-2.5-flash",
   openai: process.env.OPENAI_MODEL || "gpt-4o-mini",
+  groq: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
+  openrouter: process.env.OPENROUTER_MODEL || "z-ai/glm-5.3:free",
   ollama: process.env.OLLAMA_MODEL || "llama3.2",
   local: "deterministic-fallback-v1",
 };
 
-const REMOTE_PROVIDERS = ["claude", "gemini", "openai"];
-const ALL_MODEL_PROVIDERS = ["claude", "gemini", "openai", "ollama"];
+const REMOTE_PROVIDERS = ["claude", "gemini", "openai", "groq", "openrouter"];
+const ALL_MODEL_PROVIDERS = ["claude", "gemini", "openai", "groq", "openrouter", "ollama"];
 const OLLAMA_DEFAULT_CANDIDATES = [
   "http://ollama:11434",
   "http://host.docker.internal:11434",
@@ -26,6 +28,17 @@ let ollamaProbeCache = null;
 
 const MAX_CACHE_ENTRIES = 500;
 const responseCache = new Map();
+// provider -> epoch ms until which its quota is spent (429 with a long retry-after); skipped until then.
+const exhaustedUntil = new Map();
+function exhaustedError(provider) {
+  const until = exhaustedUntil.get(provider);
+  if (!until) return null;
+  if (until <= Date.now()) {
+    exhaustedUntil.delete(provider);
+    return null;
+  }
+  return `${provider} quota exhausted until ${new Date(until).toISOString()}`;
+}
 const mockHandlerIds = new WeakMap();
 let nextMockHandlerId = 1;
 
@@ -50,6 +63,10 @@ export function getDefaultModel(provider) {
       return process.env.GEMINI_MODEL || DEFAULT_MODELS.gemini;
     case "openai":
       return process.env.OPENAI_MODEL || DEFAULT_MODELS.openai;
+    case "groq":
+      return process.env.GROQ_MODEL || DEFAULT_MODELS.groq;
+    case "openrouter":
+      return process.env.OPENROUTER_MODEL || DEFAULT_MODELS.openrouter;
     case "ollama":
       return process.env.OLLAMA_MODEL || DEFAULT_MODELS.ollama;
     case "local":
@@ -123,6 +140,7 @@ export function getOllamaBaseUrl() {
  */
 export function clearAdapterCache() {
   responseCache.clear();
+  exhaustedUntil.clear();
   ollamaProbeCache = null;
 }
 
@@ -156,6 +174,8 @@ function sanitizeErrorMessage(err) {
     process.env.ANTHROPIC_API_KEY,
     process.env.GEMINI_API_KEY,
     process.env.OPENAI_API_KEY,
+    process.env.GROQ_API_KEY,
+    process.env.OPENROUTER_API_KEY,
   ];
   for (const secret of secrets) {
     if (secret && secret.trim().length > 0) {
@@ -163,6 +183,27 @@ function sanitizeErrorMessage(err) {
     }
   }
   return msg;
+}
+
+// Defense in depth: whatever the client sent, no raw IP/email goes into agent prompts or outputs.
+const SCRUB_RES = [
+  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "EMAIL-REDACTED"],
+  [/\b(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?\b/g, "IP-REDACTED"],
+  [/(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![\w:])/g, "IP-REDACTED"],
+  [/(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}::(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}(?![\w:])/g, (m) => (/[0-9A-Fa-f]/.test(m) ? "IP-REDACTED" : m)],
+];
+
+export function scrubPii(value) {
+  if (typeof value === "string") {
+    return SCRUB_RES.reduce((s, [re, rep]) => s.replace(re, rep), value);
+  }
+  if (Array.isArray(value)) return value.map(scrubPii);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const k of Object.keys(value)) out[k] = scrubPii(value[k]);
+    return out;
+  }
+  return value;
 }
 
 /**
@@ -199,11 +240,17 @@ export function getConfiguredProviders(options = {}) {
     if (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) {
       configured.push("openai");
     }
+    if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim()) {
+      configured.push("groq");
+    }
+    if (process.env.OPENROUTER_API_KEY && process.env.OPENROUTER_API_KEY.trim()) {
+      configured.push("openrouter");
+    }
   }
   if (getOllamaBaseUrl()) {
     configured.push("ollama");
   }
-  return configured;
+  return configured.filter((p) => !exhaustedError(p));
 }
 
 /**
@@ -230,11 +277,11 @@ export function pickGeneratorProvider(preferred, tier = "standard", options = {}
 
   let preferenceOrder;
   if (tier === "bulk") {
-    preferenceOrder = ["gemini", "openai", "claude", "ollama"];
+    preferenceOrder = ["gemini", "openai", "claude", "groq", "openrouter", "ollama"];
   } else if (tier === "critical") {
-    preferenceOrder = ["claude", "openai", "gemini", "ollama"];
+    preferenceOrder = ["claude", "openai", "gemini", "groq", "openrouter", "ollama"];
   } else {
-    preferenceOrder = ["claude", "gemini", "openai", "ollama"];
+    preferenceOrder = ["claude", "gemini", "openai", "groq", "openrouter", "ollama"];
   }
 
   for (const candidate of preferenceOrder) {
@@ -243,6 +290,15 @@ export function pickGeneratorProvider(preferred, tier = "standard", options = {}
     }
   }
   return "local";
+}
+
+/**
+ * Optional second model on the same provider, used as verifier when no other provider is configured.
+ */
+export function getVerifierModel(provider) {
+  if (provider === "groq") return process.env.GROQ_VERIFIER_MODEL || "";
+  if (provider === "openrouter") return process.env.OPENROUTER_VERIFIER_MODEL || "";
+  return "";
 }
 
 /**
@@ -261,6 +317,13 @@ export function pickVerifierProvider(generatorProvider, availableProviders) {
   const distinct = available.find(
     (p) => p && p !== "local" && p !== gen,
   );
+  if (!distinct && available.includes(gen)) {
+    // Only one provider configured: a different model on it still gives a cross-model check.
+    const verifierModel = getVerifierModel(gen);
+    if (verifierModel && verifierModel !== getDefaultModel(gen)) {
+      return { provider: gen, model: verifierModel, crossModel: true };
+    }
+  }
   const provider = distinct || "local";
 
   return {
@@ -608,6 +671,32 @@ export async function getAssistantStatus({ timeoutMs = 600, force = false } = {}
   };
 }
 
+// Free tiers (Groq, OpenRouter) answer bursts with 429; wait for retry-after (max 8s) and retry up to 3 times.
+// A longer retry-after (daily quota) or 429 after the last retry marks the provider exhausted until then.
+const RATE_LIMITED_PROVIDERS = ["groq", "openrouter"];
+const RETRY_CAP_MS = 8000;
+async function fetchRetry429(provider, url, init, retries = 3) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, init);
+    if (res.status !== 429) return res;
+    res.body?.cancel().catch(() => {});
+    const h = res.headers.get("retry-after");
+    let ra = Number(h);
+    if (h && !Number.isFinite(ra)) ra = (Date.parse(h) - Date.now()) / 1000; // HTTP-date form
+    const hasRa = Number.isFinite(ra) && ra > 0;
+    if (attempt >= retries || (hasRa && ra * 1000 > RETRY_CAP_MS)) {
+      const until = Date.now() + (hasRa ? ra : 60) * 1000;
+      exhaustedUntil.set(provider, until);
+      throw new Error(`${provider} quota exhausted until ${new Date(until).toISOString()}`);
+    }
+    const waitMs = Math.min(RETRY_CAP_MS, (hasRa ? ra : 2 ** attempt * 1.5) * 1000);
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(resolve, waitMs);
+      init.signal?.addEventListener("abort", () => { clearTimeout(t); reject(init.signal.reason || new Error("Aborted")); }, { once: true });
+    });
+  }
+}
+
 async function callRemoteProvider({
   provider,
   model,
@@ -620,7 +709,12 @@ async function callRemoteProvider({
   timeoutMs,
   signal: externalSignal,
 }) {
-  const { signal, cleanup } = linkAbortSignals(timeoutMs, externalSignal);
+  const exhausted = exhaustedError(provider);
+  if (exhausted) throw new Error(exhausted);
+  const { signal, cleanup } = linkAbortSignals(
+    RATE_LIMITED_PROVIDERS.includes(provider) && timeoutMs ? timeoutMs + 30000 : timeoutMs,
+    externalSignal,
+  );
   const chatMessages = Array.isArray(messages) && messages.length > 0
     ? mergeConsecutiveMessages(messages)
     : [{ role: "user", content: String(prompt ?? "") }];
@@ -720,6 +814,62 @@ async function callRemoteProvider({
       return json?.choices?.[0]?.message?.content || "";
     }
 
+    if (provider === "groq") {
+      const apiKey = process.env.GROQ_API_KEY;
+      if (!apiKey) throw new Error("Missing GROQ_API_KEY");
+      const gqMessages = [];
+      if (system) gqMessages.push({ role: "system", content: system });
+      gqMessages.push(...chatMessages);
+
+      res = await fetchRetry429("groq", "https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          temperature,
+          ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+          messages: gqMessages,
+        }),
+        signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Groq HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      return json?.choices?.[0]?.message?.content || "";
+    }
+
+    if (provider === "openrouter") {
+      const apiKey = process.env.OPENROUTER_API_KEY;
+      if (!apiKey) throw new Error("Missing OPENROUTER_API_KEY");
+      const orMessages = [];
+      if (system) orMessages.push({ role: "system", content: system });
+      orMessages.push(...chatMessages);
+
+      res = await fetchRetry429("openrouter", "https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          temperature,
+          ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+          messages: orMessages,
+        }),
+        signal,
+      });
+      if (!res.ok) {
+        throw new Error(`OpenRouter HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      return json?.choices?.[0]?.message?.content || "";
+    }
+
     if (provider === "ollama") {
       const base = (ollamaBaseUrl || getOllamaBaseUrl() || "").replace(/\/+$/, "");
       if (!base) throw new Error("Ollama URL is not configured or reachable");
@@ -769,6 +919,9 @@ export async function generate({
   allowLocalFallback = true,
   timeoutMs = 20000,
 } = {}) {
+  // Agent prompts never carry raw IPs/emails, whatever path built them (instructions, feedback, data).
+  system = scrubPii(system);
+  prompt = scrubPii(prompt);
   const startTime = Date.now();
   const hasMock = typeof mockHandler === "function";
   const resolvedProvider =
