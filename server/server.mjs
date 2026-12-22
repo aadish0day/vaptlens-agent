@@ -450,6 +450,10 @@ async function migrate() {
 }
 await migrate();
 await intel.initIntel({ q, tx });
+// Refresh KEV / EPSS / Exploit-DB once a day (CISA adds KEV entries most weeks). Skipped offline and in tests.
+if (!intel.isOffline() && process.env.VL_TEST !== "1" && process.env.VL_INTEL_AUTOSYNC !== "0") {
+  setInterval(() => intel.triggerSync("all").catch(() => {}), 24 * 3600 * 1000).unref();
+}
 
 /* ---------- helpers ---------- */
 const now = () => new Date().toISOString();
