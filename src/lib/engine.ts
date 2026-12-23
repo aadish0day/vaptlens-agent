@@ -579,13 +579,17 @@ export function ssvcOf(f, asset) {
           : "none";
   asset = asset || {};
   var auto = vecAutomatable(pv);
+  /* no vector: unauthenticated remote code execution is automatable wherever it is reachable (CISA: attacker can
+     script it end to end); weaker signals (injection, default passwords) still need internet exposure */
   if (auto == null)
     auto =
       (asset.exposure === "internet" &&
         /unauthenticated|remote code|pre-auth|\brce\b|injection|default .*password|null session|eternalblue|smbv1/.test(
           txt,
         )) ||
-      /unauthenticated access|default root|eternalblue|smbv1/.test(txt);
+      /unauthenticated access|default root|eternalblue|smbv1/.test(txt) ||
+      (/remote code|\brce\b|pre-auth|deserialization/.test(txt) &&
+        !/authenticated user|requires? (authentication|credentials|login)|local (user|attacker)/.test(txt));
   var total = vecTotalImpact(pv);
   if (total == null)
     total =
@@ -635,6 +639,8 @@ export function riskModel(f, asset) {
     f.kev ? 1 : 0,
     f.zeroday ? 0.6 : 0,
     f.exploitable ? 0.35 : 0,
+    /* end-of-life: no more security fixes, so known holes stay open (EPSS can't see them without CVEs) */
+    f.eol ? 0.3 : 0,
   );
   if (f.validation === "confirmed") L = 1;
   else if (f.validation === "not_reproducible") L = Math.max(0.02, L * 0.4);

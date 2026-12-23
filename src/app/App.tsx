@@ -968,6 +968,21 @@ export function App(props) {
   /* risk scoring reads intel.epss / intel.kev; fill them from the server's live lookups (FIRST EPSS, synced CISA KEV)
      for every CVE in the findings, so the score agrees with the Threat intelligence panel. In memory only. */
   var intelAsked = useRef<any>({});
+  /* the server's feed status, for the top-bar INTEL label (the browser's own intel store is usually empty now) */
+  var si = useState<any>(null),
+    srvIntel = si[0];
+  useEffect(function () {
+    INTEL.status()
+      .then(function (st: any) {
+        var f = (st && (st.feeds || st)) || {};
+        si[1]({
+          kev: (f.kev && f.kev.count) || 0,
+          kevAt: f.kev && f.kev.updated_at,
+          epssAt: f.epss && f.epss.updated_at,
+        });
+      })
+      .catch(function () {});
+  }, []);
   useEffect(
     function () {
       var want: string[] = [];
@@ -2331,13 +2346,18 @@ export function App(props) {
           </span>
           <span
             className="st-item st-intel"
-            title="Threat-intel feeds loaded in this browser"
+            title={
+              "Threat-intel feeds" +
+              (srvIntel
+                ? ": server KEV " + srvIntel.kev + " entries" + (srvIntel.kevAt ? " (synced " + String(srvIntel.kevAt).slice(0, 10) + ")" : "") + ", EPSS looked up live"
+                : " loaded in this browser")
+            }
           >
             <span className="st-k">INTEL</span>
             <b>
-              {(intel.kevCount ? "KEV" : "KEV·b") +
+              {(intel.kevCount || (srvIntel && srvIntel.kev > 100) ? "KEV" : "KEV·b") +
                 " " +
-                (intel.epssCount ? "EPSS" : "—")}
+                (intel.epssCount || (srvIntel && srvIntel.epssAt) ? "EPSS" : "—")}
             </b>
           </span>
           {(function () {

@@ -741,7 +741,9 @@ export function Detail(p) {
                         ? "EPSS " + (f.epss * 100).toFixed(1) + "%"
                         : f.exploitable
                           ? "public exploit signals"
-                          : "no exploit signal")}
+                          : f.eol
+                            ? "end-of-life, no security fixes"
+                            : "no exploit signal")}
                 </dd>
                 <dt>Asset</dt>
                 <dd>{"Tier " + f.tier + " · " + f.exposure}</dd>
