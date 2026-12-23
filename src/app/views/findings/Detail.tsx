@@ -751,7 +751,9 @@ export function Detail(p) {
                       ? "CISA KEV"
                       : f.epss != null
                         ? "EPSS " + (f.epss * 100).toFixed(1) + "%"
-                        : f.exploitable
+                        : f.edbCount
+                          ? f.edbCount + " Exploit-DB exploit" + (f.edbCount > 1 ? "s" : "")
+                          : f.exploitable
                           ? "public exploit signals"
                           : f.eol
                             ? "end-of-life, no security fixes"

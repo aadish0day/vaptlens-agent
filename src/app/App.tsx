@@ -1002,12 +1002,18 @@ export function App(props) {
               var epss = Object.assign({}, cur.epss),
                 kev = Object.assign({}, cur.kev),
                 nvd = Object.assign({}, cur.nvd),
+                edb = Object.assign({}, cur.edb),
                 hit = false;
               Object.keys(res || {}).forEach(function (c) {
                 var e = res[c].epss,
                   k = res[c].kev;
                 if (e && typeof e.score === "number" && !epss[c]) {
                   epss[c] = [e.score, e.percentile];
+                  hit = true;
+                }
+                var nx = (res[c].exploits || []).length;
+                if (nx && !edb[c]) {
+                  edb[c] = nx;
                   hit = true;
                 }
                 if (res[c].vector && !nvd[c]) {
@@ -1019,7 +1025,7 @@ export function App(props) {
                   hit = true;
                 }
               });
-              return hit ? Object.assign({}, cur, { epss: epss, kev: kev, nvd: nvd }) : cur;
+              return hit ? Object.assign({}, cur, { epss: epss, kev: kev, nvd: nvd, edb: edb }) : cur;
             });
           })
           .catch(function () {});

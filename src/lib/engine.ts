@@ -768,6 +768,11 @@ export function enrichWith(f, env) {
   }
   f.cvssVer = pv ? pv.version : null;
   f.exploitable = computeExploitable(f);
+  /* a public exploit in Exploit-DB for one of its CVEs is direct evidence (same rule as the server's prioritizer) */
+  f.edbCount = cv.reduce(function (n, c) {
+    return n + ((intel.edb && intel.edb[c]) || 0);
+  }, 0);
+  if (f.edbCount > 0) f.exploitable = true;
   var kevHit = cv
     .map(function (c) {
       return intel.kev && intel.kev[c];
@@ -1728,6 +1733,15 @@ export var SELF_TESTS = [
         g.vectorSrc !== "NVD" &&
         /AV:L/.test(g.vector)
       );
+    },
+  ],
+  [
+    "Engine: an Exploit-DB exploit for the finding's CVE makes it exploitable",
+    function () {
+      var base = { name: "Some banner disclosure", host: "10.0.0.9", port: 22, cves: ["CVE-2008-5161"], sev: "low", cvss: 3.7 };
+      var without = enrichWith(Object.assign({}, base), { intel: {} });
+      var withEdb = enrichWith(Object.assign({}, base), { intel: { edb: { "CVE-2008-5161": 2 } } });
+      return !without.exploitable && withEdb.exploitable && withEdb.edbCount === 2;
     },
   ],
   [

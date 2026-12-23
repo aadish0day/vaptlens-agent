@@ -81,7 +81,8 @@ export async function runPrioritizerAgent(
     ransomware: Boolean(enrich.kevRansomware),
     epss: Number.isFinite(Number(enrich.epssScore)) && enrich.epssScore !== null ? Number(enrich.epssScore) : null,
   };
-  f.exploitable = computeExploitable(f);
+  // a public exploit in Exploit-DB for one of its CVEs is direct evidence (same rule as the browser engine)
+  f.exploitable = computeExploitable(f) || (Array.isArray(enrich.exploits) && enrich.exploits.length > 0);
   f.eol = eolText(f.name + " " + f.desc);
   const asset = {
     tier: sensitivity === "critical" || sensitivity === "high" ? 1 : sensitivity === "low" ? 3 : 2,
@@ -101,7 +102,7 @@ export async function runPrioritizerAgent(
   const parts = rm.parts || { severity: 0, likelihood: 0, asset: 0, base: 0, bonus: 0 };
   const justification = [
     `Severity ${(parts.severity * 10).toFixed(1)}${f.vector ? "" : " (no vector)"}`,
-    `Likelihood ${parts.likelihood.toFixed(2)} (${f.kev ? "CISA KEV" : f.epss != null ? "EPSS " + (f.epss * 100).toFixed(1) + "%" : f.exploitable ? "public exploit signals" : f.eol ? "end-of-life" : "no exploit signal"})`,
+    `Likelihood ${parts.likelihood.toFixed(2)} (${f.kev ? "CISA KEV" : f.epss != null ? "EPSS " + (f.epss * 100).toFixed(1) + "%" : (enrich.exploits || []).length ? (enrich.exploits.length + " Exploit-DB exploit(s)") : f.exploitable ? "public exploit signals" : f.eol ? "end-of-life" : "no exploit signal"})`,
     `Asset ${parts.asset.toFixed(2)} (${exposure}, ${sensitivity})`,
     `Modifiers +${parts.bonus}`,
     `SSVC ${sv.exploitation}/${sv.automatable}/${sv.impact}/${sv.mission}`,
