@@ -1076,14 +1076,15 @@ export const POLICY_DEFAULTS = {
   maxDays: { critical: 30, high: 90, medium: 180, low: 365, info: 365 },
 };
 
-/* worst severity and KEV status per finding key, from the stored scans (same rule as isKev in src/lib/data.ts) */
+/* worst severity and KEV status per finding key, from the stored scans (same rule as isKev in src/lib/data.ts,
+   plus the synced CISA feed: the UI marks KEV from it, so the server must not miss entries newer than the bundle) */
 export function findingFacts(scans) {
   const out = new Map();
   for (const r of (scans && scans.data) || []) {
     if (!r || !r.key) continue;
     const cves = (r.cves || []).map((c) => String(c).toUpperCase());
     const kev = cves.length
-      ? cves.some((c) => KEV_IDS.has(c))
+      ? cves.some((c) => KEV_IDS.has(c) || intel.kevState(c) === "listed")
       : KEV_NAMES.test((r.name || "") + " " + (r.desc || "")) &&
         !/end[- ]of[- ]life|unsupported version|\beol\b|detection|version info|installed/i.test(
           r.name || "",
@@ -2877,6 +2878,46 @@ route("GET", "/api/triage", {}, async (req, ctx) => {
   return { body: rows };
 });
 
+// Latest saved triage for one finding. Results are keyed by the id given at upload, which the browser doesn't know,
+// so match on what it can compute: the redacted title, host alias and port. Registered before /:runId.
+route("GET", "/api/triage/finding", {}, async (req, ctx) => {
+  const sp = ctx.url.searchParams;
+  const ws = String(sp.get("workspace") || "Default").trim() || "Default";
+  if (!isValidName(ws)) fail(400, "Invalid workspace name");
+  await requireWorkspace(ws, ctx.user);
+  const title = String(sp.get("title") || "").slice(0, 500);
+  const asset = String(sp.get("asset") || "").slice(0, 200);
+  if (!title || !asset) fail(400, "title and asset are required");
+  const port = sp.get("port");
+  const r = (
+    await q(
+      "SELECT r.* FROM vl_triage_results r JOIN vl_redacted_findings f ON f.id = r.finding_id WHERE r.workspace = $1 AND f.title = $2 AND f.asset_ref = $3" +
+        (port ? " AND CAST(f.port AS TEXT) = $4" : "") +
+        " ORDER BY r.created_at DESC LIMIT 1",
+      port ? [ws, title, asset, String(port)] : [ws, title, asset],
+    )
+  )[0];
+  if (!r) return { body: { results: [], traces: [] } };
+  const traces = await q(
+    "SELECT * FROM vl_agent_runs WHERE run_id = $1 AND finding_id = $2 ORDER BY created_at ASC, attempt ASC",
+    [r.run_id, r.finding_id],
+  );
+  return {
+    body: {
+      results: [
+        {
+          ...r,
+          verified: !!r.verified,
+          needs_review: !!r.needs_review,
+          enrichment: JSON.parse(r.enrichment_json || "{}"),
+          remediation: JSON.parse(r.remediation_json || "{}"),
+        },
+      ],
+      traces: traces.map((t) => ({ ...t, passed: !!t.passed, output: JSON.parse(t.output_json || "{}") })),
+    },
+  };
+});
+
 route("GET", "/api/triage/:runId", {}, async (req, ctx) => {
   const runId = String(ctx.params.runId || "").trim();
   const run = (
@@ -3469,8 +3510,47 @@ route("POST", "/api/approvals/webhook", { auth: false }, async (req, ctx) => {
   }
 
   const approvalId = String(ctx.body?.approvalId || "").trim();
-  if (ctx.body?.event === "approval_email_failed" && approvalId) {
-    // n8n already answered 202, so this is the only way the app learns the email never went out.
+  const failedEvent = ctx.body?.event;
+  if ((failedEvent === "reminder_email_sent" || failedEvent === "escalation_email_sent") && approvalId) {
+    // n8n calls this once the email is out: an approval is only marked reminded or escalated when someone was told
+    const approval = (
+      await q("SELECT workspace, id FROM vl_approvals WHERE id = $1", [approvalId])
+    )[0];
+    if (!approval) fail(404, "Approval request not found");
+    const reminder = failedEvent === "reminder_email_sent";
+    const at = now();
+    if (reminder)
+      await q(
+        "UPDATE vl_approvals SET reminder_sent_at = $1 WHERE id = $2 AND reminder_sent_at IS NULL AND status IN ('pending', 'escalated')",
+        [at, approval.id],
+      );
+    else
+      await q(
+        "UPDATE vl_approvals SET status = 'escalated', escalated_at = $1, escalation_count = escalation_count + 1 WHERE id = $2 AND status = 'pending'",
+        [at, approval.id],
+      );
+    const action = reminder ? "send_reminder" : "escalate_secondary";
+    await recordWorkflowExecution({
+      workspace: approval.workspace,
+      workflowName: "escalation",
+      approvalId: approval.id,
+      executionId: ctx.body?.executionId ? String(ctx.body.executionId) : null,
+      direction: "inbound",
+      status: "dispatched",
+      payload: { via: "n8n_email_callback", action },
+      response: { ok: true, at },
+    });
+    await appendAudit(approval.workspace, null, "APPROVAL_ESCALATED", approval.id, { action });
+    return { status: 200, body: { ok: true, approvalId: approval.id, event: failedEvent } };
+  }
+  const failedWorkflow = {
+    approval_email_failed: "critical_approval",
+    reminder_email_failed: "escalation",
+    escalation_email_failed: "escalation",
+  }[failedEvent];
+  if (failedWorkflow && approvalId) {
+    // n8n already answered 202 (approval email), or the approval stays unmarked and the next escalation run
+    // tries again (reminder, escalation): either way this is how the trail learns the email never went out.
     const approval = (
       await q("SELECT workspace, id FROM vl_approvals WHERE id = $1", [approvalId])
     )[0];
@@ -3479,7 +3559,7 @@ route("POST", "/api/approvals/webhook", { auth: false }, async (req, ctx) => {
     const failedStep = String(ctx.body?.failedStep || "unknown").slice(0, 100);
     await recordWorkflowExecution({
       workspace: approval.workspace,
-      workflowName: "critical_approval",
+      workflowName: failedWorkflow,
       approvalId: approval.id,
       executionId: ctx.body?.executionId ? String(ctx.body.executionId) : null,
       direction: "inbound",
@@ -3487,8 +3567,12 @@ route("POST", "/api/approvals/webhook", { auth: false }, async (req, ctx) => {
       payload: { via: "n8n_failure_callback", failedStep },
       response: { error: reason },
     });
-    await appendAudit(approval.workspace, null, "APPROVAL_DISPATCH_FAILED", approval.id, { failedStep, error: reason });
-    return { status: 200, body: { ok: true, approvalId: approval.id, event: "approval_email_failed" } };
+    await appendAudit(approval.workspace, null, "APPROVAL_DISPATCH_FAILED", approval.id, {
+      event: failedEvent,
+      failedStep,
+      error: reason,
+    });
+    return { status: 200, body: { ok: true, approvalId: approval.id, event: failedEvent, failedStep } };
   }
   if (ctx.body?.event === "approval_email_dispatched" && approvalId) {
     const approval = (
@@ -3553,7 +3637,9 @@ route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
   const nowMs = Date.now();
   // n8n's scheduled run names no workspace: check them all (a signed-in user only ever gets their own).
   const allWs = auth.mode === "webhook" && !ctx.body?.workspace;
-
+  // This only lists what is due. n8n marks each approval once its email is out (reminder_email_sent /
+  // escalation_email_sent on /api/approvals/webhook), so an email that never went out is tried again on the next
+  // run, and a signed-in user's check (the Priority page button), which sends nothing, changes nothing.
   const pending = allWs
     ? await q("SELECT * FROM vl_approvals WHERE status IN ('pending', 'escalated')", [])
     : await q(
@@ -3563,17 +3649,11 @@ route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
 
   const reminded = [];
   const escalated = [];
-
   for (const a of pending) {
     const ageHours = (nowMs - Date.parse(a.created_at)) / 3600000;
     if (force || ageHours >= slaHours) {
-      if (a.status !== "escalated") {
-        const escalatedAt = now();
-        await q(
-          "UPDATE vl_approvals SET status = 'escalated', escalated_at = $1, escalation_count = escalation_count + 1 WHERE id = $2",
-          [escalatedAt, a.id],
-        );
-        const item = {
+      if (a.status !== "escalated")
+        escalated.push({
           workspace: a.workspace,
           approvalId: a.id,
           title: a.title,
@@ -3581,49 +3661,16 @@ route("POST", "/api/approvals/escalate", { auth: false }, async (req, ctx) => {
           riskScore: a.risk_score,
           approverEmail: a.approver_email,
           secondaryApproverEmail: a.secondary_approver_email || a.approver_email,
-          escalatedAt,
-        };
-        escalated.push(item);
-        await recordWorkflowExecution({
-          workspace: a.workspace,
-          workflowName: "escalation",
-          approvalId: a.id,
-          direction: "outbound",
-          status: "completed",
-          payload: { action: "escalate_secondary", ageHours: Math.round(ageHours * 10) / 10 },
-          response: item,
         });
-      }
     } else if (!a.reminder_sent_at && ageHours >= reminderHours) {
-      const remAt = now();
-      await q("UPDATE vl_approvals SET reminder_sent_at = $1 WHERE id = $2", [remAt, a.id]);
-      const item = {
+      reminded.push({
         workspace: a.workspace,
         approvalId: a.id,
         title: a.title,
         severity: a.severity,
         approverEmail: a.approver_email,
-        reminderSentAt: remAt,
-      };
-      reminded.push(item);
-      await recordWorkflowExecution({
-        workspace: a.workspace,
-        workflowName: "escalation",
-        approvalId: a.id,
-        direction: "outbound",
-        status: "completed",
-        payload: { action: "send_reminder", ageHours: Math.round(ageHours * 10) / 10 },
-        response: item,
       });
     }
-  }
-
-  const touched = [...new Set([...escalated, ...reminded].map((it) => it.workspace))];
-  for (const w of touched) {
-    await appendAudit(w, auth.user, "APPROVAL_ESCALATED", w, {
-      remindedCount: reminded.filter((it) => it.workspace === w).length,
-      escalatedCount: escalated.filter((it) => it.workspace === w).length,
-    });
   }
 
   return {

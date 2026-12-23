@@ -91,6 +91,18 @@ export function Detail(p) {
       tr[1]("accept");
       cc[1](false);
       setSelectedCve("");
+      /* show the scan-wide triage already saved for this finding; redacted the same way the upload was */
+      var reqId = triageReqRef.current;
+      try {
+        var rf: any = redactFindings([f]).findings[0];
+        if (rf && rf.name && rf.host)
+          TRIAGE.forFinding({ title: rf.name, asset: rf.host, port: rf.port })
+            .then(function (res) {
+              if (triageReqRef.current !== reqId || !res || !res.results || !res.results.length) return;
+              triageSt[1]({ busy: false, data: res, err: "" });
+            })
+            .catch(function () {});
+      } catch (e) {}
     },
     [f.key],
   );

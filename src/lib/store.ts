@@ -619,6 +619,14 @@ export var TRIAGE = {
   get: function (runId: string): Promise<TriageRunResponse> {
     return api("/api/triage/" + enc(runId));
   },
+  /* latest saved result for one finding, matched on its redacted title, host alias and port */
+  forFinding: function (q: { title: string; asset: string; port?: any }, ws?: string): Promise<TriageRunResponse> {
+    return api(
+      "/api/triage/finding?workspace=" + enc(ws || WS.current()) +
+        "&title=" + enc(q.title) + "&asset=" + enc(q.asset) +
+        (q.port != null && q.port !== "" ? "&port=" + enc(String(q.port)) : ""),
+    );
+  },
   evaluatePrompts: function (payload: {
     dataset: any[];
     strategies?: string[];
