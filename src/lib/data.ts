@@ -378,15 +378,15 @@ export function subnetOf(host) {
 /* ---------- remediation snippets (spec §8) ---------- */
 export var SNIPPETS = [
   [
-    /hsts|x-frame|header/i,
+    /hsts|strict-transport|x-frame|clickjack|missing (http )?(security )?header/i,
     [
       {
         label: "Nginx",
-        code: 'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;\nadd_header X-Frame-Options "DENY" always;\nadd_header Content-Security-Policy "frame-ancestors \'none\'" always;',
+        code: 'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;\nadd_header X-Frame-Options "DENY" always;\nadd_header Content-Security-Policy "frame-ancestors \'none\'" always;',
       },
       {
         label: "Apache",
-        code: 'Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"\nHeader always set X-Frame-Options "DENY"',
+        code: 'Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"\nHeader always set X-Frame-Options "DENY"',
       },
       {
         label: "IIS",
@@ -395,7 +395,16 @@ export var SNIPPETS = [
     ],
   ],
   [
-    /tls|ssl self|certificate/i,
+    /certificate (cannot be trusted|.*mismatch|.*expired|.*self-signed)|self-signed certificate|commonname mismatch/i,
+    [
+      {
+        label: "Fix",
+        code: "# Replace the certificate; no server setting fixes trust or name.\n# Public name: free Let's Encrypt certificate\ncertbot --nginx -d host.example.com\n# Internal host: issue it from your internal CA with the exact DNS name in subjectAltName,\n# then install the CA certificate on the clients.",
+      },
+    ],
+  ],
+  [
+    /tls version 1\.[01]|deprecated protocol|sslv[23]|ssl version 2|(medium|weak|low) strength cipher|cipher block chaining|weak cipher|rc4|sweet32|poodle|beast/i,
     [
       {
         label: "Nginx",
@@ -408,7 +417,20 @@ export var SNIPPETS = [
     ],
   ],
   [
-    /smb|eternalblue/i,
+    /smb signing/i,
+    [
+      {
+        label: "PowerShell",
+        code: "Set-SmbServerConfiguration -RequireSecuritySignature $true -Force\nSet-SmbClientConfiguration -RequireSecuritySignature $true -Force",
+      },
+      {
+        label: "Samba",
+        code: "[global]\n  server signing = mandatory",
+      },
+    ],
+  ],
+  [
+    /smb.*(version 1|v1\b)|smbv1|eternalblue|ms17-010/i,
     [
       {
         label: "PowerShell",
@@ -443,11 +465,21 @@ export var SNIPPETS = [
     ],
   ],
   [
-    /ssh/i,
+    /terrapin|CVE-2023-48795/i,
     [
       {
         label: "sshd_config",
-        code: "PermitRootLogin no\nPasswordAuthentication no\nKexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org\nCiphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com",
+        code: "# Real fix: upgrade OpenSSH to 9.6+ (strict key exchange), and the clients too.\n# Until then, drop chacha20-poly1305 and the -etm MACs that Terrapin abuses:\nCiphers aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr\nMACs hmac-sha2-512,hmac-sha2-256",
+      },
+    ],
+  ],
+  [
+    /^ssh (weak|sha-1|server cbc|password authentication)/i,
+    [
+      {
+        label: "sshd_config",
+        /* no chacha20-poly1305: Terrapin (CVE-2023-48795) on OpenSSH < 9.6 */
+        code: "PermitRootLogin no\nPasswordAuthentication no\nKexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org\nCiphers aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr\nMACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com",
       },
     ],
   ],

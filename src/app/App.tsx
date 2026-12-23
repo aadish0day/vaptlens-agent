@@ -965,6 +965,48 @@ export function App(props) {
     },
     [raw, batchesRaw, intel, assets, sla, slaTier, govSig, today0],
   );
+  /* risk scoring reads intel.epss / intel.kev; fill them from the server's live lookups (FIRST EPSS, synced CISA KEV)
+     for every CVE in the findings, so the score agrees with the Threat intelligence panel. In memory only. */
+  var intelAsked = useRef<any>({});
+  useEffect(
+    function () {
+      var want: string[] = [];
+      raw.forEach(function (r) {
+        (r.cves || []).forEach(function (c) {
+          c = String(c).toUpperCase();
+          if (!intelAsked.current[c] && !(intel.epss && intel.epss[c])) {
+            intelAsked.current[c] = 1;
+            want.push(c);
+          }
+        });
+      });
+      for (var i = 0; i < want.length; i += 200) {
+        INTEL.lookup(want.slice(i, i + 200))
+          .then(function (res) {
+            setIntel(function (cur: any) {
+              var epss = Object.assign({}, cur.epss),
+                kev = Object.assign({}, cur.kev),
+                hit = false;
+              Object.keys(res || {}).forEach(function (c) {
+                var e = res[c].epss,
+                  k = res[c].kev;
+                if (e && typeof e.score === "number" && !epss[c]) {
+                  epss[c] = [e.score, e.percentile];
+                  hit = true;
+                }
+                if (k && k.listed && !kev[c]) {
+                  kev[c] = { due: k.due, added: k.added, ransom: k.ransom };
+                  hit = true;
+                }
+              });
+              return hit ? Object.assign({}, cur, { epss: epss, kev: kev }) : cur;
+            });
+          })
+          .catch(function () {});
+      }
+    },
+    [raw],
+  );
   var data = eng.data,
     batches = eng.order,
     latest = eng.latest;
