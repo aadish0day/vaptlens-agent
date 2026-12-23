@@ -797,7 +797,7 @@ export function Detail(p) {
               <dd className="vl-mono">
                 {((f.scannerCvss != null ? f.scannerCvss : f.cvss) ||
                   DEFAULT_CVSS[f.sev]).toFixed(1) + " / 10"}
-                {f.vector ? " (" + f.vector + ")" : ""}
+                {f.vector ? " (" + f.vector + (f.vectorSrc === "NVD" ? " · vector from NVD" : "") + ")" : ""}
                 {f.cvssSrc === "analyst" ? (
                   <span className="cv-src">{" · analyst"}</span>
                 ) : null}{" "}

@@ -589,9 +589,14 @@ export function ssvcOf(f, asset) {
         )) ||
       /unauthenticated access|default root|eternalblue|smbv1/.test(txt) ||
       (/remote code|\brce\b|pre-auth|deserialization/.test(txt) &&
-        !/authenticated user|requires? (authentication|credentials|login)|local (user|attacker)/.test(txt));
+        /* "unauthenticated user" contains "authenticated user": the lookbehinds keep it (and "does not require
+           authentication") on the automatable side */
+        !/(?<!un|non-|non |pre-)authenticated\b|post-auth|(?<!not |n't )requires? (valid |an? )?(authentication|credentials|login|account)|local (user|attacker)/.test(
+          txt,
+        ));
+  /* a vector says partial for many full-takeover bugs (CVSS v2 rates Drupalgeddon C:P/I:P), so the text can raise it */
   var total = vecTotalImpact(pv);
-  if (total == null)
+  if (!total)
     total =
       /remote code|\brce\b|arbitrary code|command execution|sql injection|default root|unauthenticated access|takeover|eternalblue|pre-auth/.test(
         txt,
@@ -896,6 +901,21 @@ export function enrichWith(f, env) {
       f.cvss = osc;
       f.sev = sevFromScore(osc);
       f.cvssSrc = "analyst";
+    }
+  }
+  /* no scanner vector: borrow NVD's (vector only; score and severity stay the scanner's) so SSVC sees the real
+     attack vector, e.g. AV:N/Au:N = no login needed, instead of guessing from the title */
+  if (!f.vector) {
+    var nv = cv
+      .map(function (c) {
+        return intel.nvd && intel.nvd[c];
+      })
+      .filter(function (x) {
+        return x && parseVector(x.vector);
+      })[0];
+    if (nv) {
+      f.vector = nv.vector;
+      f.vectorSrc = "NVD";
     }
   }
   var pv = parseVector(f.vector);
@@ -1827,6 +1847,43 @@ export var SELF_TESTS = [
         e.data.some(function (x) {
           return x.key === "k" && x.batch === 3 && x.lifecycle === "Reopened";
         })
+      );
+    },
+  ],
+  [
+    "SSVC: no vector: unauthenticated RCE is automatable, authenticated RCE is not",
+    function () {
+      var a = { tier: 2, exposure: "internal" };
+      var auto = function (name) {
+        return ssvcOf({ name: name, kev: true }, a).automatable;
+      };
+      return (
+        auto("Unauthenticated user can achieve remote code execution") === "yes" &&
+        auto("RCE that does not require authentication") === "yes" &&
+        auto("Pre-authenticated RCE in VPN gateway") === "yes" &&
+        auto("Authenticated Remote Code Execution in admin panel") === "no" &&
+        auto("Post-auth RCE via file upload") === "no" &&
+        auto("Remote code execution (requires valid credentials)") === "no"
+      );
+    },
+  ],
+  [
+    "Engine: NVD vector fills a missing scanner vector (score stays the scanner's)",
+    function () {
+      var f = enrichWith(
+        { name: "Drupal SQLi", host: "10.0.0.9", port: 80, cves: ["CVE-2014-3704"], sev: "high", cvss: 7.5 },
+        { intel: { nvd: { "CVE-2014-3704": { vector: "AV:N/AC:L/Au:N/C:P/I:P/A:P" } } } },
+      );
+      var g = enrichWith(
+        { name: "X", host: "10.0.0.9", port: 80, cves: ["CVE-2014-3704"], sev: "high", cvss: 7.5, vector: "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" },
+        { intel: { nvd: { "CVE-2014-3704": { vector: "AV:N/AC:L/Au:N/C:P/I:P/A:P" } } } },
+      );
+      return (
+        f.vectorSrc === "NVD" &&
+        f.cvss === 7.5 &&
+        ssvcOf(f, {}).automatable === "yes" &&
+        g.vectorSrc !== "NVD" &&
+        /AV:L/.test(g.vector)
       );
     },
   ],

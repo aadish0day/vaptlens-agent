@@ -989,7 +989,7 @@ export function App(props) {
       raw.forEach(function (r) {
         (r.cves || []).forEach(function (c) {
           c = String(c).toUpperCase();
-          if (!intelAsked.current[c] && !(intel.epss && intel.epss[c])) {
+          if (!intelAsked.current[c] && !(intel.epss && intel.epss[c] && intel.nvd && intel.nvd[c])) {
             intelAsked.current[c] = 1;
             want.push(c);
           }
@@ -1001,6 +1001,7 @@ export function App(props) {
             setIntel(function (cur: any) {
               var epss = Object.assign({}, cur.epss),
                 kev = Object.assign({}, cur.kev),
+                nvd = Object.assign({}, cur.nvd),
                 hit = false;
               Object.keys(res || {}).forEach(function (c) {
                 var e = res[c].epss,
@@ -1009,12 +1010,16 @@ export function App(props) {
                   epss[c] = [e.score, e.percentile];
                   hit = true;
                 }
+                if (res[c].vector && !nvd[c]) {
+                  nvd[c] = { vector: res[c].vector, cvss: res[c].cvss };
+                  hit = true;
+                }
                 if (k && k.listed && !kev[c]) {
                   kev[c] = { due: k.due, added: k.added, ransom: k.ransom };
                   hit = true;
                 }
               });
-              return hit ? Object.assign({}, cur, { epss: epss, kev: kev }) : cur;
+              return hit ? Object.assign({}, cur, { epss: epss, kev: kev, nvd: nvd }) : cur;
             });
           })
           .catch(function () {});
