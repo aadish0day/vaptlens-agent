@@ -4,16 +4,7 @@
  * to compute a 1-100 risk score, priority tier, and SSVC triage decision.
  */
 import { hashInput } from "./providers/adapter.mjs";
-
-const SEVERITY_CVSS_FALLBACK = {
-  critical: 9.0,
-  high: 7.5,
-  medium: 5.0,
-  low: 2.5,
-  info: 0.5,
-  informational: 0.5,
-  none: 0.5,
-};
+import { parseVector, riskModel, ssvcOf, computeExploitable, eolText } from "./riskcore.mjs";
 
 const EXPOSURE_MODIFIERS = {
   internet: 12,
@@ -28,37 +19,6 @@ const SENSITIVITY_MODIFIERS = {
   medium: 0,
   low: -5,
 };
-
-function resolveBaseCvss(finding, enrich) {
-  if (
-    enrich.maxCvss !== null &&
-    enrich.maxCvss !== undefined &&
-    Number.isFinite(Number(enrich.maxCvss))
-  ) {
-    return {
-      cvss: Math.max(0, Math.min(10, Number(enrich.maxCvss))),
-      source: "intel CVSS",
-    };
-  }
-  if (
-    finding?.cvss !== null &&
-    finding?.cvss !== undefined &&
-    Number.isFinite(Number(finding.cvss))
-  ) {
-    return {
-      cvss: Math.max(0, Math.min(10, Number(finding.cvss))),
-      source: "finding CVSS",
-    };
-  }
-  const sev = String(finding?.severity || "medium")
-    .trim()
-    .toLowerCase();
-  const mapped =
-    SEVERITY_CVSS_FALLBACK[sev] !== undefined
-      ? SEVERITY_CVSS_FALLBACK[sev]
-      : SEVERITY_CVSS_FALLBACK.medium;
-  return { cvss: mapped, source: `severity fallback (${sev})` };
-}
 
 /**
  * Computes contextual risk score, priority tier, and SSVC decision for an enriched finding.
@@ -103,65 +63,48 @@ export async function runPrioritizerAgent(
     }),
   );
 
-  const { cvss, source: cvssSource } = resolveBaseCvss(finding, enrich);
-  const baseScore = Math.min(65, cvss * 6.5);
-
-  const kevListed = Boolean(enrich.kevListed);
-  const kevRansomware = Boolean(enrich.kevRansomware);
-  const kevBonus = (kevListed ? 20 : 0) + (kevRansomware ? 5 : 0);
-
-  const exploitCount = Array.isArray(enrich.exploits)
-    ? enrich.exploits.length
-    : 0;
-  const hasExploit = exploitCount > 0;
-  const exploitBonus = hasExploit ? 10 : 0;
-
-  const epssScore =
-    enrich.epssScore !== null &&
-    enrich.epssScore !== undefined &&
-    Number.isFinite(Number(enrich.epssScore))
-      ? Number(enrich.epssScore)
-      : 0;
-  const epssBonus = Math.round(epssScore * 10);
-
-  const exposureMod = EXPOSURE_MODIFIERS[exposure];
-  const sensitivityMod = SENSITIVITY_MODIFIERS[sensitivity];
-
-  const rawScore = Math.round(
-    baseScore +
-      kevBonus +
-      exploitBonus +
-      epssBonus +
-      exposureMod +
-      sensitivityMod,
-  );
-  const risk_score = Math.max(1, Math.min(100, rawScore));
+  // Same formula as the browser (server/agents/riskcore.mjs is shared with src/lib/engine.ts), so the AI triage
+  // and the finding page agree. The server doesn't know SLA breach or age, so those modifiers stay page-only.
+  const nvdVector = Object.values(enrich.verifiedMetadata || {})
+    .map((m) => m && m.vector)
+    .find((v) => parseVector(v));
+  const sev = String(finding?.severity || "medium").trim().toLowerCase();
+  const f = {
+    name: String(finding?.title || finding?.name || ""),
+    desc: String(finding?.description || finding?.desc || ""),
+    sol: String(finding?.solution || finding?.fix || ""),
+    sev: sev === "informational" || sev === "none" ? "info" : sev,
+    cvss: Number(finding?.cvss) > 0 ? Number(finding.cvss) : 0,
+    cves: Array.isArray(enrich.cves) ? enrich.cves : [],
+    vector: finding?.vector || nvdVector || null,
+    kev: Boolean(enrich.kevListed),
+    ransomware: Boolean(enrich.kevRansomware),
+    epss: Number.isFinite(Number(enrich.epssScore)) && enrich.epssScore !== null ? Number(enrich.epssScore) : null,
+  };
+  f.exploitable = computeExploitable(f);
+  f.eol = eolText(f.name + " " + f.desc);
+  const asset = {
+    tier: sensitivity === "critical" || sensitivity === "high" ? 1 : sensitivity === "low" ? 3 : 2,
+    exposure: exposure === "internet" || exposure === "dmz" ? "internet" : "internal",
+  };
+  const rm = riskModel(f, asset);
+  const sv = ssvcOf(f, asset);
+  const risk_score = Math.max(1, Math.min(100, rm.risk || 0));
 
   let priority_tier;
   if (risk_score >= 85) priority_tier = "P0";
   else if (risk_score >= 65) priority_tier = "P1";
   else if (risk_score >= 40) priority_tier = "P2";
   else priority_tier = "P3";
+  const ssvc_decision = sv.decision;
 
-  let ssvc_decision;
-  if (kevListed || (exposure === "internet" && hasExploit && risk_score >= 75)) {
-    ssvc_decision = "Act";
-  } else if (risk_score >= 65 || hasExploit) {
-    ssvc_decision = "Attend";
-  } else if (risk_score >= 40) {
-    ssvc_decision = "Track*";
-  } else {
-    ssvc_decision = "Track";
-  }
-
-  const fmtSigned = (n) => (n >= 0 ? `+${n}` : `${n}`);
+  const parts = rm.parts || { severity: 0, likelihood: 0, asset: 0, base: 0, bonus: 0 };
   const justification = [
-    `Base CVSS ${cvss.toFixed(1)} [${cvssSource}] -> +${baseScore.toFixed(1)}`,
-    `KEV: ${kevListed ? "+20" : "+0"}${kevRansomware ? " (ransomware +5)" : ""}`,
-    `Exploits (${exploitCount}): +${exploitBonus}`,
-    `EPSS (${epssScore.toFixed(3)}): +${epssBonus}`,
-    `Exposure (${exposure}): ${fmtSigned(exposureMod)}`,
-    `Sensitivity (${sensitivity}): ${fmtSigned(sensitivityMod)}`,
+    `Severity ${(parts.severity * 10).toFixed(1)}${f.vector ? "" : " (no vector)"}`,
+    `Likelihood ${parts.likelihood.toFixed(2)} (${f.kev ? "CISA KEV" : f.epss != null ? "EPSS " + (f.epss * 100).toFixed(1) + "%" : f.exploitable ? "public exploit signals" : f.eol ? "end-of-life" : "no exploit signal"})`,
+    `Asset ${parts.asset.toFixed(2)} (${exposure}, ${sensitivity})`,
+    `Modifiers +${parts.bonus}`,
+    `SSVC ${sv.exploitation}/${sv.automatable}/${sv.impact}/${sv.mission}`,
     `Final Risk: ${risk_score}/100 (${priority_tier}, SSVC: ${ssvc_decision})`,
   ].join("; ");
 

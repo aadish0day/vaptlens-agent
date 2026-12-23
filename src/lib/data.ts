@@ -52,20 +52,8 @@ export function days(a, b) {
   return Math.round((_ms(b) - _ms(a)) / 864e5);
 }
 
-export function computeExploitable(f) {
-  var txt = (f.name + " " + (f.desc || "") + " " + (f.sol || "")).toLowerCase(),
-    s = 0;
-  if (f.cves && f.cves.length) s += 2;
-  if (f.cvss >= 9) s += 2;
-  if (
-    /\brce\b|remote code|sql injection|\bsqli\b|deserial|metasploit|\bpoc\b|proof[- ]of[- ]concept|exploit (code|is) (publicly )?available|default (password|credential|account|login)|unauthenticated|path traversal|cross-site scripting|authori[sz]ation bypass/.test(
-      txt,
-    )
-  )
-    s += 2;
-  if (f.sev === "info" || /banner|disclosure|header/.test(txt)) s -= 2;
-  return s >= 3;
-}
+export { computeExploitable, eolText } from "../../server/agents/riskcore.mjs";
+import { eolText } from "../../server/agents/riskcore.mjs";
 /* CISA KEV subset — campaign names + CVE IDs (offline, bundled) */
 
 /* CISA KEV subset — campaign names + CVE IDs (offline, bundled) */
@@ -202,12 +190,7 @@ export function vcmp(a, b) {
 
 export function isEol(f) {
   var t = f.name + " " + (f.desc || "");
-  if (
-    /end-of-life|end of life|\(eol\)|outdated|unsupported version|no longer supported/i.test(
-      t,
-    )
-  )
-    return true;
+  if (eolText(t)) return true;
   if (
     EOL_VERSION_RULES.some(function (r) {
       return r.test(t);
