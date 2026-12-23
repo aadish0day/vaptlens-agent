@@ -427,6 +427,8 @@ const MIGRATIONS = [
     `CREATE INDEX IF NOT EXISTS idx_vl_retests_ws_due ON vl_retests (workspace, status, due_at)`,
     `CREATE INDEX IF NOT EXISTS idx_vl_wf_exec_ws ON vl_workflow_executions (workspace, created_at)`,
   ],
+  // the scanner's CVSS vector, so AI triage sees the same attack vector as the finding page
+  [`ALTER TABLE vl_redacted_findings ADD COLUMN cvss_vector TEXT`],
 ];
 
 async function migrate() {
@@ -2513,6 +2515,7 @@ route("POST", "/api/scans", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
       severity,
       cvss,
       cveIds: JSON.stringify(cveList),
+      cvssVector: /^(CVSS:\d\.\d\/)?AV:[NALP]\/[A-Za-z:/]+$/.test(String(f.vector || "")) ? String(f.vector).slice(0, 200) : null,
       assetRef: assetRef.slice(0, 120),
       port,
       service: f.service ? String(f.service).slice(0, 80) : null,
@@ -2550,7 +2553,7 @@ route("POST", "/api/scans", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
     );
     for (const item of normalized) {
       await t(
-        "INSERT INTO vl_redacted_findings (id, scan_id, workspace, title, severity, cvss, cve_ids, asset_ref, port, service, description, solution, scanner, timestamp, status, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
+        "INSERT INTO vl_redacted_findings (id, scan_id, workspace, title, severity, cvss, cve_ids, asset_ref, port, service, description, solution, scanner, timestamp, status, created_at, cvss_vector) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
         [
           item.id,
           scanId,
@@ -2568,6 +2571,7 @@ route("POST", "/api/scans", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
           item.timestamp,
           "new",
           uploadedAt,
+          item.cvssVector,
         ],
       );
     }
@@ -2664,7 +2668,7 @@ route("POST", "/api/triage/run", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
   let findings = [];
   if (scanId) {
     const dbRows = await q(
-      "SELECT id, title, severity, cvss, cve_ids, asset_ref, port, service, description, solution, scanner, timestamp FROM vl_redacted_findings WHERE scan_id = $1 AND workspace = $2 ORDER BY cvss DESC LIMIT 500",
+      "SELECT id, title, severity, cvss, cvss_vector, cve_ids, asset_ref, port, service, description, solution, scanner, timestamp FROM vl_redacted_findings WHERE scan_id = $1 AND workspace = $2 ORDER BY cvss DESC LIMIT 500",
       [scanId, ws],
     );
     if (!dbRows.length)
@@ -2681,6 +2685,7 @@ route("POST", "/api/triage/run", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
         severity: r.severity,
         sev: r.severity,
         cvss: r.cvss,
+        vector: r.cvss_vector || null,
         cves,
         host: r.asset_ref,
         asset_ref: r.asset_ref,
