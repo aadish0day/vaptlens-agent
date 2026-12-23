@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 
 export const DEFAULT_MODELS = {
   claude: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5",
-  gemini: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+  gemini: process.env.GEMINI_MODEL || "gemini-4-hydrogen",
   openai: process.env.OPENAI_MODEL || "gpt-4o-mini",
   groq: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
   openrouter: process.env.OPENROUTER_MODEL || "z-ai/glm-5.3:free",
@@ -671,14 +671,14 @@ export async function getAssistantStatus({ timeoutMs = 600, force = false } = {}
   };
 }
 
-// Free tiers (Groq, OpenRouter) answer bursts with 429; wait for retry-after (max 8s) and retry up to 3 times.
+// Free tiers (Groq, OpenRouter, Gemini) answer bursts with 429 (Gemini also 503 "high demand"); wait for retry-after (max 8s) and retry up to 3 times.
 // A longer retry-after (daily quota) or 429 after the last retry marks the provider exhausted until then.
-const RATE_LIMITED_PROVIDERS = ["groq", "openrouter"];
+const RATE_LIMITED_PROVIDERS = ["groq", "openrouter", "gemini"];
 const RETRY_CAP_MS = 8000;
 async function fetchRetry429(provider, url, init, retries = 3) {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, init);
-    if (res.status !== 429) return res;
+    if (res.status !== 429 && res.status !== 503) return res;
     res.body?.cancel().catch(() => {});
     const h = res.headers.get("retry-after");
     let ra = Number(h);
@@ -759,7 +759,7 @@ async function callRemoteProvider({
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }],
       }));
-      res = await fetch(url, {
+      res = await fetchRetry429("gemini", url, {
         method: "POST",
         headers: {
           "x-goog-api-key": apiKey,
