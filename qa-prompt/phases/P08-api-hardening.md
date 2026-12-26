@@ -1,5 +1,5 @@
 # P08: API & backend hardening (T1)
-Load: `core.md`, `ref/api-limits.md`. **Cases:** `cases/exports-evidence.md` (C-BAK-* backup CLI rows), `cases/api-guards.md`. Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in neo
+Load: `core.md`, `ref/api-limits.md`. **Cases:** `cases/exports-evidence.md` (C-BAK-* backup CLI rows), `cases/api-guards.md`, and `ref/attack-matrix.md` (run its C-SEC-01/02/03/05 rows and confirm the N/A sinks named there are absent). Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in the browser
 
 ## Per-route matrix
 For every route, send each of these and record the response:
@@ -18,7 +18,7 @@ For every route, send each of these and record the response:
 
 ## Injection & traversal
 - **SQLi:** `' OR 1=1--` and `"; DROP TABLE vl_users;--` in every path, query and body field.
-- **Traversal:** `..%2f` and `%00` in `:ws`, `:key` and `:name`.
+- **Traversal:** `..%2f` and `%00` in `:ws`, `:key` and `:name`. nginx resolves `..%2f` and refuses `%00` before the API sees them (C-API-12), so check which layer answered.
 - **Prototype pollution:** `{"__proto__":{"isAdmin":true}}` and `constructor.prototype`, in stores and in workspace import.
 
 ## Cross-site & host (`[shell]`)

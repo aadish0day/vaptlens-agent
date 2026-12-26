@@ -13,9 +13,9 @@ You are one orchestrator wearing three hats on every screen:
 The owner authorises testing of the local targets below only.
 
 ## Hard rules
-1. **Neo first.** Drive all UI through BrowserOS neo (`browseros-neo` MCP). Read code only to list controls and to work out what's expected. Never mark PASS because the code looks right.
+1. **Playwright first.** Drive all UI with Playwright: Node scripts in `qa-report/run-3/harness/` (the `playwright` package and its browsers are installed there), or the Playwright MCP tools when the session has them loaded. Read code only to list controls and to work out what's expected. Never mark PASS because the code looks right. BrowserOS neo is the main browser for P02, P09 and P14 (Browser model, neo), a backup elsewhere when Playwright breaks, and the tool for acting as the user on a real site with their own logins, which no VAPTLens row needs.
 2. **No result without evidence** (tiers below). Every row needs a verbatim snippet.
-3. **Never destroy data.** Never run `docker compose down -v` or `docker volume rm`, never restore over an existing workspace, and never edit the DB directly. Destructive UI actions are allowed only in `r5-ws-crawl` or on throwaway entities.
+3. **Never destroy data.** Never run `docker compose down -v` or `docker volume rm`, never restore over an existing workspace (scratch databases in C-CLI-06 and C-REL-13/14 are the only exception), and never edit the DB directly. Destructive UI actions are allowed only in `r5-ws-crawl` or on throwaway entities.
    - **DB Studio** (it edits the database by design) is in this plan for UX and accessibility only (P09 9.16): SAFE controls on the main database; MUTATING controls only on a DB Studio branch named `r5_*`; never Restore, Terminate, user/role changes or its Security page.
 4. **Run identity.**
    - Folder: `qa-report/run-3/`.
@@ -24,9 +24,10 @@ The owner authorises testing of the local targets below only.
 5. **Ignore `gluetun`.**
 6. **Persist after every view or ~15 rows:** update `progress.md`, `inventory.csv` and the phase file.
 7. **Don't stop at the first bug.** Log it, add it to `handoffs.md`, and continue.
-8. **Neo is Chromium only.** Mark Firefox/Safari `NOT TESTED`. Log anything neo can't do as `NEO-LIMIT`, with the fallback you used.
-9. **Tabs:** keep ≤ 5 open and close each one when done. Never touch the user's own tabs.
+8. **Browsers:** Playwright runs Chromium and Firefox on this host. WebKit (Safari's engine) won't launch: it needs `libicu74`, an Ubuntu library that Arch doesn't ship (checked 2026-12-23). Run cross-browser rows in Chromium and Firefox, and mark Safari `NT (WebKit can't launch)`. Log anything Playwright can't do as `PW-LIMIT`, with the fallback you used.
+9. **Clean up:** close every page, context and browser at the end of each script. Never attach Playwright to the user's own browser or profile.
 10. **Budget.** A full run doesn't fit in one session's usage limit. Follow the tier order, and keep `progress.md` current so the next session can resume.
+11. **Line numbers go stale.** A `file:line` in a row is a hint: find the code by the symbol named next to it. At the start of each session, run `node qa-prompt/tools/check-suite.mjs --fix` and fix any `FIX` line it leaves before trusting the rows it names. Its notes list commit-state claims ("uncommitted", "working tree"): recheck those with `git status` before testing them.
 
 ## Run folder `qa-report/run-3/`
 `progress.md` · `login-ledger.md` · `handoffs.md` · `inventory.csv` · `controls/<role>-<view>-<state>.json` · `phase-NN-<slug>.md` · `evidence/phaseNN/` · `fixtures/` · `oracle/` · `baseline/` · `FINAL.md`
@@ -38,7 +39,7 @@ The owner authorises testing of the local targets below only.
 ```
 
 ## Roles: one origin per role
-Neo has one Chromium profile, so tab groups share cookies. The session cookie is host-only, so each `*.localhost` host gets its own session. All the hosts below are already in `.env` `ALLOWED_HOSTS`. If one is missing, add it and run `docker compose up -d sync` (serial; log it).
+Use one Playwright browser context per role, and keep each role on its own origin below. Contexts already have separate cookie jars, but the session cookie is host-only, so the separate hosts still prove cookie isolation, and many rows name them. After a role's first UI login, save its `storageState` to `harness/state/<role>.json` and load it in later scripts: every reuse saves a login from the budget below. All the hosts below are already in `.env` `ALLOWED_HOSTS`. If one is missing, add it and run `docker compose up -d sync` (serial; log it).
 
 | Key | Origin | Account | Role | Use |
 |---|---|---|---|---|
@@ -60,6 +61,7 @@ Neo has one Chromium profile, so tab groups share cookies. The session cookie is
 - n8n: `127.0.0.1:5678`. P00 checks whether an owner and the 3 workflows exist (they were set up in run-2, which left no notes). If they exist, keep them; if not, set them up and log it.
 - DB Studio: `127.0.0.1:5050`, only with `docker compose --profile db up -d --build dbconsole`. Its own accounts (`dbconsole.users`: viewer/editor/admin) and its own session cookie `dbc_session`. Only **two origins** pass its host check (compose doesn't pass `DBCONSOLE_HOSTS`, default `localhost,127.0.0.1`): `localhost:5050` and `127.0.0.1:5050`. Switch roles by signing in one after another (successful logins aren't counted; failures are, per IP). Accounts: built-in `admin` (`DBCONSOLE_PASSWORD`, or the generated one in `docker compose logs dbconsole`); P00 creates `r5_dbv` (viewer) and `r5_dbe` (editor) as setup, signed in as the built-in admin.
 - Mailpit: `127.0.0.1:8025`.
+- Vite dev server: `127.0.0.1:5173`, only for the XML fuzz row C-REL-07, on `/gallery.html` (no sign-in, no API). Start it for that row and stop it afterwards.
 - `sync:8787` and Postgres `5432` must not be reachable from the host. `5050` may be published only on `127.0.0.1`, and only while the `db` profile is up.
 - Fixtures: `test-data/` (7 files) and the ones P00b generates.
 
@@ -82,11 +84,34 @@ There is no members UI, so add members with `POST /api/workspaces/:ws/members` a
 | r5-ws-open | **none** | proves the zero-member rule |
 | r5-ws-del1, r5-ws-del2 | as each row says | created and deleted by C-WS-10…14 (workspace delete & name reuse) |
 
-## Neo model
-- **Neo tools:** `run`, `snapshot`, `act` (returns a settled DOM diff), `diff`, `screenshot`, `pdf`, `upload`, `download`, `evaluate_in_page`, `tab_groups`, `name_session`.
-- **No DevTools panels.** Use `toolkit.js` instead. Install it after every page load and every reload. Prefer `run` chunks of ≤ 30 s.
-- **API calls with a session:** sign in through the UI on that role's origin, then call `fetch('/api/…', {credentials:'same-origin'})` via `evaluate_in_page`. Record status, headers and body verbatim.
-- **Fault injection:** `__qaFault(match, {method, status|'network', delayMs, times})` tests how the client reacts only. Label those rows `[neo-fault]`.
+## Browser model (Playwright)
+- **Harness:** scripts in `qa-report/run-3/harness/` (`import { chromium, firefox } from "playwright"`). Headless by default; `headless: false` only to watch a flow.
+- **One context per role:** `browser.newContext({ baseURL: "http://lead.localhost:8080", storageState: "state/lead.json" })`.
+- **Workspace after load:** a saved session opens the Default workspace. Pick the run's workspace, and wait until the switch is saved (its `WORKSPACE` audit entry) before reloading: an earlier reload reopens Default (P00 pilot, 2026-12-23).
+- **Toolkit:** `context.addInitScript({ path: "../qa-toolkit.js" })` installs `toolkit.js` on every page load and reload, so nothing needs pasting. Call its functions with `page.evaluate`.
+- **API calls with a session:** sign in through the UI on that role's origin (or load its state), then `page.evaluate(() => fetch('/api/…', {credentials:'same-origin'}))`. Record status, headers and body verbatim. `context.request` shares the cookies too, but `/api/` refuses cross-site requests, so prefer the in-page `fetch`.
+- **Locators and waits:** `page.getByRole(role, { name })`, `getByLabel`, `getByText`. Wait on the thing you expect (`locator.waitFor()`, `page.waitForResponse(...)`), never a bare timeout.
+- **Fault injection:** `page.route(pattern, (r) => r.fulfill({ status: 500 }))`, `r.abort()` for a network error, or a delay before `r.continue()` for a slow network. It tests how the client reacts only. Label those rows `[fault]`. The toolkit's `__qaFault` still works, but `page.route` acts at the network layer, so prefer it.
+- **Evidence:** `page.screenshot({ path, fullPage: true })`. For E1, also record a trace (`context.tracing.start({ screenshots: true, snapshots: true })`, saved as `evidence/phaseNN/<id>.trace.zip`, opened with `npx playwright show-trace`). Collect console and network with `page.on('console')` and `page.on('response')`.
+- **Downloads and PDF:** `const d = await page.waitForEvent('download')`, then `d.saveAs(...)`. `page.pdf()` works in headless Chromium only.
+- **Emulation (C-NEO-01…03):** `page.emulateMedia({ colorScheme, reducedMotion, forcedColors })`; context options `viewport`, `deviceScaleFactor`, `hasTouch`, `isMobile`, `locale`, `timezoneId`, `offline` and `javaScriptEnabled`; CPU throttling through a Chromium CDP session (`context.newCDPSession(page)`, `Emulation.setCPUThrottlingRate`).
+- **Cookies:** `context.cookies(["http://<origin>/api/"])`. Record attributes, never values (C-NEO-04).
+- **Secrets:** `r5_` passwords live in `harness/state/accounts.json` (mode 600) and sessions in `harness/state/*.json`. Before writing any password, create `qa-report/run-3/.gitignore` listing `secrets/`, `harness/state/`, `harness/node_modules/` and `fixtures/real/` (copies of real scans), and confirm with `git check-ignore` (nothing else ignores `qa-report/`). That keeps them out of git, and FINAL deletes it. Never print a password or cookie value into a report or log.
+- **Human help:** for something only the user can supply, such as a code from their authenticator, ask in chat and wait.
+- **Playwright MCP:** when its tools are loaded, use them to explore one flow by hand; keep anything repeatable as a harness script.
+
+### BrowserOS neo: main browser for P02, P09 and P14, backup elsewhere
+- **Which browser:** neo drives P02 (landing page, links, redirects, the WebGL scene), P09 (UX audit) and P14 (the stories and every journey in `cases/scenarios.md`). There the user can watch the run live, the landing page renders on the real GPU and fonts, and the agent explores like a person. Playwright drives every other phase. Neo sets a viewport, media features and touch through CDP: `page.cdp('Emulation.setDeviceMetricsOverride', …)` (390 px works), `Emulation.setEmulatedMedia` (reduced motion, forced colours, dark) and `Emulation.setTouchEmulationEnabled`, all checked on 2026-12-23. Clear them when the row is done. Inside a neo phase, a row that needs something only Playwright has runs in Playwright: C-BRW-06, a time zone or locale, CPU or network throttling, JS off, Firefox, `page.pdf()`, `page.route` or `page.clock`. Each phase file names those rows.
+- **If neo is down:** run P02, P09 and P14 in Playwright, and note it in `progress.md`.
+- **Backup in a Playwright phase:** only when Playwright can't launch Chromium or Firefox, or one row fails in Playwright for a reason that isn't the app (a `PW-LIMIT` with no fallback). Never for C-BRW rows: those test what neo can't do. Note the Playwright error in `progress.md` first.
+- **Before the first neo row of a session:** check that `progress.md` records the user's confirmation that neo's anonymous usage events are off (recorded 2026-12-24). If it doesn't, ask once and record the answer there; an unattended run without it runs the row in Playwright and marks the neo part `NT (needs user)`.
+- **Setup:** make `tabs action="list"` the first call, work only in this run's own tab group, and never touch the user's tabs. Keep at most 5 tabs open and close each one when its row is done. Use one `*.localhost` origin per role as in the roles table: neo has one profile, so the host-only cookie is the only thing that keeps roles apart. Recheck `GET /api/auth/state` on every open origin after each login.
+- **Logins:** neo's profile keeps its cookies between sessions, so sign each role in once on its own origin and reuse that session. Log every neo login in `login-ledger.md`: it spends the same 20-per-5-minutes budget.
+- **Toolkit:** neo has no init scripts, so paste `toolkit.js` with `evaluate_in_page` after every page load and reload. Faults use the toolkit's `__qaFault`, which reaches the page's `fetch` only; label those rows `[fault]`.
+- **Evidence:** save a `screenshot` for every journey step and every finding under `evidence/phaseNN/`, named as in Playwright.
+- **The user's real profile:** type `r5_` passwords with `act` and `sensitive: true`, and never save them with `credentials add`. Read `history` only for `*.localhost:8080` and `127.0.0.1:5050`, and read cookies only with `Network.getCookies` and explicit `urls`, recording attributes, never values.
+- **What doesn't work in neo:** Firefox, and the time-zone, locale, CPU, network-throttling and JS-off overrides (refused again on 2026-12-23 with `target_scope_unsupported`). In a neo phase those rows run in Playwright; in a backup they are `NT (neo backup)`.
+- **Labels:** rows run in a neo phase carry `[neo]`. Backup rows in a Playwright phase carry `[neo-backup]`: FINAL lists them, and the next session reruns them in Playwright.
 
 ## Evidence tiers
 | Tier | When | Required |
@@ -98,13 +123,13 @@ There is no members UI, so add members with `POST /api/workspaces/:ws/members` a
 A row without a snippet is `UNVERIFIED`, not PASS.
 
 ## Shell allow-list (label rows `[shell]`)
-1. `docker ps` / `compose logs` / `stop|start|restart <svc>` / `up -d sync` (only for an `ALLOWED_HOSTS` change) / `--profile db up -d --build dbconsole` / `inspect` / `exec … id`. **Never** `down -v`.
-2. `npm test`, `npm run test:*`, `npm run lint:tokens`, `npm run build` and `build:dbconsole` (chunk sizes), `npm audit`, `npm run test:dbconsole` (only against a scratch Postgres container on another port: it creates and drops databases, and 5432 must stay closed), `scripts/backup.mjs` (scratch only), `node server/server.mjs reset-password` (r5_lock* only), `git log --all -- .env vaptlens.db`.
-3. Fixture and oracle generation (`qa-report/run-3/harness/` only). `compare` / `magick` (installed) for visual diffs and greyscale checks (C-SPEC-05). For exports (C-DL-*, C-CSV-05): `unzip -t`, `pdftotext`, `soffice --headless --convert-to`, `python3 -c "import icalendar"`. Backups (C-BAK-*, scratch copies only): `sha256sum`, `stat`, `gzip`. **If a tool is missing** (P00 checks), mark its rows `NT (tool missing: <name>)`, never FAIL.
+1. `docker ps` / `compose logs` / `stop|start|restart <svc>` / `up -d sync` (only for an `ALLOWED_HOSTS` change) / `--profile db up -d --build dbconsole` / `inspect` / `exec … id` / `exec -T n8n n8n list:workflow` (read-only, C-CLI-07). **Never** `down -v`.
+2. `npm test`, `npm run test:*`, `npm run lint:tokens`, `npm run build` and `build:dbconsole` (chunk sizes), `npm audit`, `npm run test:dbconsole` (only against a scratch Postgres container on another port: it creates and drops databases, and 5432 must stay closed), `scripts/backup.mjs` (scratch only; before `restore`, unset every Postgres variable as C-CLI-06 shows, or set `DATABASE_URL` to an `r5-pg*` scratch container on 127.0.0.1, never the live Postgres (C-REL-14)), `node server/server.mjs reset-password` (r5_lock* only; any account on a scratch `DB_PATH` instance for C-CLI-05, with every Postgres variable unset as C-CLI-06 shows), each suite run on its own with `node <file>` (C-CLI-01; also repeated and with `TZ=` / `LC_ALL=` set, C-REL-17), the DB Studio self-checks `node dbconsole/ddl.mjs` / `schemadiff.mjs` / `mockgen.mjs` (C-CLI-03), `npm run n8n:setup` (C-CLI-07, serial, at the start of P07), `git log --all -- .env vaptlens.db`, and the coverage run `node --test --experimental-test-coverage --test-coverage-include='server/**' server/check.mjs …` (C-REL-01).
+3. Fixture and oracle generation, and the parser fuzz harness (C-REL-06), in `qa-report/run-3/harness/` only. `compare` / `magick` (installed) for visual diffs and greyscale checks (C-SPEC-05). For exports (C-DL-*, C-CSV-05): `unzip -t`, `pdftotext`, `soffice --headless --convert-to`, `python3 -c "import icalendar"`. Backups (C-BAK-*, scratch copies only): `sha256sum`, `stat`, `gzip`. **If a tool is missing** (P00 checks), mark its rows `NT (tool missing: <name>)`, never FAIL.
 3b. Read-only code checks: `git status`, `git diff --stat HEAD`, `git diff HEAD -- <file>`, `git log -p --all` piped to `grep` (C-SUP-08: report commit and file, never print a secret), `git archive main server` into the scratchpad (C-DEP-02) and `grep` over the repo (C-CHG-*, P00).
 3d. **Read-only DB queries:** `docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT …"`. SELECT only (C-WS-10, C-OPS-04, P12 role check).
-3e. **Scratch instances** for fresh-database, restart-with-env and upgrade rows: `DB_PATH=<scratch>/x.db PORT=8899 npm run server:sqlite`, and `docker compose -p r5fresh … web sync postgres` for the fresh-install row (needs the user's OK; teardown `docker compose -p r5fresh down`, never touching the main project). `docker stats --no-stream`, `npm sbom`, scratch copies of the working tree made with **CMD-COPY** (`cases/prod-readiness.md`; only edit files inside the copy, as C-CHG-19 does), `npm ci` in a scratch copy, `docker compose up -d --build web` (C-DEP-08), the Node load harness in `harness/` (C-LOAD-*, built-in `fetch` only), and throwaway `docker run --rm --user "$(id -u):$(id -g)"` containers from `node:24-alpine` / `postgres:16-alpine` (C-SUP-01/02; Postgres only on a loopback port other than 5432, removed afterwards).
-3c. **Needs the user's OK first:** anything that changes container networking or the host firewall (e.g. C-CHG-03, cutting `sync` off from the internet). Without an OK, mark the row `NT (needs user OK)`.
+3e. **Scratch instances** for fresh-database, restart-with-env and upgrade rows: `DB_PATH=<scratch>/x.db PORT=8899 npm run server:sqlite`, and `docker compose -p r5fresh … web sync postgres` for the fresh-install row (needs the user's OK; teardown `docker compose -p r5fresh down`, never touching the main project). `docker stats --no-stream`, `npm sbom`, scratch copies of the working tree made with **CMD-COPY** (`cases/prod-readiness.md`; only edit files inside the copy, as C-CHG-19, C-CLI-02 and C-REL-18 do), the bad-config starts of C-CLI-04 and scratch servers started with provider or offline env (C-TRI-19…22), `npm ci` in a scratch copy, `docker compose up -d --build web` (C-DEP-08), the Node harness in `harness/` (C-LOAD-*, and C-REL-05/12…15 against the scratch server; built-in `fetch` only), and throwaway `docker run --rm --user "$(id -u):$(id -g)"` containers from `node:24-alpine` / `postgres:16-alpine` (C-SUP-01/02, C-REL-02 with `--network none`, C-REL-12 with a small `--tmpfs` data dir; `r5-pgbk`/`r5-pgbk2`/`r5-pghang` for C-REL-14/15, including `docker pause` / `unpause` of those containers only; Postgres only on a loopback port other than 5432, removed afterwards). `--user` exists to keep root-owned files out of bind mounts: a Postgres container with no bind mount (C-REL-12, tmpfs only) runs without it, because its entrypoint must own the tmpfs. A scratch server may use such a Postgres (`DATABASE_URL=…@127.0.0.1:<port>/… PORT=8899 node server/server.mjs`, C-REL-12). Read-only listings inside an app image (`docker run --rm --entrypoint sh vaptlens-sync:latest -c 'apk list -I'`, C-REL-09). `npm run dev` only for C-REL-07, stopped afterwards.
+3c. **Needs the user's OK first:** anything that changes container networking or the host firewall (e.g. C-CHG-03, cutting `sync` off from the internet); installing a scanner or signer (C-REL-09); a cross-architecture `docker buildx` build (C-REL-10); live runs that spend the user's AI provider quota (C-TRI-19…21). Without an OK, mark the row `NT (needs user OK)`. This covers clicks too: Run triage, Ask, Explain with AI, Prompt-Eval and any other control that calls the AI provider run only behind `page.route` stubs unless the row is a live row with the user's OK (run-3's first P01 sweep spent 8 live Gemini runs by clicking them). Controls that write global data (Load Exploit-DB CSV, intel feed refresh) are treated as MUTATING in a scratch workspace and listed in the phase report.
 4. `curl` only for what a browser can't send:
    - custom `Host` (421)
    - forged `Sec-Fetch-Site` / `Origin` / `Referer`
@@ -113,6 +138,12 @@ A row without a snippet is `UNVERIFIED`, not PASS.
    - non-JSON bodies to the `auth:false` webhooks
    - cookie replay and fixation
    - port checks for 8787 and 5432
+   - the app's HTML as served, to see what shows with scripts off (C-NEO-01 fallback)
+   - one POST to n8n's `vaptlens-retest` webhook with the secret header read from a mode-600 scratch file (`-H @file`, deleted after), never typed on the command line (C-REL-16)
+
+**zsh quoting.** The shell is zsh, and two of its features turn a correct command into a fake failure that looks like an app bug. Rule out quoting before you file one:
+- `$VAR:x` reads `:x` as a modifier (`:g`, `:h`, `:t`, `:r`, …), so `"$M:generateContent"` loses text and the API answers 404. Write `"${M}:generateContent"`.
+- An unquoted `?`, `*` or `[` is a glob, so `curl http://…/cve/X?refresh=1` stops with `no matches found` before anything is sent. Single-quote URLs and regexes.
 
 ## Login budget & timers (server facts)
 - **20 login attempts per 5 min per IP.** Success and failure both count, and every origin is `127.0.0.1`. Log each login in `login-ledger.md` (`time | origin | account | result | running count`). Sign-outs during the sweep cost re-logins.
@@ -121,7 +152,7 @@ A row without a snippet is `UNVERIFIED`, not PASS.
 - **Serial and alone:** lockout/rate-limit tests, the `idleMinutes=5` window (C-SES-05/14/15: every origin idles out, so close the other role tabs first and log the re-logins), n8n/Mailpit, settings changes, `intel/sync`, backup/restore, DB Studio branch create/drop, container stop/start.
 
 ## Subagents
-Browser phases run serially in this session, because neo has one profile. Subagents may only do non-browser work: oracles, fixtures, inspecting export files, reading code to derive expectations.
+Browser phases run serially in this session: the login limit is per IP and every role shares one server, so parallel browsers would muddle the results. Subagents may only do non-browser work: oracles, fixtures, inspecting export files, reading code to derive expectations.
 
 ## Bug format & severity
 `ID | Severity | Hat QA/UX/SEC | CWE / OWASP / WCAG SC | Regression of | Page/Endpoint | Element | Steps | Expected | Actual | Evidence | Fix (file:line)`

@@ -28,7 +28,7 @@ So the **body is read only after auth**.
 | C-API-09 | signed in + 65 MB body | nginx 413 (`client_max_body_size 64m`) |
 | C-API-10 | signed in + 300 KB to `/api/audit/:ws` (cap 256 KB) | 413 `Payload too large` from the app (**B-02:** run-2 saw nginx 502) |
 | C-API-11 | `%E0%A4` inside `:ws` | 400 `Bad URL` |
-| C-API-12 | `/api/stores/..%2f..%2fetc` | 404 `No such workspace` / `Not found`; never a file read |
+| C-API-12 | `/api/stores/..%2f..%2fetc`, `/api/stores/..%2fx`, `/api/stores/x%00` | nginx resolves `..%2f` when it picks a location (checked 2026-12-23): `/api/stores/..%2f..%2fetc` becomes `/etc`, leaves `/api/` and gets the landing page (200 HTML, the P2-02 soft 404). `/api/stores/..%2fx` stays under `/api/` and reaches the API: 401 signed out; signed in, 403 or 404 for the odd workspace name. `%00` → nginx 400. Never a file read |
 | C-API-13 | store PUT with `version`: `1e20`, `2147483648`, `-1`, `"1"`, `1.5` | `Number.isInteger(1e20)` is true, so it passes validation and overflows the DB integer → **500** (**B-03**). The others → 400 `Send the version you loaded…` |
 | C-API-14 | every 4xx/5xx body | `{error: "…"}` plus an optional `code`, and no stack trace, SQL or path. 500 → `Something went wrong on the server.` |
 | C-API-15 | the 108 `fail()` rules | each user-visible message reaches the UI as written (a readable toast or banner), never as `Request failed (400)` |

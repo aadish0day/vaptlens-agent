@@ -1,6 +1,6 @@
 # CASES: separation of duties, exceptions, report approval (P05)
 Server rules: `checkRemediation` (`server.mjs:1109-1249`) and `checkEngagement` (`:1275-1311`). They run on `PUT /api/stores/:ws/remediation|engagement`, and **only when the sent `version` equals the stored version** (a stale version → 409 first, `:1975`).
-Client mirror: `decideRequest` (`App.tsx:1649`).
+Client mirror: `decideRequest` (`App.tsx:1717`).
 Policy defaults: `sod:true`, `twoPerson:false`, `maxDays {critical 30, high 90, medium 180, low 365, info 365}`.
 
 Run every case twice:

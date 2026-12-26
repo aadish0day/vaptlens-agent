@@ -1,5 +1,5 @@
 # P03: Auth, RBAC, sessions & IDOR (T0)
-Load: `core.md`, `ref/api-limits.md`. **Tool:** `tools/api-matrix.js`: run it on every role origin (A, L, U, T, X, plus E with `{nonMember:true}`). It replaces hand-probing each route × role. **Cases:** `cases/auth-sessions.md`, `cases/spec-and-changes.md` (C-SPEC-01/02: the roles the docs promise). Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in neo
+Load: `core.md`, `ref/api-limits.md`. **Tool:** `tools/api-matrix.js`: run it on every role origin (A, L, U, T, X, plus E with `{nonMember:true}`). It replaces hand-probing each route × role. **Cases:** `cases/cli-neo.md` (C-NEO-04, C-BRW-10), `cases/auth-sessions.md`, `cases/spec-and-changes.md` (C-SPEC-01/02: the roles the docs promise). Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in the browser
 
 ## Setup & validation
 - `POST /api/auth/setup` → 409 on the live stack, through both the UI and the API.
@@ -64,6 +64,8 @@ After logout, and after LEAD2 signs in on a browser LEAD used, check `localStora
 ## Lockout & rate limit (last; serial and alone)
 - `r5_lock1`: 5 wrong passwords → 423 for 5 min. Admin Unlock in UsersModal works. Recovery after 5 min.
 - Count logins until 429, and confirm that successful logins count too.
+- **Login budget:** run-3's P03 needed about 95 login attempts against 20 per 5 minutes per IP, shared by every session. Gate each login through one harness helper that reads `login-ledger.md` and waits out the window, and run the lockout and rate-limit rows last.
+- `reset-password` from a script needs `docker compose exec -T sync node server.mjs reset-password <user>` (`-T`: no TTY).
 - `[shell]` Bypass attempts via `X-Forwarded-For` / `X-Real-IP` with `TRUST_PROXY` off.
 
 **Exit:** role matrix complete · every session-kill path proven · `phase-03-auth.md` written.

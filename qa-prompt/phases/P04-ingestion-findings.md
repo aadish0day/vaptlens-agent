@@ -1,5 +1,5 @@
 # P04: Ingestion, parsers, findings, analytics (T1; CARRY P4-14 leftovers)
-Load: `core.md`, `ref/states-oracles.md`, `ref/sweep.md` (cards only, if needed). **Cases:** `cases/spec-and-changes.md` (C-CHG-01, C-CHG-16, C-SPEC-13), `cases/exports-evidence.md` (CSV + evidence rows), `cases/parsers.md`, `cases/sync-store.md`, `cases/engine-oracle.md`. Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in neo
+Load: `core.md`, `ref/states-oracles.md`, `ref/sweep.md` (cards only, if needed). **Cases:** `cases/spec-and-changes.md` (C-CHG-01, C-CHG-16, C-CHG-31, C-CHG-32, C-CHG-34, C-SPEC-13), `cases/exports-evidence.md` (CSV + evidence rows), `cases/parsers.md`, `cases/release-roles.md` (C-REL-06, C-REL-07 parser fuzz), `cases/sync-store.md`, `cases/engine-oracle.md`. Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in the browser
 
 ## Every parser in `src/lib/parsers.ts`
 Formats:

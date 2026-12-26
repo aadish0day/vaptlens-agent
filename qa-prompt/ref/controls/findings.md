@@ -18,33 +18,33 @@ A row never seen in any DOM state = missing crawl state or dead UI. `{…}` = dy
 | CvssCalc.tsx:101 | V.SegmentedControl | Version | onChange | {function (v) { vs[1](v); ms[1](init(v)); }} |  |  |
 | CvssCalc.tsx:124 | button | {…} | onClick | {function () { var n = Object.assign({}, m); n[d[1]] = o[0]; ms[1](n); }} |  | type=button |
 | CvssCalc.tsx:148 | input | e.g. only reachable from the admin VLAN; needs a valid session | onChange | {function (e) { why[1](e.target.value); }} |  |  |
-| Detail.tsx:572 | button | Approve | onClick | {function () { ctx.decideRequest([f.key], true); }} |  | type=button |
-| Detail.tsx:609 | button | See Attack Paths | onClick | {function () { ctx.go("attack"); }} |  | type=button |
-| Detail.tsx:644 | button | Return to queue | onClick | {function () { setState(null); }} |  | type=button |
-| Detail.tsx:670 | a | {…} |  |  |  | href={"https://nvd.nist.gov/vuln/detail/" + c} |
-| Detail.tsx:683 | a | {…} |  |  |  | href={"https://cwe.mitre.org/data/definitions/" + c.replace("CWE-", "") + ".html"} |
-| Detail.tsx:803 | button | {…} | onClick | {function () { cc[1](true); }} |  | type=button |
-| Detail.tsx:920 | button | Load the EPSS feed | onClick | {function () { ctx.openData("Threat intel"); }} |  | type=button |
-| Detail.tsx:938 | a | {…} |  |  |  | href={"https://attack.mitre.org/techniques/" + f.attack.id + "/"} |
-| Detail.tsx:1033 | textarea | Triage note | onChange | {function (e) { note[1](e.target.value); }} |  |  |
-| Detail.tsx:1043 | V.Button | Add note | onClick | {addNote} | disabled={!note[0].trim()} |  |
-| Detail.tsx:1061 | V.Button | {…} | onClick | {function () { if (ro \|\| triageSt[0].busy) return; var reqId = ++triageReqRef.current; tria} | disabled={triageSt[0].busy} restricted={ro} | variant=primary |
-| Detail.tsx:1220 | V.TeamPicker |  | onChange | {function (team, raci) { ctx.patchGov(f.key, { team: team, raci: raci, assigned: true, manu} | readOnly={ro} |  |
-| Detail.tsx:1237 | select | {ro ? RO_REASON : null} | onChange | {function (e) { var to = e.target.value, from = gg.fixed ? "Remediated" : gg.status \|\| "To } | disabled={ro} |  |
-| Detail.tsx:1284 | button | Open the Remediation board | onClick | {function () { ctx.go("remediation"); }} |  | type=button |
-| Detail.tsx:1296 | V.Button | Raise ticket | onClick | {function () { var t = ctx.nextTicket(); ctx.patchGov(f.key, { ticket: t, assigned: true, }} | restricted={ro} |  |
-| Detail.tsx:1339 | select | {ro ? RO_REASON : null} | onChange | {function (e) { var v = e.target.value \|\| null; ctx.patchGov(f.key, { validation: v, valida} | disabled={ro} |  |
-| Detail.tsx:1374 | V.Button | Explain with AI | onClick | {function () { ctx.openAssistant({ finding: f, }); }} |  | variant=ghost |
-| Detail.tsx:1391 | button | Show every finding with this tag | onClick | {function () { ctx.setFilters( Object.assign({}, EMPTY_FILTERS, { q: "#" + t, }), ); ctx.sh} |  | type=button |
-| Detail.tsx:1406 | button | {"Remove tag " + t} | onClick | {function () { ctx.patchGov(f.key, { tags: gg.tags.filter(function (x) { return x !== t; })} |  | type=button |
-| Detail.tsx:1426 | input | add tag ↵ | onChange,onKeyDown | {function (e) { tg[1](e.target.value); }} |  |  |
-| Detail.tsx:1452 | textarea | {mode === "accepted" ? "Compensating control, business owner, ticket…" : "How you verified } | onChange | {function (e) { rs[1](e.target.value); }} |  |  |
-| Detail.tsx:1484 | input |  | onChange | {function (e) { until[1](e.target.value); }} |  | type=date |
-| Detail.tsx:1504 | V.Button | Cancel | onClick | {function () { setMode(null); }} |  |  |
-| Detail.tsx:1512 | V.Button | {…} | onClick | {function () { setState(mode); }} | disabled={rs[0].trim().length < 5 \|\| (mode === "accepted" && (!until[0] \|\| until[0] < AS_OF))} restricted={ro} | variant=primary |
-| Detail.tsx:1536 | V.Button | {…} | onClick | {function () { setMode("accepted"); }} | restricted={ro} |  |
-| Detail.tsx:1549 | V.Button | {…} | onClick | {function () { setMode("fp"); }} | restricted={ro} |  |
-| Detail.tsx:1563 | V.Button | Save write-up to library | onClick | {toLibrary} | restricted={ro} | variant=ghost |
+| Detail.tsx:584 | button | Approve | onClick | {function () { ctx.decideRequest([f.key], true); }} |  | type=button |
+| Detail.tsx:621 | button | See Attack Paths | onClick | {function () { ctx.go("attack"); }} |  | type=button |
+| Detail.tsx:656 | button | Return to queue | onClick | {function () { setState(null); }} |  | type=button |
+| Detail.tsx:682 | a | {…} |  |  |  | href={"https://nvd.nist.gov/vuln/detail/" + c} |
+| Detail.tsx:695 | a | {…} |  |  |  | href={"https://cwe.mitre.org/data/definitions/" + c.replace("CWE-", "") + ".html"} |
+| Detail.tsx:819 | button | {…} | onClick | {function () { cc[1](true); }} |  | type=button |
+| Detail.tsx:936 | button | Load the EPSS feed | onClick | {function () { ctx.openData("Threat intel"); }} |  | type=button |
+| Detail.tsx:954 | a | {…} |  |  |  | href={"https://attack.mitre.org/techniques/" + f.attack.id + "/"} |
+| Detail.tsx:1049 | textarea | Triage note | onChange | {function (e) { note[1](e.target.value); }} |  |  |
+| Detail.tsx:1059 | V.Button | Add note | onClick | {addNote} | disabled={!note[0].trim()} |  |
+| Detail.tsx:1077 | V.Button | {…} | onClick | {function () { if (ro \|\| triageSt[0].busy) return; var reqId = ++triageReqRef.current; tria} | disabled={triageSt[0].busy} restricted={ro} | variant=primary |
+| Detail.tsx:1236 | V.TeamPicker |  | onChange | {function (team, raci) { ctx.patchGov(f.key, { team: team, raci: raci, assigned: true, manu} | readOnly={ro} |  |
+| Detail.tsx:1253 | select | {ro ? RO_REASON : null} | onChange | {function (e) { var to = e.target.value, from = gg.fixed ? "Remediated" : gg.status \|\| "To } | disabled={ro} |  |
+| Detail.tsx:1300 | button | Open the Remediation board | onClick | {function () { ctx.go("remediation"); }} |  | type=button |
+| Detail.tsx:1312 | V.Button | Raise ticket | onClick | {function () { var t = ctx.nextTicket(); ctx.patchGov(f.key, { ticket: t, assigned: true, }} | restricted={ro} |  |
+| Detail.tsx:1355 | select | {ro ? RO_REASON : null} | onChange | {function (e) { var v = e.target.value \|\| null; ctx.patchGov(f.key, { validation: v, valida} | disabled={ro} |  |
+| Detail.tsx:1390 | V.Button | Explain with AI | onClick | {function () { ctx.openAssistant({ finding: f, }); }} |  | variant=ghost |
+| Detail.tsx:1407 | button | Show every finding with this tag | onClick | {function () { ctx.setFilters( Object.assign({}, EMPTY_FILTERS, { q: "#" + t, }), ); ctx.sh} |  | type=button |
+| Detail.tsx:1422 | button | {"Remove tag " + t} | onClick | {function () { ctx.patchGov(f.key, { tags: gg.tags.filter(function (x) { return x !== t; })} |  | type=button |
+| Detail.tsx:1442 | input | add tag ↵ | onChange,onKeyDown | {function (e) { tg[1](e.target.value); }} |  |  |
+| Detail.tsx:1468 | textarea | {mode === "accepted" ? "Compensating control, business owner, ticket…" : "How you verified } | onChange | {function (e) { rs[1](e.target.value); }} |  |  |
+| Detail.tsx:1500 | input |  | onChange | {function (e) { until[1](e.target.value); }} |  | type=date |
+| Detail.tsx:1520 | V.Button | Cancel | onClick | {function () { setMode(null); }} |  |  |
+| Detail.tsx:1528 | V.Button | {…} | onClick | {function () { setState(mode); }} | disabled={rs[0].trim().length < 5 \|\| (mode === "accepted" && (!until[0] \|\| until[0] < AS_OF))} restricted={ro} | variant=primary |
+| Detail.tsx:1552 | V.Button | {…} | onClick | {function () { setMode("accepted"); }} | restricted={ro} |  |
+| Detail.tsx:1565 | V.Button | {…} | onClick | {function () { setMode("fp"); }} | restricted={ro} |  |
+| Detail.tsx:1579 | V.Button | Save write-up to library | onClick | {toLibrary} | restricted={ro} | variant=ghost |
 | Evidence.tsx:113 | button | Try again | onClick | {function () { rl[1](rl[0] + 1); }} |  | type=button |
 | Evidence.tsx:130 | button | {"Open " + x.name} | onClick | {function () { big[1](x); }} |  | type=button |
 | Evidence.tsx:143 | button | {"Remove " + x.name} | onClick | {function () { del(x.id); }} |  | type=button |

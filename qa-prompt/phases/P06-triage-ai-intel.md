@@ -1,5 +1,5 @@
 # P06: Triage, assistant & intel (T1; CARRY P6-15)
-Load: `core.md`, `ref/api-limits.md`. **Cases:** `cases/spec-and-changes.md` (C-CHG-02…09, C-CHG-21, C-SPEC-10/11), `cases/triage-ai-intel.md`. Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in neo
+Load: `core.md`, `ref/api-limits.md`. **Cases:** `cases/spec-and-changes.md` (C-CHG-02…09, C-CHG-21, C-CHG-25…30, C-CHG-33, C-CHG-36, C-SPEC-10/11), `cases/triage-ai-intel.md`. Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in the browser
 
 ## Triage
 - **Sizes:** `POST /api/triage/run` with 5, 100 and 500 findings, and 501 (→ 400). Use both the `scanId` and `findings` payloads.

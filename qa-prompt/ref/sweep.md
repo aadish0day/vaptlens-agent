@@ -3,6 +3,14 @@
 ## Sweep (dead-click detector)
 Run this for each **role origin × view × state**. States: base, each tab/sub-tab, each drawer/modal open, data vs `r5-ws-empty`, filtered to zero.
 
+**Where and what (from run-3):**
+- Sweep in `r5-ws-crawl`, never the main workspace. Skip AI, n8n, approval and global-data controls here; their own phases test them (core rule 3c).
+- A reload opens the Default workspace: set `localStorage["vaptlens.ws.current"]` before each load, and wait for the switch to be saved.
+- Filters, layout and search text are per-user, per-workspace server prefs, so a sweep leaks state into the next run. Save the prefs first and restore them at the end; a clicked filter chip (Info: 98) is the usual leak.
+- Sweep tabbed views (Governance, Remediation and the others with tabs) tab by tab, and reset remediation and governance from a clean copy of the workspace between passes.
+- Timing: a base-state pass over 11 views × 3 roles takes about 3 hours, and the Dashboard alone 11 to 16 minutes per role. Plan sessions around it.
+- After each sweep, send 12 parallel `GET /api/auth/state`. A 500 means the database pool is stuck (BUG-P01-01); record it, and restart nothing yourself.
+
 1. **Open the state.** Install the toolkit and take a screenshot: `evidence/phase01/<role>-<view>-<state>.png`.
 2. **Enumerate.** Run `__qaControls()` and save the result to `controls/<role>-<view>-<state>.json`, then merge it into `inventory.csv`. Two automatic FAILs:
    - `unnamed > 0`: a control has no accessible name.
@@ -13,7 +21,8 @@ Run this for each **role origin × view × state**. States: base, each tab/sub-t
    - DESTRUCTIVE: delete, clear, remove, revoke, restore, reset, disable, unlock, sign out
 
    Run them in that order. DESTRUCTIVE controls only in `r5-ws-crawl` or on throwaway entities. Do Sign out last for each origin, because it costs a login.
-4. **Click path:** `pre = __qaMark()` → neo `act` by role + name (+ nth) → wait ≤ 3 s to settle → `__qaEffect(pre)`.
+4. **Click path:** match each control by its accessible name, the one `getByRole(role, { name })` computes: a `<label>` can name a control that has no `aria-label` (Detail's Status select). `pre = __qaMark()` → Playwright `page.getByRole(role, { name }).nth(n).click()` → wait ≤ 3 s to settle → `__qaEffect(pre)`.
+   If several controls share a role and name, `.nth(n)` follows the DOM order that `__qaControls()` lists. For a Tab chain, press with `page.keyboard.press('Tab')` and read `document.activeElement` after each press. Stop at 60 presses, or earlier if focus comes back to where it started.
 5. **Keyboard path:** Tab (or `el.focus()`) to the control, then Enter (buttons, links) or Space (buttons, checkboxes, switches). The effect must match the click path; if it doesn't, FAIL (keyboard).
 6. **Effect oracle.** Each of these is a FAIL:
    - **DEAD-CLICK**: `dead === true` on an enabled control.

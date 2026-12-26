@@ -39,7 +39,7 @@
 | B-05 | `/app` redirect drops `:8080` from `Location` | P02 |
 | B-14 | `/nope` returns a 200 soft-404 | P02 |
 | B-15 | The manifest is served as `application/octet-stream` | P02 |
-| B-06 | No description survives (it lived in run-1's FINAL.md, which is gone) | `NT (no source)`; ask the user if they remember it |
+| B-06 | Nessus and Nuclei findings for the same CVE on the same host and port aren't merged: run-2 saw CVE-2015-3306 counted 5 times and CRITICAL at 18 against about 11 distinct issues (fix idea then: a cross-source alias on host + port + CVE). Recovered from a run-2 session transcript on 2026-12-23. Run-3 P00 already saw it in one 7-file import: the same CVE on the same host and port 21 kept as two critical rows, one from Nessus and one from Nuclei | P04 |
 | B-07 | A `.nessus` containing `]]>` is rejected as malformed | P04 |
 | B-10 | A deep CycloneDX file overflows the stack | P04 |
 | B-11 | A PNG renamed to `.nessus` is parsed as CSV | P04 |
@@ -49,6 +49,7 @@
 | B-16 | n8n DNS noise for `api.n8n.io` | P00 |
 | B-17 | `npm test` times out on EPSS | P00 |
 | B-18 | UsersModal buttons don't name the user | P03 |
+| B-19 | Password rules are ASCII-only: a unicode passphrase can't be set (C-PW-05) | P03 |
 | B-20 | The user directory lists every user to a Lead | P03 |
 | B-21 | The login form is prefilled with the previous user (`vaptlens.lastUser`) | P03 |
 

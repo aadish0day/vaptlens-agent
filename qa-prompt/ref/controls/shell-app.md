@@ -4,30 +4,30 @@ A row never seen in any DOM state = missing crawl state or dead UI. `{…}` = dy
 
 | file:line | tag | label / name | handlers | action | gate | extra |
 |---|---|---|---|---|---|---|
-| App.tsx:2043 | button | Skip to main content | onClick | {function () { var m = document.getElementById("main"); if (m) m.focus(); }} |  | type=button |
-| App.tsx:2054 | a |  | onClick | {function (e) { e.preventDefault(); go("dashboard"); }} |  | href=#dashboard |
-| App.tsx:2068 | a | {…} {i {…} ) : null} | onClick | {function (e) { e.preventDefault(); go(v[0]); }} |  | href={"#" + v[0]} |
-| App.tsx:2089 | button | {…} {…} | onClick | {function () { setSettingsOpen(!settingsOpen); }} |  | type=button |
-| App.tsx:2133 | V.Button | Manage users | onClick | {function () { setSettingsOpen(false); um[1](true); }} |  |  |
-| App.tsx:2144 | V.Button | Change password | onClick | {function () { setSettingsOpen(false); mp[1](true); }} |  |  |
-| App.tsx:2154 | V.Button | Sign out | onClick | {function () { log("LOGOUT", me.username + " signed out"); setTimeout(function () { signOut} |  | variant=ghost |
-| App.tsx:2174 | V.Button | Close | onClick | {function () { setSettingsOpen(false); }} |  | variant=ghost |
-| App.tsx:2210 | button | Open the scan list | onClick | {function () { setDataOpen("Scans"); }} |  | type=button |
-| App.tsx:2221 | button | Show all active findings | onClick | {function () { setFilters(EMPTY_FILTERS); showFindings(); }} |  | type=button |
-| App.tsx:2233 | button | Show critical findings | onClick | {function () { setFilters( Object.assign({}, EMPTY_FILTERS, { cross: { severity: "Critical"} |  | type=button |
-| App.tsx:2251 | button | Show findings past their SLA | onClick | {function () { setFilters( Object.assign({}, EMPTY_FILTERS, { cross: { slaStatus: "Breached} |  | type=button |
-| App.tsx:2304 | button | {"Inbox" + (n0 ? ", " + n0 + " new" : "")} | onClick | {function () { ib[1](true); }} |  | type=button |
-| App.tsx:2318 | button | Command palette (Ctrl/⌘ K) | onClick | {function () { pal[1](true); }} |  | type=button |
-| App.tsx:2329 | button | Keyboard shortcuts | onClick | {function () { kh[1](true); }} |  | type=button |
-| App.tsx:2343 | V.Button | Ask VAPTLens Agent AI | onClick | {function () { setAssistant({}); }} |  | variant=secondary |
-| App.tsx:2357 | V.Button | Data | onClick | {function () { setDataOpen(true); }} |  | variant=secondary |
-| App.tsx:2370 | V.Button | Upload scan | onClick | {function () { setUploadOpen(true); }} | restricted={readOnly} | variant=primary |
-| App.tsx:2389 | V.Button | Reload | onClick | {function () { location.reload(); }} |  | variant=primary |
-| App.tsx:2419 | V.Button | Reload | onClick | {function () { location.reload(); }} |  | variant=primary |
-| App.tsx:2436 | button | Skip to findings | onClick | {showFindings} |  | type=button |
-| App.tsx:2459 | V.Button | Reload view | onClick | {function () { location.reload(); }} |  | variant=primary |
-| App.tsx:2824 | div | {toasts.map(function (t) {…})} | onMouseEnter,onMouseLeave,onFocus,onBlur | {function () { toastPaused.current = true; }} |  |  |
-| App.tsx:2841 | V.Toast | {t.title} | onClose | {function () { setToasts(function (x) { return x.filter(function (y) { return y.id !== t.id} |  |  |
+| App.tsx:2111 | button | Skip to main content | onClick | {function () { var m = document.getElementById("main"); if (m) m.focus(); }} |  | type=button |
+| App.tsx:2122 | a |  | onClick | {function (e) { e.preventDefault(); go("dashboard"); }} |  | href=#dashboard |
+| App.tsx:2136 | a | {…} {i {…} ) : null} | onClick | {function (e) { e.preventDefault(); go(v[0]); }} |  | href={"#" + v[0]} |
+| App.tsx:2157 | button | {…} {…} | onClick | {function () { setSettingsOpen(!settingsOpen); }} |  | type=button |
+| App.tsx:2201 | V.Button | Manage users | onClick | {function () { setSettingsOpen(false); um[1](true); }} |  |  |
+| App.tsx:2212 | V.Button | Change password | onClick | {function () { setSettingsOpen(false); mp[1](true); }} |  |  |
+| App.tsx:2222 | V.Button | Sign out | onClick | {function () { log("LOGOUT", me.username + " signed out"); setTimeout(function () { signOut} |  | variant=ghost |
+| App.tsx:2242 | V.Button | Close | onClick | {function () { setSettingsOpen(false); }} |  | variant=ghost |
+| App.tsx:2278 | button | Open the scan list | onClick | {function () { setDataOpen("Scans"); }} |  | type=button |
+| App.tsx:2289 | button | Show all active findings | onClick | {function () { setFilters(EMPTY_FILTERS); showFindings(); }} |  | type=button |
+| App.tsx:2301 | button | Show critical findings | onClick | {function () { setFilters( Object.assign({}, EMPTY_FILTERS, { cross: { severity: "Critical"} |  | type=button |
+| App.tsx:2319 | button | Show findings past their SLA | onClick | {function () { setFilters( Object.assign({}, EMPTY_FILTERS, { cross: { slaStatus: "Breached} |  | type=button |
+| App.tsx:2377 | button | {"Inbox" + (n0 ? ", " + n0 + " new" : "")} | onClick | {function () { ib[1](true); }} |  | type=button |
+| App.tsx:2391 | button | Command palette (Ctrl/⌘ K) | onClick | {function () { pal[1](true); }} |  | type=button |
+| App.tsx:2402 | button | Keyboard shortcuts | onClick | {function () { kh[1](true); }} |  | type=button |
+| App.tsx:2416 | V.Button | Ask VAPTLens Agent AI | onClick | {function () { setAssistant({}); }} |  | variant=secondary |
+| App.tsx:2430 | V.Button | Data | onClick | {function () { setDataOpen(true); }} |  | variant=secondary |
+| App.tsx:2443 | V.Button | Upload scan | onClick | {function () { setUploadOpen(true); }} | restricted={readOnly} | variant=primary |
+| App.tsx:2462 | V.Button | Reload | onClick | {function () { location.reload(); }} |  | variant=primary |
+| App.tsx:2492 | V.Button | Reload | onClick | {function () { location.reload(); }} |  | variant=primary |
+| App.tsx:2509 | button | Skip to findings | onClick | {showFindings} |  | type=button |
+| App.tsx:2532 | V.Button | Reload view | onClick | {function () { location.reload(); }} |  | variant=primary |
+| App.tsx:2897 | div | {toasts.map(function (t) {…})} | onMouseEnter,onMouseLeave,onFocus,onBlur | {function () { toastPaused.current = true; }} |  |  |
+| App.tsx:2914 | V.Toast | {t.title} | onClose | {function () { setToasts(function (x) { return x.filter(function (y) { return y.id !== t.id} |  |  |
 | Assistant.tsx:406 | V.Drawer | Ask VAPTLens Agent | onClose | {function () { if (ctl.current) ctl.current.abort(); p.onClose(); }} | disabled={!box[0].trim()} | type=button variant=primary |
 | Assistant.tsx:415 | form | {…} | onSubmit | {function (e) { e.preventDefault(); if (box[0].trim()) ask(box[0].trim()); }} |  |  |
 | Assistant.tsx:422 | textarea | Ask anything about these findings… | onChange,onKeyDown | {function (e) { box[1](e.target.value); }} |  |  |

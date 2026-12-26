@@ -1,5 +1,6 @@
 # P14: End-to-end stories (T2, CARRY; run each as ONE scripted story)
 Load: `core.md`, `ref/states-oracles.md`, **`cases/scenarios.md` (the main file for this phase: 20 journeys × variation operators V1–V7, 7 adversarial scenarios, 10 exploratory charters)**. The S-00x stories below are the minimum; the scenario matrix is the full run
+**Browser:** BrowserOS neo (`core.md`, Browser model) for the stories and journeys. In Playwright: the V7g (time zone) variations. S-007's slow network uses `__qaFault` delays, because neo can't throttle the network.
 
 | ID | Story |
 |---|---|

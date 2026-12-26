@@ -1,5 +1,5 @@
 # P07: Approvals, n8n & Mailpit (T0, SERIAL ONLY; CARRY P7-23)
-Load: `core.md`, `ref/states-oracles.md` (Approval machine only), `ref/api-limits.md` (approval rows). **Cases:** `cases/approvals.md`. Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in neo
+Load: `core.md`, `ref/states-oracles.md` (Approval machine only), `ref/api-limits.md` (approval rows). **Cases:** `cases/spec-and-changes.md` (C-CHG-35), `cases/cli-neo.md` (C-CLI-07 before the first n8n row; C-NEO-05 at the end of the phase), `cases/approvals.md`. Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in the browser
 
 ## Setup check
 - n8n is at `:5678`, and its owner is set (N-14).
@@ -40,7 +40,7 @@ Load: `core.md`, `ref/states-oracles.md` (Approval machine only), `ref/api-limit
 ## Withdraw
 - Find a path to `cancelled`. If none exists, log a product gap.
 
-## Webhooks (`[shell]` + neo)
+## Webhooks (`[shell]` + browser)
 - **n8n webhooks:** `POST /webhook/vaptlens-approval` and `/webhook/vaptlens-retest` with invalid bodies must return `400 validation_error` with `details` and `request_schema` (N-18).
 - **sync failure:** simulate one. Expect `maxTries: 3`, then `502 upstream_error`, and the Error Workflow fires.
 - **Server webhooks:** `/api/approvals/webhook`, `/escalate` and `/api/retests/check`. Send each of these:

@@ -1,12 +1,12 @@
 # CASES: engine formulas for the oracle and hand checks (P00 oracle, P04, P05)
-Source: `src/lib/engine.ts`. Re-implement these **independently** in `oracle/`; never import the engine. Every app number gets checked against them.
+Source: `src/lib/engine.ts`, and `server/agents/riskcore.mjs` for `DEFAULT_CVSS`, `parseVector`, `ssvcOf`, `riskModel`, `computeExploitable` and `eolText` (moved there in `0fb79ac` and shared with the server's prioritizer). Re-implement these **independently** in `oracle/`; never import the engine. Every app number gets checked against them.
 
 ## Constants
-- `SLA_DEFAULTS` (days): critical 14 · high 30 · medium 90 · low 180 · info 360 (`:36`)
-- `MTTR_TARGET`: critical **15** · high 30 · medium 90 · low 180 · info 360 (`:44`)
+- SLA days: critical 14 · high 30 · medium 90 · low 180 · info 360, kept twice: `SLA_DEFAULTS` (`:40`) seeds the app's SLA settings (`App.tsx`, merged with the policy store) and the Defaults button; `SLA_DAYS` (`src/lib/data.ts`) is the engine's fallback when no `sla` is passed. Two copies can drift apart: **BUG? (Low)** if they ever differ
+- `MTTR_TARGET`: critical **15** · high 30 · medium 90 · low 180 · info 360 (`:48`)
   - The critical MTTR target (15) is different from the critical SLA (14). UX check: is the difference explained, or is it a bug?
 - `DEFAULT_CVSS`: when a finding has no score — critical 9.5 · high 8 · medium 5.5 · low 3 · info 0
-- `sevFromScore`: ≥9 critical · ≥7 high · ≥4 medium · >0 low · 0 info (`:464`)
+- `sevFromScore`: ≥9 critical · ≥7 high · ≥4 medium · >0 low · 0 info (`:446`)
 - Server exception `maxDays`: critical 30 · high 90 · medium 180 · low 365 · info 365
 
 ## SLA (`enrichWith`, `:930-958`)
@@ -30,11 +30,11 @@ atRisk    = open && !exempt && 0 <= daysLeft <= 7
 | C-ENG-08 | tier-specific SLA matrix (Metrics → SLA matrix) | `slaFor(sev, tier)` overrides the base window |
 | C-ENG-09 | AS_OF on Feb 29 / month end / DST day, timezones NY vs Kolkata | `localDay()` is the local date, so the same finding can differ by one day between timezones. Record it. A breach must never flip from an hour of DST |
 
-## Risk (`riskModel`, `:624`)
+## Risk (`riskModel`, `riskcore.mjs:135`)
 ```
 if Fixed or (sev=info and !cvss): risk 0
 S = (cvss || DEFAULT_CVSS[sev]) / 10
-L = max(0.05, epss, kev?1, zeroday?0.6, exploitable?0.35); validation confirmed → 1; not_reproducible → max(0.02, L*0.4)
+L = max(0.05, epss, kev?1, zeroday?0.6, exploitable?0.35, eol?0.3); validation confirmed → 1; not_reproducible → max(0.02, L*0.4)
 A = {1:1, 2:0.75, 3:0.5}[tier] || 0.75; internet → min(1, A+0.15)
 risk = min(100, round(100*S*(0.35+0.65L)*(0.55+0.45A) + ransomware 6 + eol 4 + breached 5 + (ageDays>180 ? 3 : 0)))
 ```
@@ -44,15 +44,17 @@ risk = min(100, round(100*S*(0.35+0.65L)*(0.55+0.45A) + ransomware 6 + eol 4 + b
 | C-ENG-21 | cvss 5.0, nothing else, tier 2 | 100*0.5*(0.35+0.0325)*(0.55+0.3375) = **17** |
 | C-ENG-22 | the same as 21, `not_reproducible` | L = max(0.02, 0.02) = 0.02 → **16** |
 | C-ENG-23 | risk breakdown shown in Detail | `parts` (severity/likelihood/asset/base/bonus) matches these numbers |
+| C-ENG-24 | cvss 5.0, EOL, nothing else, tier 2 (`140a9e2`) | L = max(0.05, EOL 0.3) = 0.3 → 100·0.5·0.545·0.8875 = 24.2, + EOL 4 = **28** (21 before that commit). `parts`: likelihood 0.30, base 24, bonus 4. Checked by running `riskModel` on 2026-12-23 |
+| C-ENG-25 | the same as 24, `not_reproducible` | L = max(0.02, 0.3·0.4) = 0.12 → base 19, + 4 = **23** |
 
-## SSVC (`ssvcOf`, `:567`)
+## SSVC (`ssvcOf`, `riskcore.mjs:72`)
 - **exploitation:**
   - KEV → `active`
   - otherwise validation `confirmed` → `poc`
   - otherwise `not_reproducible` → `none`
   - otherwise exploitable, epss ≥ 0.1 or zero-day → `poc`
   - otherwise `none`
-- **automatable:** from the vector (AV:N/PR:N/UI:N). With no vector: text heuristics plus internet exposure.
+- **automatable:** from the vector (AV:N/PR:N/UI:N). With no vector: text heuristics plus internet exposure; since `140a9e2`, RCE / pre-auth / deserialization text is automatable at any exposure unless it says the attacker must log in or be local (C-ENG-35).
 - **impact:** from the vector. With no vector: a regex on RCE / SQLi / takeover…
 - **mission:** tier 1 or wellbeing irreversible → high; tier 2 or material → medium; otherwise low.
 - **decision:** `SSVC_TREE[exploitation|auto|impact][mission]`
@@ -64,8 +66,9 @@ risk = min(100, round(100*S*(0.35+0.65L)*(0.55+0.45A) + ransomware 6 + eol 4 + b
 | C-ENG-32 | poc / no / total, tier 2 | **Track\*** |
 | C-ENG-33 | active / yes / partial, tier 3 | **Attend** |
 | C-ENG-34 | Priority quadrants, top fixes and attack paths | consistent with the per-finding SSVC values |
+| C-ENG-35 | no vector, tier 2, internal, KEV: "Unauthenticated user can achieve remote code execution" vs "Authenticated Remote Code Execution in admin panel" (`140a9e2`) | expected: unauthenticated → automatable `yes` → **Act**; authenticated → `no` → **Attend**. On 2026-12-23 it's the other way round: unauthenticated → `no`, Attend; authenticated → `yes`, Act. **BUG (Med)**: the exclusion pattern `authenticated user` also matches inside "un**authenticated user**". "Post-auth RCE" and "requires valid credentials" (a word between) aren't excluded either. At internet exposure, "Remote code execution, requires authentication" is still `yes` through the older internet rule (not changed by the fix). **Fixed on 2026-12-23, committed in `0fb79ac` (the rule now sits in `server/agents/riskcore.mjs`):** the pattern now skips "un-/non-/pre-authenticated" and "does not require", and excludes "post-auth" and "requires valid credentials". Self-test `SSVC: no vector: unauthenticated RCE is automatable…` locks it. Re-run expects unauthenticated → Act, authenticated → Attend |
 
-## Hosts (`isPrivate`, `:503`)
+## Hosts (`isPrivate`, `:465`)
 | ID | Host | Expected |
 |---|---|---|
 | C-ENG-40 | `10.1.1.1`, `172.16.0.1`, `172.31.255.255`, `192.168.0.1`, `127.0.0.1`, `169.254.1.1` | private |
@@ -79,7 +82,7 @@ risk = min(100, round(100*S*(0.35+0.65L)*(0.55+0.45A) + ransomware 6 + eol 4 + b
 |---|---|---|
 | C-ENG-50 | the 7 `test-data` files | the oracle reproduces `175 normalized · 170 unique (5 duplicates)` and explains the header `ACTIVE 164` (Fixed? info? VEX?) |
 | C-ENG-51 | the same finding as `.nessus` + Nessus CSV (`PLUGIN_NS`), and as IP / FQDN / container (`crossSourceAliases`) | one canonical finding; the higher CVSS is kept |
-| C-ENG-52 | the in-app Self-test (`runSelfTests`, `SELF_TESTS` at `:1619`) | every test passes. List the test names in the phase file |
+| C-ENG-52 | the in-app Self-test (`runSelfTests`, `SELF_TESTS` at `:1493`) | every test passes. List the test names in the phase file |
 
 ## Money / ALE (`governance/utils.ts:896` `riskMoneyOf`; Governance → RiskMoney, V-GOV-07)
 - **Asset value:** `assetValue` (from policy) defaults to `{1: 5,000,000, 2: 1,000,000, 3: 150,000}`. An unknown tier uses tier 2's value.

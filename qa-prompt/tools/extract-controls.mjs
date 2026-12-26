@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds qa-prompt/ref/controls/<area>.md: every interactive JSX element in src/app with its visible label,
-// handler, disabled/role gating and file:line, so the neo sweep can match DOM controls by NAME.
+// handler, disabled/role gating and file:line, so the Playwright sweep can match DOM controls by NAME.
 // Regex/scan based (no parser dep): approximate by design; the DOM sweep is the source of truth.
 // Usage: node qa-prompt/tools/extract-controls.mjs   (re-run in P00 if src/app changed)
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from "node:fs";

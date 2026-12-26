@@ -1,7 +1,7 @@
 // VAPTLens in-page API role matrix (P00b H3 / P03). NOT YET RUN: the first run is the P00 pilot; fix probes in place.
 // Usage on a signed-in role origin (or anon.localhost signed out):
-//   await __qaMatrix("r5-ws-main")                    -> {role, total, fails, rows:[{route, method, status, expected, pass, error}]}
-//   await __qaMatrix("r5-ws-main", {nonMember:true})  -> run as EVIL (a Lead who is not a member of that workspace)
+//   await __qaMatrix("<prefix>-ws-main")                    -> {role, total, fails, rows:[{route, method, status, expected, pass, error}]}
+//   await __qaMatrix("<prefix>-ws-main", {nonMember:true})  -> run as EVIL (a Lead who is not a member of that workspace)
 // Expected statuses come from server.mjs (checked 2026-12-18; 40 distinct `/api/` paths in server.mjs, the P00 coverage greps check them).
 // SAFE PROBES ONLY: reads, or writes whose body/ids fail validation BEFORE any change (each checked in the code).
 // "skip" = this role would really change something (sync, escalation): test that by hand in P03/P07, never here.
@@ -60,6 +60,7 @@
       P("GET", `/api/findings?workspace=${ws}&limit=1`, { A: ok, L: ok, U: ok, T: 403, X: 401, E: 403 }),
       P("POST", "/api/triage/run", { A: 400, L: 400, U: 403, T: 403, X: 401, E: 403 }, { workspace: raw }),
       P("GET", `/api/triage?workspace=${ws}`, { A: ok, L: ok, U: ok, T: 403, X: 401, E: 403 }),
+      P("GET", `/api/triage/finding?workspace=${ws}&title=qa&asset=qa`, { A: ok, L: ok, U: ok, T: 403, X: 401, E: 403 }), // server.mjs:2888, registered before /:runId; requireWorkspace -> E 403 (added by run-3 pilot)
       P("GET", `/api/triage/${NONE}`, { A: 404, L: 404, U: 404, T: 403, X: 401, E: 404 }),
       P("POST", "/api/triage/evaluate-prompts", { A: 400, L: 400, U: 403, T: 403, X: 401, E: 400 }, { dataset: [] }),
       // assistant
@@ -93,7 +94,9 @@
     for (const p of probes(ws)) {
       const expected = p.exp[role];
       if (expected === "skip") { rows.push({ route: p.path, method: p.method, role, status: "-", expected, pass: null, error: "skipped (would change state)" }); continue; }
-      const init = { method: p.method, credentials: "same-origin", headers: {} };
+      // the webhook answers 401 for a bad secret, and any 401 on a request carrying vl_sid clears the cookie (server.mjs:3899):
+      // send it without cookies or every role running the matrix gets signed out (run-3 R3-004)
+      const init = { method: p.method, credentials: /\/api\/approvals\/webhook/.test(p.path) ? "omit" : "same-origin", headers: {} };
       if (p.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(p.body); }
       let status, error = "";
       try { const r = await fetch(p.path, init); status = r.status; const j = await r.json().catch(() => null); error = (j && j.error) || ""; }
