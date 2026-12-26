@@ -196,9 +196,9 @@ assert.equal(
     assert.deepEqual(codes, [401, 401, 401, 401, 423]);
   }
   /* BUG-P08-02: a value nested thousands deep is a bad request, not a server error */
-  let deep = {};
-  for (let i = 0; i < 5000; i++) deep = { a: deep };
-  const dr = await admin("/api/workspaces/Default/import", { method: "POST", body: { stores: { notes: deep } } });
+  /* built as text: JSON.stringify of an object this deep overflows the stack on Node 22, in the test itself */
+  const deep = '{"a":'.repeat(5000) + "{}" + "}".repeat(5000);
+  const dr = await admin("/api/workspaces/Default/import", { method: "POST", body: '{"stores":{"notes":' + deep + "}}" });
   assert.ok(dr.status < 500, "deep import gave " + dr.status);
 }
 
