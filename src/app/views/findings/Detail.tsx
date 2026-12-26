@@ -809,11 +809,22 @@ export function Detail(p) {
             <dl className="kv">
               <dt>{"Scanner CVSS" + (f.cvssVer ? " " + f.cvssVer : "")}</dt>
               <dd className="vl-mono">
-                {((f.scannerCvss != null ? f.scannerCvss : f.cvss) ||
-                  DEFAULT_CVSS[f.sev]).toFixed(1) + " / 10"}
-                {f.vector ? " (" + f.vector + (f.vectorSrc === "NVD" ? " · vector from NVD" : "") + ")" : ""}
+                {/* the scanner's own score; "none given" rather than the severity default dressed up as one (BUG-P04-04) */}
+                {(function () {
+                  var analyst = f.cvssSrc === "analyst",
+                    sc = analyst ? f.scannerCvss : f.cvss,
+                    vec = analyst ? f.scannerVector : f.vector;
+                  return (
+                    (sc > 0 ? Number(sc).toFixed(1) + " / 10" : "none given") +
+                    (vec
+                      ? " (" + vec + (!analyst && f.vectorSrc === "NVD" ? " · vector from NVD" : "") + ")"
+                      : "")
+                  );
+                })()}
                 {f.cvssSrc === "analyst" ? (
-                  <span className="cv-src">{" · analyst"}</span>
+                  <span className="cv-src">
+                    {" · analyst " + Number(f.cvss).toFixed(1) + " (" + f.vector + ")"}
+                  </span>
                 ) : null}{" "}
                 {ctx.readOnly ? null : (
                   <button
@@ -1208,8 +1219,7 @@ export function Detail(p) {
                               >
                                 {"[" +
                                   String(t.agent || "").toUpperCase() +
-                                  " · attempt " +
-                                  (t.attempt ?? 1) +
+                                  (t.attempt != null ? " · attempt " + t.attempt : "") +
                                   "] " +
                                   t.provider +
                                   "/" +
@@ -1538,7 +1548,8 @@ export function Detail(p) {
                       setState(mode);
                     }}
                   >
-                    {ctx.isAdmin
+                    {/* the label says what will happen: with separation of duties an admin's click is a request too (BUG-P05-10) */}
+                    {!mustRequest(ctx, f)
                       ? mode === "accepted"
                         ? "Accept risk"
                         : "Mark false positive"
@@ -1558,7 +1569,7 @@ export function Detail(p) {
                       setMode("accepted");
                     }}
                   >
-                    {ctx.isAdmin ? "Accept risk…" : "Request exception…"}
+                    {!mustRequest(ctx, f) ? "Accept risk…" : "Request exception…"}
                   </V.Button>
                 )}
                 {gg.state || gg.requested ? null : (

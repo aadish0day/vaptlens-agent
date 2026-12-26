@@ -292,9 +292,6 @@ export function TopologyMap(props) {
             strokeWidth={2}
           />
         ) : null}
-        <text className="vl-topo-label" x={lx} y={ly} textAnchor={anchor}>
-          {s.name}
-        </text>
         <title>
           {s.name +
             " · " +
@@ -303,6 +300,23 @@ export function TopologyMap(props) {
             " (click to filter)"}
         </title>
       </g>,
+      /* the label sits outside the button, so the button is only the zone's circle and nothing covers it;
+         a click on the label still filters (mouse only: the button above carries the name) (BUG-P00-07) */
+      <text
+        key={"sl" + i}
+        className="vl-topo-label"
+        x={lx}
+        y={ly}
+        textAnchor={anchor}
+        aria-hidden="true"
+        style={{ cursor: "pointer", opacity: subDim ? 0.45 : 1 }}
+        onClick={function () {
+          if (justDraggedRef.current) return;
+          toggleSubnet(s.name);
+        }}
+      >
+        {s.name}
+      </text>,
     );
 
     var topIp = null,

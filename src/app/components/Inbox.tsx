@@ -1,8 +1,9 @@
 import { RejectButton } from "@/app/components/RejectButton";
 import { inboxItems, openRow } from "@/app/components/utils";
 import { fmtTime, hostLabel } from "@/app/lib/common";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as V from "@/ui";
+import { APPROVALS } from "@/lib/store";
 
 export function Inbox(p) {
   var ctx = p.ctx,
@@ -28,6 +29,44 @@ export function Inbox(p) {
                   ? "Regressions"
                   : "Mine";
   });
+  /* approvals sent by email through n8n (server-side, vl_approvals): open ones, with resend / cancel (BUG-P07-16) */
+  var em = useState(null),
+    emBusy = useState(null);
+  function loadEmail() {
+    APPROVALS.list().then(
+      function (r) {
+        em[1](
+          (r.approvals || []).filter(function (a) {
+            return a.status === "pending" || a.status === "escalated" || a.status === "expired";
+          }),
+        );
+      },
+      function () {
+        em[1]([]);
+      },
+    );
+  }
+  useEffect(loadEmail, []);
+  function emailAct(a, what) {
+    emBusy[1](a.id);
+    (what === "cancel" ? APPROVALS.cancel(a.id) : APPROVALS.resend(a.id))
+      .then(
+        function () {
+          ctx.toast({
+            title: what === "cancel" ? "Request cancelled" : "Approval email sent again",
+            message: a.title + " · " + a.approver_email,
+            tone: "success",
+          });
+        },
+        function (e) {
+          ctx.toast({ title: "Couldn't " + what + " the request", message: e.message, tone: "danger" });
+        },
+      )
+      .then(function () {
+        emBusy[1](null);
+        loadEmail();
+      });
+  }
   var viewed = useRef({});
   viewed.current[tb[0]] = 1;
   function row(f, extra, key?) {
@@ -70,6 +109,10 @@ export function Inbox(p) {
     {
       label: "Regressions",
       count: it.regressions.length,
+    },
+    {
+      label: "Email approvals",
+      count: (em[0] || []).length,
     },
   ].filter(function (t) {
     return t.label !== "Approvals" || ctx.isAdmin;
@@ -200,6 +243,47 @@ export function Inbox(p) {
       </div>
     ) : (
       <V.EmptyState title="Nothing overdue or due in the next 7 days." />
+    );
+  else if (t === "Email approvals")
+    body = !em[0] ? (
+      <V.Spinner label="Loading email approvals" />
+    ) : em[0].length ? (
+      <div className="stack-tight">
+        {em[0].map(function (a) {
+          var mine = ctx.isAdmin || (!ctx.readOnly && a.requested_by === ctx.me.username);
+          return (
+            <div key={a.id} className="inbox-req">
+              <div className="inbox-row">
+                <V.SeverityBadge severity={String(a.severity || "info").toLowerCase()} />
+                <div className="up-main">
+                  <span className="up-name">{a.title}</span>
+                  <span className="up-meta">
+                    {(a.status === "expired"
+                      ? "links expired " + fmtTime(a.token_expires_at)
+                      : (a.status === "escalated" ? "escalated · " : "") + "waiting for " + a.approver_email) +
+                      " · asked by " +
+                      a.requested_by +
+                      " " +
+                      fmtTime(a.created_at)}
+                  </span>
+                </div>
+              </div>
+              {mine ? (
+                <span className="row-wrap">
+                  <V.Button size="sm" disabled={emBusy[0] === a.id} onClick={function () { emailAct(a, "resend"); }}>
+                    {a.status === "expired" ? "Send again" : "Resend"}
+                  </V.Button>
+                  <V.Button size="sm" variant="ghost" disabled={emBusy[0] === a.id} onClick={function () { emailAct(a, "cancel"); }}>
+                    Cancel request
+                  </V.Button>
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    ) : (
+      <V.EmptyState title="No email approvals waiting." />
     );
   else
     body = it.regressions.length ? (

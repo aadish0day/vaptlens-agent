@@ -64,7 +64,7 @@ export function Heatmap(props) {
                   }}
                 />
                 <span
-                  className={cx("vl-heat-v", v / max > 0.55 && "is-strong")}
+                  className="vl-heat-v"
                 >
                   {v || ""}
                 </span>

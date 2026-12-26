@@ -74,7 +74,13 @@ export function WidgetBody(p) {
           }}
         >
           <span className="w-kpi-v">
-            {computeMeasure(p.rows, c.measure || "count")}
+            {/* no finding has a CVSS score: say so, not "0" (BUG-P04-10) */}
+            {/^(avg|max)Cvss$/.test(c.measure || "") &&
+            !p.rows.some(function (r) {
+              return r.cvss > 0;
+            })
+              ? "n/a"
+              : computeMeasure(p.rows, c.measure || "count")}
           </span>
           <span className="vl-label">
             {MEASURE_LABEL[c.measure || "count"] +
@@ -201,12 +207,13 @@ export function WidgetBody(p) {
       );
       var scatterPoints: any[] = [];
       src.forEach(function (x) {
+        if (!(x.cvss > 0)) return; /* no score is not a score of 0 */
         var vals = [].concat(dimValue(x, scatterGroup, bi));
         vals.forEach(function (cat) {
           if (agS.labels.indexOf(cat) >= 0) {
             scatterPoints.push({
               category: cat,
-              cvss: x.cvss || 0,
+              cvss: x.cvss,
               severity: x.sev,
               name: x.name,
             });

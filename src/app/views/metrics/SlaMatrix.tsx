@@ -3,10 +3,19 @@ import { SEV } from "@/lib/data";
 import React, { useEffect, useRef, useState } from "react";
 import * as V from "@/ui";
 
+/* whole days 1–999, else 0 ("1e3" and "7.5" aren't day counts) */
+function slaDays(raw) {
+  var t = String(raw).trim();
+  if (!/^\d+$/.test(t)) return 0;
+  var v = +t;
+  return v >= 1 && v <= 999 ? v : 0;
+}
+
 export function SlaMatrix(p) {
   var base = p.base,
     tier = p.tier,
     draft = useState<Record<string, string>>({}),
+    bad = useState(""),
     lastEmitted = useRef(null),
     prevBase = useRef(base);
   useEffect(
@@ -67,35 +76,28 @@ export function SlaMatrix(p) {
                         next[s2] = raw;
                         return next;
                       });
-                      if (raw.trim() !== "") {
-                        var parsed = parseInt(raw, 10);
-                        if (!isNaN(parsed) && parsed >= 1) {
-                          var n = Object.assign({}, base);
-                          n[s2] = Math.min(999, parsed);
-                          lastEmitted.current = n;
-                          p.onBase(n);
-                        }
+                      var v = slaDays(raw);
+                      if (v) {
+                        bad[1]("");
+                        var n = Object.assign({}, base);
+                        n[s2] = v;
+                        lastEmitted.current = n;
+                        p.onBase(n);
                       }
                     }}
                     onBlur={function () {
                       var raw = draft[0][s2];
                       if (raw === undefined) return;
-                      var parsed = parseInt(raw, 10);
-                      var clamped =
-                        isNaN(parsed) || parsed < 1
-                          ? 1
-                          : Math.min(999, parsed);
                       draft[1](function (prev) {
                         var next = Object.assign({}, prev);
                         delete next[s2];
                         return next;
                       });
-                      if (clamped !== base[s2]) {
-                        var n = Object.assign({}, base);
-                        n[s2] = clamped;
-                        lastEmitted.current = n;
-                        p.onBase(n);
-                      }
+                      /* never change a typed value silently (0 → 1, 1e3 → 1): keep the last valid one and say so (BUG-P05-14) */
+                      if (!slaDays(raw))
+                        bad[1](
+                          "“" + raw + "” isn't a valid " + SEV_LABEL[s2] + " window: use whole days from 1 to 999. Kept " + base[s2] + " days.",
+                        );
                     }}
                   />
                 </td>
@@ -123,9 +125,16 @@ export function SlaMatrix(p) {
                         onChange={function (e) {
                           var n = JSON.parse(JSON.stringify(tier));
                           n[t] = n[t] || {};
-                          var v = parseInt(e.target.value, 10);
-                          if (v > 0) n[t][s2] = Math.min(999, v);
-                          else delete n[t][s2];
+                          var raw = e.target.value,
+                            v = slaDays(raw);
+                          if (v) {
+                            n[t][s2] = v;
+                            bad[1]("");
+                          } else {
+                            delete n[t][s2];
+                            if (raw.trim())
+                              bad[1]("“" + raw + "” isn't a valid window for tier " + t + ": use whole days from 1 to 999, or leave it blank for the default.");
+                          }
                           p.onTier(n);
                         }}
                       />
@@ -137,6 +146,11 @@ export function SlaMatrix(p) {
           })}
         </tbody>
       </table>
+      {bad[0] ? (
+        <p className="up-err" role="alert">
+          {bad[0]}
+        </p>
+      ) : null}
       <p className="up-help">
         Blank cells use the default. CISA KEV due dates always win when they're
         sooner.

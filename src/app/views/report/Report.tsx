@@ -17,7 +17,7 @@ import {
 import { buildEvidencePack } from "@/app/lib/integrations";
 import { hostProfiles } from "@/app/views/assets/utils";
 import { EngagementModal } from "@/app/views/report/EngagementModal";
-import { ENG_DEFAULT, buildDocx } from "@/app/views/report/utils";
+import { ENG_DEFAULT, GLOSSARY, buildDocx } from "@/app/views/report/utils";
 import { decisionTxt, slaRange } from "@/app/views/sla/utils";
 import { SEV } from "@/lib/data";
 import { AS_OF, COMPLIANCE, complianceOf, threatIndex } from "@/lib/engine";
@@ -225,6 +225,7 @@ function alignCanvasForPdf(paperEl: Element | null, cv: HTMLCanvasElement) {
         outCtx.drawImage(cv, 0, sy, cv.width, sh, 0, s * sliceH, cv.width, sh);
       }
     }
+    (out as any).pdfCuts = { bands: slices, sliceH: sliceH };
     return out;
   } catch (_e) {
     return cv;
@@ -327,6 +328,7 @@ export function Report(ctx) {
     "Compliance Mapping",
     "Risk Acceptances & Exceptions",
     "Sign-off",
+    "Glossary of Terms",
   ];
   var scopeDefault =
     "Scans from " +
@@ -464,7 +466,7 @@ export function Report(ctx) {
                         return saveFile(
                           ctx,
                           base + ".pdf",
-                          canvasToPdfBlob(alignCanvasForPdf(paperEl, cv)),
+                          canvasToPdfBlob(alignCanvasForPdf(paperEl, cv), false, paperEl),
                         );
                       })
                       .catch(function (e) {
@@ -727,7 +729,7 @@ export function Report(ctx) {
             />
           </div>
           <div className="paper-body">
-            {eng.logo ? (
+            {eng.logo && /^data:image\//i.test(eng.logo) ? (
               <div className="rep-brand">
                 <img src={eng.logo} alt={(eng.client || "Client") + " logo"} />
                 <span>{eng.client}</span>
@@ -1117,7 +1119,7 @@ export function Report(ctx) {
                     </tbody>
                   </table>
                 ) : (
-                  <p>No accepted risks, false positives or pending requests.</p>
+                  <p>No exceptions, false positives or pending requests.</p>
                 )}
               </section>
             )}
@@ -1140,6 +1142,21 @@ export function Report(ctx) {
                         ? " · " + String(eng.approvedAt).slice(0, 10)
                         : "")}
                   </dd>
+                </dl>
+              </section>
+            )}
+            {show(14) && (
+              <section id="rs-14" className="psec">
+                <h2>Glossary of terms</h2>
+                <dl className="kv">
+                  {GLOSSARY.map(function (g) {
+                    return (
+                      <React.Fragment key={g[0]}>
+                        <dt>{g[0]}</dt>
+                        <dd>{g[1]}</dd>
+                      </React.Fragment>
+                    );
+                  })}
                 </dl>
               </section>
             )}

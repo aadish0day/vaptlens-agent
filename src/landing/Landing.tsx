@@ -1,6 +1,6 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BOARD, KERN, PLATES, WORD } from "@/landing/data";
-import { startScene } from "@/landing/scene";
+import { motionPaused, startScene } from "@/landing/scene";
 
 /* the app lives at /app/; the landing page is the site root */
 var APP = "app/";
@@ -47,10 +47,15 @@ function BoardRow(p: { f: (typeof BOARD)[number] }) {
 
 export function Landing() {
   var root = useRef<HTMLDivElement>(null);
+  var mp = useState(motionPaused),
+    paused = mp[0];
   /* the scroll-scrubbed scene (WebGL, reveals, board, nav) runs against the rendered markup */
-  useEffect(function () {
-    return startScene(root.current!);
-  }, []);
+  useEffect(
+    function () {
+      return startScene(root.current!);
+    },
+    [paused],
+  );
   return (
     <div ref={root}>
       <header className="lx-top">
@@ -96,12 +101,27 @@ export function Landing() {
               · Cover
             </span>
           </div>
+          <button
+            type="button"
+            className="lx-link lx-motion"
+            aria-label="Pause motion"
+            title={paused ? "Play motion" : "Pause motion"}
+            aria-pressed={paused}
+            onClick={function () {
+              try {
+                localStorage.setItem("vaptlens.landing.motion", paused ? "on" : "off");
+              } catch (e) {}
+              mp[1](!paused);
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              {paused ? <path d="M7 4.5v15l13-7.5z" /> : <path d="M6 4h4v16H6zM14 4h4v16h-4z" />}
+            </svg>
+          </button>
           <nav className="lx-auth" aria-label="Account">
-            <a className="lx-link" href={APP}>
-              Sign in
-            </a>
+            {/* accounts come from an administrator (or the first-run setup), so there is no sign-up (N-21) */}
             <a className="lx-btn pri sm" href={APP}>
-              Sign up
+              Sign in
             </a>
           </nav>
         </div>
@@ -394,10 +414,7 @@ export function Landing() {
                   style={{ justifyContent: "center" }}
                 >
                   <a className="lx-btn pri" href={APP}>
-                    Create your account
-                  </a>
-                  <a className="lx-btn" href={APP}>
-                    Sign in
+                    Open VAPTLens
                   </a>
                 </div>
               </div>

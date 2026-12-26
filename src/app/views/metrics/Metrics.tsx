@@ -178,7 +178,7 @@ export function Metrics(ctx) {
               saveFile(ctx, "vaptlens-kpis-" + localDay() + ".csv", buildCsv());
             }}
           >
-            KPIs as CSV
+            Export KPIs CSV
           </V.Button>,
         ]}
       />
@@ -357,7 +357,7 @@ export function Metrics(ctx) {
         {kpi(
           "Exceptions expiring",
           expiring.length,
-          "accepted risks ending in the next 14 days",
+          "exceptions ending in the next 14 days",
           expiring.length ? "warn" : null,
           "shield",
           expiring.length
@@ -733,7 +733,7 @@ export function funnelOf(ctx) {
       color: "var(--chart-3)",
     },
     {
-      label: "Fixed (claimed)",
+      label: "Remediated (claimed)",
       value: n(function (g0, f) {
         return (
           !!g0.fixed || g0.status === "Remediated" || f.state === "fixed"

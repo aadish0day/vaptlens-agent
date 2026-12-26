@@ -85,12 +85,22 @@ export function DataDrawer(p) {
           body: { feed: "exploitdb", fileContent: t, data: t },
         });
       })
-      .then(function () {
+      .then(function (r) {
         ib[1]("");
-        p.toast({
-          title: "Exploit-DB CSV loaded",
-          message: "Local Exploit-DB database updated.",
-        });
+        /* 0 rows means the file wasn't an Exploit-DB export: say so instead of "loaded" (BUG-P04-06) */
+        var n = (r && r.count) || 0;
+        p.toast(
+          n
+            ? {
+                title: "Exploit-DB CSV loaded",
+                message: n + " exploits. This feed is shared by every workspace on this server.",
+              }
+            : {
+                title: "No exploits found in " + file.name,
+                message: "Use files_exploits.csv from the Exploit-DB repository. Nothing was changed.",
+                tone: "danger",
+              },
+        );
         refreshIntelStatus();
       })
       .catch(function (e) {
@@ -125,14 +135,20 @@ export function DataDrawer(p) {
         p.toast({
           title: kind === "kev" ? "CISA KEV loaded" : "EPSS scores loaded",
           message:
-            (r.kevCount || r.epssCount) + " CVEs · every finding re-scored",
+            (r.kevCount || r.epssCount) +
+            " CVEs · every finding re-scored" +
+            (r.epssSkipped ? " · " + r.epssSkipped + " row(s) with a score outside 0–1 skipped" : ""),
         });
       })
       .catch(function (e) {
         ib[1]("");
         p.toast({
           title: "Couldn't load " + file.name,
-          message: e.message,
+          /* a plain reason, not the browser's JSON.parse text (FEED-KEV) */
+          message:
+            e instanceof SyntaxError
+              ? "This file isn't valid JSON (it may be cut short). Nothing was changed."
+              : e.message,
           tone: "danger",
         });
       });
@@ -204,13 +220,28 @@ export function DataDrawer(p) {
   ];
   var wl = useState(null),
     wn = useState(""),
-    wsBusy = useState(false);
+    wsBusy = useState(false),
+    mem = useState(null),
+    memName = useState("");
   useEffect(
     function () {
       if (tb[0] === "Workspaces") refreshWs();
+      if (tb[0] === "Workspaces" && p.isAdmin) refreshMembers();
     },
     [tb[0]],
   );
+  /* who may open this workspace: none listed = everyone signed in; adding one restricts it to its members and the
+     administrators (the server enforces it). The member API existed with no screen, so Default couldn't be closed. */
+  function refreshMembers() {
+    return WS.members(WS.current()).then(mem[1], function () {
+      mem[1](null);
+    });
+  }
+  function memberErr(title) {
+    return function (e) {
+      p.toast({ title: title, message: e.message, tone: "danger" });
+    };
+  }
   function refreshWs() {
     return WS.list().then(wl[1], function (e) {
       p.toast({
@@ -494,8 +525,8 @@ export function DataDrawer(p) {
             <p className="up-help">
               Keep each client or engagement in its own workspace: scans,
               governance, notes, evidence, library and report settings switch
-              together. Threat-intel feeds are shared. Everyone signed in to
-              this server sees the same workspaces.
+              together. Threat-intel feeds are shared. A workspace with no
+              members is open to everyone signed in to this server.
             </p>
             <div className="up-list">
               {[
@@ -581,6 +612,89 @@ export function DataDrawer(p) {
                   );
                 })}
             </div>
+            {p.isAdmin && mem[0] ? (
+              <div className="stack" aria-label={"Who can open " + WS.current()}>
+                <span className="up-name">{"Who can open " + WS.current()}</span>
+                <p className="up-help">
+                  {mem[0].length
+                    ? "Only these members and the administrators."
+                    : (wl[0] || []).some(function (w) {
+                          return w.name === WS.current() && (w as any).restricted;
+                        })
+                      ? "Only the administrators: the last member was removed."
+                      : "Everyone signed in to this server. Add a member to restrict it to its members and the administrators."}
+                </p>
+                {!mem[0].length &&
+                (wl[0] || []).some(function (w) {
+                  return w.name === WS.current() && (w as any).restricted;
+                }) ? (
+                  <V.Button
+                    size="sm"
+                    onClick={function () {
+                      WS.openToAll(WS.current()).then(function () {
+                        refreshWs();
+                      }, memberErr("Couldn't open " + WS.current()));
+                    }}
+                  >
+                    Open to everyone
+                  </V.Button>
+                ) : null}
+                {mem[0].length ? (
+                  <div className="up-list">
+                    {mem[0].map(function (m) {
+                      return (
+                        <div key={m.userId} className="up-row">
+                          <div className="up-main">
+                            <span className="up-name">{m.username}</span>
+                            <span className="up-meta">{m.role + " · added by " + m.addedBy}</span>
+                          </div>
+                          <span />
+                          <button
+                            type="button"
+                            className="vl-icon-btn"
+                            aria-label={"Remove " + m.username + " from " + WS.current()}
+                            onClick={function () {
+                              WS.removeMember(WS.current(), m.userId).then(function () {
+                                refreshMembers();
+                                refreshWs();
+                              }, memberErr("Couldn't remove " + m.username));
+                            }}
+                          >
+                            <V.Icon name="x" size={14} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                <form
+                  className="sv-form"
+                  onSubmit={function (e) {
+                    e.preventDefault();
+                    var n = memName[0].trim();
+                    if (!n) return;
+                    WS.addMember(WS.current(), { username: n }).then(function () {
+                      memName[1]("");
+                      refreshMembers();
+                      refreshWs();
+                    }, memberErr("Couldn't add " + n));
+                  }}
+                >
+                  <input
+                    className="wb-select"
+                    aria-label="Username to add"
+                    placeholder="Username to add"
+                    value={memName[0]}
+                    onChange={function (e) {
+                      memName[1](e.target.value);
+                    }}
+                  />
+                  <V.Button size="sm" type="submit" disabled={!memName[0].trim()}>
+                    Add member
+                  </V.Button>
+                </form>
+              </div>
+            ) : null}
             <form
               className="sv-form"
               onSubmit={function (e) {
@@ -640,7 +754,7 @@ export function DataDrawer(p) {
               >
                 {intelSyncing[0] === "all"
                   ? "Syncing all feeds…"
-                  : "Sync All Feeds"}
+                  : "Sync all feeds"}
               </V.Button>
             </div>
             <div className="intel">
@@ -653,6 +767,11 @@ export function DataDrawer(p) {
                   <span className="up-meta">
                     {(() => {
                       var ist = intelSt[0];
+                      /* a file loaded after the last server sync is what scores findings now: show it (FEED-KEV) */
+                      var fromFile =
+                        p.intel.kevLoaded &&
+                        !(ist && ist.kev && ist.kev.updated_at && ist.kev.updated_at > p.intel.kevLoaded);
+                      if (fromFile) ist = null;
                       var kevCount =
                         (ist && ist.kev && ist.kev.count) || p.intel.kevCount || 0;
                       var kevVersion =
@@ -667,7 +786,7 @@ export function DataDrawer(p) {
                         ? kevCount.toLocaleString() +
                             " CVEs" +
                             (kevVersion ? " · catalog " + kevVersion : "") +
-                            " · last synced " +
+                            (fromFile ? " · loaded from file " : " · last synced ") +
                             (kevDate ? fmtTime(kevDate) : "bundled")
                         : "Using bundled list (~45 CVEs). Sync online or load JSON for full catalog.";
                     })()}
@@ -718,6 +837,10 @@ export function DataDrawer(p) {
                   <span className="up-meta">
                     {(() => {
                       var ist = intelSt[0];
+                      var fromFile =
+                        p.intel.epssLoaded &&
+                        !(ist && ist.epss && ist.epss.updated_at && ist.epss.updated_at > p.intel.epssLoaded);
+                      if (fromFile) ist = null;
                       var epssCount =
                         (ist && ist.epss && ist.epss.count) ||
                         p.intel.epssCount ||
@@ -729,7 +852,7 @@ export function DataDrawer(p) {
                         "";
                       return epssCount
                         ? epssCount.toLocaleString() +
-                            " CVEs scored · last synced " +
+                            (fromFile ? " CVEs scored · loaded from file " : " CVEs scored · last synced ") +
                             (epssDate ? fmtTime(epssDate) : "—")
                         : "Not loaded. Sync online or load epss_scores-current.csv.gz.";
                     })()}
@@ -860,6 +983,8 @@ export function DataDrawer(p) {
                 </div>
                 <div className="row-wrap">
                   <V.Button
+                    restricted={p.readOnly}
+                    restrictedReason={RO_REASON}
                     size="sm"
                     variant="secondary"
                     icon="refresh-cw"
@@ -902,6 +1027,8 @@ export function DataDrawer(p) {
                 </div>
                 <div className="row-wrap">
                   <V.Button
+                    restricted={p.readOnly}
+                    restrictedReason={RO_REASON}
                     size="sm"
                     variant="secondary"
                     icon="refresh-cw"
@@ -943,6 +1070,8 @@ export function DataDrawer(p) {
                 </div>
                 <div className="row-wrap">
                   <V.Button
+                    restricted={p.readOnly}
+                    restrictedReason={RO_REASON}
                     size="sm"
                     variant="secondary"
                     icon="refresh-cw"
@@ -965,6 +1094,13 @@ export function DataDrawer(p) {
                 </div>
               </div>
             </div>
+            {/* attribution the feeds ask for (BUG-P12-08) */}
+            <p className="up-help">
+              This product uses the NVD API but is not endorsed or certified by
+              the NVD. Known-exploited data: CISA KEV catalog. Exploit
+              probability: FIRST EPSS (first.org/epss). Exploits: Exploit-DB by
+              OffSec. Advisories: OSV.dev and the MITRE CVE List.
+            </p>
             <div className="intel">
               <div className="intel-row">
                 <div className="up-main">

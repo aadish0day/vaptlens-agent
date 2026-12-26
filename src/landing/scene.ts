@@ -188,8 +188,17 @@ function tr(m) {
   return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 }
 
+/* the visible "Pause motion" switch (WCAG 2.2.2, BUG-P11-05): same still layout as prefers-reduced-motion */
+export function motionPaused(): boolean {
+  try {
+    return localStorage.getItem("vaptlens.landing.motion") === "off";
+  } catch (e) {
+    return false;
+  }
+}
+
 export function startScene(scope: HTMLElement): () => void {
-  var reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var reduce = matchMedia("(prefers-reduced-motion: reduce)").matches || motionPaused();
   var docEl = document.documentElement;
   if (reduce) docEl.classList.add("lx-static");
 

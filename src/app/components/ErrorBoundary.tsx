@@ -22,7 +22,14 @@ export class ErrorBoundary extends React.Component<
         this.props.fallback || (
           <div style={{ padding: "2rem", textAlign: "center" }}>
             <h2>Something went wrong</h2>
-            <p>{this.state.error?.message}</p>
+            {/* a newer version was deployed while this tab was open: its old file names are gone (BUG-P09-05) */}
+            <p>
+              {/dynamically imported module|Loading chunk|Importing a module script failed/i.test(
+                String(this.state.error?.message || ""),
+              )
+                ? "VAPTLens was updated while this tab was open. Reload to get the new version; your saved work is on the server."
+                : this.state.error?.message}
+            </p>
             <button
               onClick={() => {
                 this.setState({ hasError: false, error: null });

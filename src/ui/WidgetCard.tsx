@@ -17,7 +17,7 @@ export function WidgetCard(props) {
             <Icon name="grip" size={14} />
           </span>
         ) : null}
-        <h3 className="vl-card-title">{props.title}</h3>
+        <h2 className="vl-card-title">{props.title}</h2>
         {props.actions ? (
           <div className="vl-card-actions">{props.actions}</div>
         ) : null}

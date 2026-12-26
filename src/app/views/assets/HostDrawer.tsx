@@ -240,7 +240,7 @@ export function HostDrawer(p) {
                   }}
                 >
                   {[
-                    ["1", "Tier 1 · Crown jewel"],
+                    ["1", "Tier 1 · Crown Jewel"],
                     ["2", "Tier 2 · Business"],
                     ["3", "Tier 3 · Low impact"],
                   ].map(function (o) {

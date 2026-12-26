@@ -55,6 +55,7 @@ export function Pagination(props) {
           type="button"
           className="vl-pager-btn"
           aria-label="Previous page"
+          title={page <= 1 ? "Already on the first page" : undefined}
           disabled={page <= 1}
           onClick={function () {
             go(page - 1);
@@ -94,6 +95,7 @@ export function Pagination(props) {
           type="button"
           className="vl-pager-btn"
           aria-label="Next page"
+          title={page >= pages ? "Already on the last page" : undefined}
           disabled={page >= pages}
           onClick={function () {
             go(page + 1);

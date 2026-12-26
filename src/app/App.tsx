@@ -5,7 +5,7 @@ import { ErrorBoundary } from "@/app/components/ErrorBoundary";
 import { FindingDrawer } from "@/app/components/FindingDrawer";
 import { Inbox } from "@/app/components/Inbox";
 import { Palette } from "@/app/components/Palette";
-import { ShortcutsHelp } from "@/app/components/ShortcutsHelp";
+import { ShortcutsHelp, singleKeysOn } from "@/app/components/ShortcutsHelp";
 import { inboxItems } from "@/app/components/utils";
 import { DataDrawer } from "@/app/data/DataDrawer";
 import {
@@ -21,6 +21,12 @@ import { EMPTY_FILTERS, batchLabelMap } from "@/app/lib/filters";
 import { vlLabel } from "@/app/lib/integrations";
 import { ThemePicker } from "@/app/shell/ThemePicker";
 import { signOut } from "@/app/shell/utils";
+
+var signOutFailed = {
+  tone: "danger",
+  title: "Couldn't sign out",
+  message: "The server didn't answer, so you're still signed in. Try again in a moment.",
+};
 import { sampleNs } from "@/app/assistant/utils";
 import { Upload } from "@/app/upload/Upload";
 import { MyPasswordModal } from "@/app/users/MyPasswordModal";
@@ -60,7 +66,7 @@ import {
   sourcesOf,
   threatIndex,
 } from "@/lib/engine";
-import { AUDIT, AUDIT_CAP, IDB, INTEL, P, api } from "@/lib/store";
+import { AUDIT, AUDIT_CAP, IDB, INTEL, P, WS, api } from "@/lib/store";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom";
 import * as V from "@/ui";
@@ -314,10 +320,58 @@ export function App(props) {
   P.readOnly = readOnly;
   P.isAdmin = role === "Administrator";
   var auditChain = useRef(Promise.resolve());
+  /* a read-only role sees many disabled controls: give each one its reason (tooltip + accessible description)
+     instead of a silent grey button (N-19, WCAG 3.3.2). ponytail: one observer for the whole page rather
+     than a reason prop on ~50 controls; scoped to the Auditor and batched per frame */
+  useEffect(
+    function () {
+      if (!readOnly) return;
+      var why = "Read-only: the Security Auditor role can view and export, not change.";
+      var queued = 0;
+      function mark() {
+        queued = 0;
+        document
+          .querySelectorAll(
+            "button:disabled:not([title]), input:disabled:not([title]), select:disabled:not([title]), textarea:disabled:not([title]), button[aria-disabled=true]:not([title])",
+          )
+          .forEach(function (el) {
+            el.setAttribute("title", why);
+          });
+      }
+      var mo = new MutationObserver(function () {
+        if (!queued) queued = requestAnimationFrame(mark);
+      });
+      mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "aria-disabled"] });
+      mark();
+      return function () {
+        mo.disconnect();
+        if (queued) cancelAnimationFrame(queued);
+      };
+    },
+    [readOnly],
+  );
   useEffect(function () {
     IDB.get("intel").then(function (x) {
       if (x) setIntel(x);
     });
+  }, []);
+  /* print in the light theme whatever is on screen (BUG-P09-04) */
+  useEffect(function () {
+    var was = null;
+    function before() {
+      was = document.documentElement.getAttribute("data-vt");
+      document.documentElement.setAttribute("data-vt", "light");
+    }
+    function after() {
+      if (was == null) document.documentElement.removeAttribute("data-vt");
+      else document.documentElement.setAttribute("data-vt", was);
+    }
+    addEventListener("beforeprint", before);
+    addEventListener("afterprint", after);
+    return function () {
+      removeEventListener("beforeprint", before);
+      removeEventListener("afterprint", after);
+    };
   }, []);
   useEffect(
     function () {
@@ -345,6 +399,16 @@ export function App(props) {
   );
   useEffect(function () {
     var lg = boot.login || {};
+    if (lg.wsFallback)
+      toast({
+        title: "Opened " + lg.wsFallback.to + " instead of " + lg.wsFallback.from,
+        message:
+          lg.wsFallback.status === 403
+            ? "You no longer have access to " + lg.wsFallback.from + ". Ask an administrator if you need it."
+            : lg.wsFallback.from + " no longer exists (it was deleted or renamed).",
+        tone: "danger",
+        keep: true,
+      });
     if (lg.hadFails)
       toast({
         title: lg.hadFails + " failed sign-in attempt(s) on your account",
@@ -353,17 +417,40 @@ export function App(props) {
           (lg.prevLogin ? " (" + fmtTime(lg.prevLogin) + ")" : "") +
           ".",
         tone: "danger",
+        keep: true,
       });
     /* idle sign-out: the server ends idle sessions; activity pings it at most once a minute so reading
        without saving doesn't count as idle, and the screen locks here once the limit passes */
     var lastAct = Date.now(),
-      lastPing = Date.now();
+      lastPing = Date.now(),
+      warnId = null;
+    /* every tab shares one session cookie, so activity in any tab keeps all of them signed in (BUG-P03-10) */
+    var bc = typeof BroadcastChannel === "function" ? new BroadcastChannel("vl-activity") : null;
+    function seen(n) {
+      lastAct = n;
+      if (warnId != null) {
+        dropToast(warnId);
+        warnId = null;
+      }
+    }
+    if (bc)
+      bc.onmessage = function (e) {
+        if (e.data && typeof e.data.at === "number") seen(Math.max(lastAct, e.data.at));
+      };
     function act() {
       var n = Date.now();
-      lastAct = n;
+      seen(n);
       if (n - lastPing > 60000) {
         lastPing = n;
-        api("/api/auth/state").catch(function () {});
+        if (bc) bc.postMessage({ at: n });
+        /* a session killed elsewhere (deleted user, password change, admin sign-out) answers 200 with no user:
+           leave now instead of showing data until the next data call (BUG-P03-01) */
+        api("/api/auth/state").then(
+          function (r) {
+            if (r && !r.user) P.authLost(r.signedOut || "");
+          },
+          function () {},
+        );
       }
     }
     ["mousedown", "keydown", "touchstart", "scroll"].forEach(function (ev) {
@@ -372,11 +459,30 @@ export function App(props) {
       });
     });
     var t = setInterval(function () {
-      if (Date.now() - lastAct > AUTH.idleMinutes * 60000)
-        signOut("Signed out after " + AUTH.idleMinutes + " minutes idle.");
-    }, 30000);
+      var left = AUTH.idleMinutes * 60000 - (Date.now() - lastAct);
+      if (left <= 0)
+        signOut("Signed out after " + AUTH.idleMinutes + " minutes idle.", true);
+      /* a warning with a way to stay, two minutes before (WCAG 2.2.1, BUG-P03-11) */ else if (
+        left <= 120000 &&
+        warnId == null
+      )
+        warnId = toast({
+          title: "You'll be signed out in about " + Math.max(1, Math.round(left / 60000)) + " minute(s)",
+          message: "No activity for a while. Unsaved typing in an open form is lost when that happens.",
+          tone: "info",
+          sticky: true,
+          action: {
+            label: "Stay signed in",
+            onClick: function () {
+              lastPing = 0;
+              act();
+            },
+          },
+        });
+    }, 15000);
     return function () {
       clearInterval(t);
+      if (bc) bc.close();
       ["mousedown", "keydown", "touchstart", "scroll"].forEach(function (ev) {
         window.removeEventListener(ev, act);
       });
@@ -385,12 +491,14 @@ export function App(props) {
   /* error toasts don't follow you to another view (they stay put until dismissed otherwise) */
   useEffect(
     function () {
+      /* sign-in notices (failed attempts, workspace swapped) are about the account, not the view: they stay
+         (this also runs on mount, which used to wipe them before anyone saw them, BUG-P03-12) */
       setToasts(function (x) {
         return x.some(function (y) {
-          return y.tone === "danger";
+          return y.tone === "danger" && !y.keep;
         })
           ? x.filter(function (y) {
-              return y.tone !== "danger";
+              return y.tone !== "danger" || y.keep;
             })
           : x;
       });
@@ -428,7 +536,27 @@ export function App(props) {
         });
     });
   }, []);
-  var auditTotal = useRef(boot.auditTotal || (boot.audit || []).length);
+  var auditTotal = useRef(boot.auditTotal || (boot.audit || []).length),
+    auditWaiting = useRef(0);
+  /* closing the tab while edits are still waiting for the server (offline, retrying) would lose them */
+  useEffect(function () {
+    function warn(e) {
+      if (!P.hasUnsaved() && !auditWaiting.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    }
+    addEventListener("beforeunload", warn);
+    return function () {
+      removeEventListener("beforeunload", warn);
+    };
+  }, []);
+  /* vex before remediation: a VEX false positive is accepted only once its statement is stored */
+  useEffect(
+    function () {
+      P.save("vex", vexList);
+    },
+    [vexList],
+  );
   useEffect(
     function () {
       P.save("remediation", gov);
@@ -464,12 +592,6 @@ export function App(props) {
       P.save("goals", goals);
     },
     [goals],
-  );
-  useEffect(
-    function () {
-      P.save("vex", vexList);
-    },
-    [vexList],
   );
   useEffect(
     function () {
@@ -615,7 +737,8 @@ export function App(props) {
   );
   /* ===== routing: every view, host and finding has its own history entry, so Back/Forward and deep links work =====
      #dashboard … #report · #host-<ip> · #f-<finding label> (only plain anchor characters, as artifact links allow) */
-  var routeRef = useRef(route);
+  var routeRef = useRef(route),
+    hostsRef = useRef<string[]>([]);
   routeRef.current = route;
   function closeModals() {
     setUploadOpen(false);
@@ -646,6 +769,16 @@ export function App(props) {
       try {
         hx = decodeURIComponent(hx);
       } catch (e) {}
+      /* links carry a token, not the IP, so addresses stay out of the URL bar and history (C-NEO-05);
+         old links with the raw host still open */
+      if (/^vl-/.test(hx)) {
+        var tok = hx;
+        hx =
+          (hostsRef.current || []).find(function (h) {
+            return vlLabel("host:" + h) === tok;
+          }) || null;
+        if (!hx) return;
+      }
       if (initial) setRoute("assets");
       setHostDrawer(hx);
       setFindingOpen(null);
@@ -668,10 +801,23 @@ export function App(props) {
       setFindingOpen(null);
       return;
     }
-    if (x)
+    if (x) {
       try {
         history.replaceState(null, "", "#" + routeRef.current);
       } catch (e) {}
+      /* say so instead of silently swapping the address (BUG-P01-04) */
+      toast({
+        tone: "info",
+        keep: true,
+        title: "No such page",
+        message:
+          "That link doesn't match a page in VAPTLens, so you're on " +
+          (VIEWS.find(function (v) {
+            return v[0] === routeRef.current;
+          }) || [0, routeRef.current])[1] +
+          " instead.",
+      });
+    }
   }
   function pushNav(hash, extra?) {
     if (location.hash === "#" + hash) return;
@@ -720,7 +866,8 @@ export function App(props) {
         e.target.isContentEditable ||
         e.metaKey ||
         e.ctrlKey ||
-        e.altKey
+        e.altKey ||
+        !singleKeysOn()
       )
         return;
       /* nothing fires behind an open dialog, drawer or menu */
@@ -967,7 +1114,11 @@ export function App(props) {
   );
   /* risk scoring reads intel.epss / intel.kev; fill them from the server's live lookups (FIRST EPSS, synced CISA KEV)
      for every CVE in the findings, so the score agrees with the Threat intelligence panel. In memory only. */
-  var intelAsked = useRef<any>({});
+  var intelAsked = useRef<any>({}),
+    intelWarned = useRef(false),
+    ir = useState(0),
+    intelRetry = ir[0],
+    setIntelRetry = ir[1];
   /* the server's feed status, for the top-bar INTEL label (the browser's own intel store is usually empty now) */
   var si = useState<any>(null),
     srvIntel = si[0];
@@ -996,7 +1147,8 @@ export function App(props) {
         });
       });
       for (var i = 0; i < want.length; i += 200) {
-        INTEL.lookup(want.slice(i, i + 200))
+        var part = want.slice(i, i + 200);
+        INTEL.lookup(part)
           .then(function (res) {
             setIntel(function (cur: any) {
               var epss = Object.assign({}, cur.epss),
@@ -1028,14 +1180,44 @@ export function App(props) {
               return hit ? Object.assign({}, cur, { epss: epss, kev: kev, nvd: nvd, edb: edb }) : cur;
             });
           })
-          .catch(function () {});
+          .catch(
+            (function (cves) {
+              /* a failed lookup is asked again in a minute, and the user is told once (BUG-P06-20) */
+              return function () {
+                cves.forEach(function (c) {
+                  delete intelAsked.current[c];
+                });
+                if (!intelWarned.current) {
+                  intelWarned.current = true;
+                  toast({
+                    tone: "info",
+                    title: "Threat intel lookup failed",
+                    message: "Risk scores use the data already here until it works. Trying again in a minute.",
+                  });
+                }
+                if (intelRetry < 5)
+                  setTimeout(function () {
+                    setIntelRetry(function (n) {
+                      return n + 1;
+                    });
+                  }, 60000);
+              };
+            })(part),
+          );
       }
     },
-    [raw],
+    [raw, intelRetry],
   );
   var data = eng.data,
     batches = eng.order,
     latest = eng.latest;
+  hostsRef.current = uniq(
+    data
+      .map(function (f) {
+        return f.host;
+      })
+      .concat(Object.keys(assets || {})),
+  );
   /* only the governance fields that move a finding in or out of the queue (not notes, tags or owners) */
   var activeSig = Object.keys(gov)
     .map(function (k) {
@@ -1129,7 +1311,7 @@ export function App(props) {
     }
     setFindingOpen(null);
     setHostDrawer(ip);
-    pushNav("host-" + encodeURIComponent(ip));
+    pushNav("host-" + vlLabel("host:" + ip));
   }
   /* combine per-scanner scope of an existing scan (legacy scans: every listed tool covered every host) with a new upload's */
   function mergeScopeBy(x, batch) {
@@ -1549,15 +1731,27 @@ export function App(props) {
   /* ref = the finding key an entry is about (hashed into the chain); it powers each finding's activity timeline */
   function log(action, detail, ref?) {
     /* the server appends the entry, stamps who/when/role and chains its hash; the log can't be edited from here */
-    auditChain.current = auditChain.current.then(function () {
-      return AUDIT.append(action, detail, ref).then(
+    /* while the server is unreachable (or answers 5xx) the entry waits and is re-sent in order, like a store
+       save, instead of being dropped (BUG-P13-01); the queue blocks closing the tab until it's through */
+    auditWaiting.current++;
+    var ws = WS.current();
+    function attempt(n) {
+      return AUDIT.append(action, detail, ref, ws).then(
         function (e) {
+          if (ws !== WS.current()) return;
           auditTotal.current++;
           setAudit(function (a) {
             return [e].concat(a).slice(0, AUDIT_CAP);
           });
         },
         function (err) {
+          var retryable = err && (err.status === 0 || err.status >= 500 || err.status === 429);
+          if (retryable && n < 40)
+            return new Promise(function (r) {
+              setTimeout(r, Math.min(2000 * Math.pow(2, n), 60000));
+            }).then(function () {
+              return attempt(n + 1);
+            });
           if (err && err.status === 401) return;
           toast({
             title: "Couldn't record this in the audit log",
@@ -1566,6 +1760,11 @@ export function App(props) {
           });
         },
       );
+    }
+    auditChain.current = auditChain.current.then(function () {
+      return attempt(0).then(function () {
+        auditWaiting.current--;
+      });
     });
   }
   /* toasts: the timer pauses while the pointer or focus is on them; an Undo gets 15 s and Ctrl/⌘+Z */
@@ -1590,7 +1789,7 @@ export function App(props) {
         ])
         .slice(-4);
     });
-    if (t.tone !== "danger") {
+    if (t.tone !== "danger" && !t.sticky) {
       var expire = function () {
         if (toastPaused.current) {
           setTimeout(expire, 2000);
@@ -1671,6 +1870,11 @@ export function App(props) {
     keys.forEach(function (k) {
       var cur = gov[k] || {};
       patches[k] = patchFn(k, cur);
+      /* a new request or a revoke starts a fresh cycle: don't carry the last approver along (BUG-P05-17) */
+      if ((patches[k].state === "requested" || patches[k].state === null) && !("approvedBy" in patches[k])) {
+        patches[k].approvedBy = null;
+        patches[k].approvedAt = null;
+      }
       before[k] = {};
       Object.keys(patches[k]).forEach(function (fld) {
         before[k][fld] = cur[fld];
@@ -1683,19 +1887,33 @@ export function App(props) {
       });
       return n;
     });
-    if (logA) log(logA, logD, refOf(keys));
-    var id = toast(
-      Object.assign({}, t, {
-        action: {
-          label: "Undo",
-          onClick: function () {
-            revertFields(patches, before);
-            log("UNDO", "Reverted: " + t.title, refOf(keys));
-            dropToast(id);
+    /* the audit entry and the success toast wait for the server: a refused or conflicting save (403/409) is put
+       back on screen and never logged as done (N-02/N-03). Offline, the save is queued and retried, so it counts. */
+    P.update("remediation", function (cur) {
+      var n = Object.assign({}, cur || {});
+      keys.forEach(function (k) {
+        n[k] = Object.assign({}, (cur || {})[k] || {}, patches[k]);
+      });
+      return n;
+    }).then(function (ok) {
+      if (!ok && P._blocked.remediation) {
+        revertFields(patches, before);
+        return;
+      }
+      if (logA) log(logA, logD, refOf(keys));
+      var id = toast(
+        Object.assign({}, t, {
+          action: {
+            label: "Undo",
+            onClick: function () {
+              revertFields(patches, before);
+              log("UNDO", "Reverted: " + t.title, refOf(keys));
+              dropToast(id);
+            },
           },
-        },
-      }),
-    );
+        }),
+      );
+    });
   }
   function revertFields(patches, before) {
     setGov(function (o) {
@@ -1803,7 +2021,18 @@ export function App(props) {
           keys.length + (ok ? " request(s) approved" : " request(s) rejected"),
       },
       ok ? "ACCEPT-APPROVE" : "ACCEPT-REJECT",
-      keys.length + " finding(s)" + (reason ? " — " + reason : ""),
+      /* name what was decided, so the audit entry reads on its own (BUG-P05-09) */
+      keys.length +
+        " finding(s): " +
+        keys
+          .slice(0, 5)
+          .map(function (k) {
+            var f = eng.findings[k];
+            return f ? f.name + (f.host ? " on " + f.host : "") : k;
+          })
+          .join("; ") +
+        (keys.length > 5 ? "; …" : "") +
+        (reason ? " — " + reason : ""),
     );
   }
   var ticketSeq = useRef(
@@ -2226,7 +2455,9 @@ export function App(props) {
                         onClick={function () {
                           log("LOGOUT", me.username + " signed out");
                           setTimeout(function () {
-                            signOut("Signed out.");
+                            signOut("Signed out.").then(function (ok) {
+                              if (!ok) toast(signOutFailed);
+                            });
                           }, 150);
                         }}
                       >
@@ -2271,7 +2502,9 @@ export function App(props) {
             <span className="led" />
             {saveState === "offline"
               ? "SERVER UNREACHABLE · RETRYING"
-              : saveState === "saving"
+              : saveState === "busy"
+                ? "SERVER BUSY · RETRYING SOON"
+                : saveState === "saving"
                 ? "SAVING…"
                 : "SAVED"}
           </span>
@@ -2642,7 +2875,9 @@ export function App(props) {
               setAssistant({});
             },
             signout: function () {
-              signOut("Signed out.");
+              signOut("Signed out.").then(function (ok) {
+                if (!ok) toast(signOutFailed);
+              });
             },
           }}
         />

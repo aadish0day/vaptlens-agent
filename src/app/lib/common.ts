@@ -40,6 +40,19 @@ export function nowIso() {
   return new Date().toISOString();
 }
 
+/* times are the browser's local time: say which zone, so two people comparing notes aren't hours apart (N-28) */
+function zoneLabel(d) {
+  try {
+    var z = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
+      .formatToParts(d)
+      .find(function (x) {
+        return x.type === "timeZoneName";
+      });
+    return z ? " " + z.value : "";
+  } catch (e) {
+    return "";
+  }
+}
 export function fmtTime(iso) {
   var d = new Date(iso);
   function p(n) {
@@ -54,7 +67,8 @@ export function fmtTime(iso) {
     " " +
     p(d.getHours()) +
     ":" +
-    p(d.getMinutes())
+    p(d.getMinutes()) +
+    zoneLabel(d)
   );
 }
 

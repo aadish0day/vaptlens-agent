@@ -17,11 +17,12 @@ import {
 } from "@/app/lib/export";
 import { EMPTY_FILTERS, biCtx } from "@/app/lib/filters";
 import { SavedViews } from "@/app/views/dashboard/SavedViews";
+import { byPosition, inGridOrder, packLayout } from "@/app/views/dashboard/layout";
 import { WidgetBody } from "@/app/views/dashboard/WidgetBody";
 import { WidgetBuilder } from "@/app/views/dashboard/WidgetBuilder";
 import { GRID, autoTitle, exposureItems } from "@/app/views/dashboard/utils";
 import { Findings } from "@/app/views/findings/Findings";
-import { applyFilters } from "@/app/views/findings/utils";
+import { addDays, applyFilters } from "@/app/views/findings/utils";
 import {
   CHART_LABEL,
   DEFAULT_LAYOUT,
@@ -33,6 +34,10 @@ import {
 import { AS_OF } from "@/lib/engine";
 import React, { useState } from "react";
 import * as V from "@/ui";
+
+/* V-DSH-09: the Auditor keeps its own layout (drag, resize: saved to its prefs) but doesn't build or remove widgets */
+var DASH_RO =
+  "Read-only: the Security Auditor role can rearrange its own dashboard, not build or remove widgets.";
 
 export function Dashboard(ctx) {
   var f = ctx.filters,
@@ -288,6 +293,27 @@ export function Dashboard(ctx) {
       layout: lay,
     });
   }
+  /* the button alternative to dragging (WCAG 2.5.7, BUG-P11-06): move a widget one place earlier, or step its width */
+  function nudgeWidget(id, kind) {
+    var lay = ctx.dash.layout.map(function (l) {
+      return Object.assign({}, l);
+    });
+    var order = lay.slice().sort(byPosition);
+    var i = order.findIndex(function (l) {
+      return l.i === id;
+    });
+    var me = order[i];
+    if (!me) return;
+    if (kind === "earlier") {
+      if (!i) return;
+      order[i] = order[i - 1];
+      order[i - 1] = me;
+    } else {
+      var widths = [4, 6, 8, 12];
+      me.w = widths[(widths.indexOf(me.w) + 1) % widths.length] || 6;
+    }
+    ctx.setDash({ v: 2, widgets: ctx.dash.widgets, layout: packLayout(order) });
+  }
   function removeWidget(id) {
     var prev = ctx.dash;
     ctx.setDash({
@@ -331,6 +357,8 @@ export function Dashboard(ctx) {
           <V.Button
             key="g"
             icon="template"
+            restricted={ctx.readOnly}
+            restrictedReason={DASH_RO}
             onClick={function () {
               setGallery(true);
             }}
@@ -341,6 +369,8 @@ export function Dashboard(ctx) {
             key="b"
             variant="secondary"
             icon="trend-up"
+            restricted={ctx.readOnly}
+            restrictedReason={DASH_RO}
             onClick={function () {
               setBuilder({
                 i: "w-" + Date.now().toString(36),
@@ -423,7 +453,7 @@ export function Dashboard(ctx) {
                           "vaptlens-dashboard-" +
                             slug(latestLabel) +
                             ".pdf",
-                          canvasToPdfBlob(cv, true),
+                          canvasToPdfBlob(cv, true, el),
                         );
                       })
                       .catch(function (e) {
@@ -456,9 +486,15 @@ export function Dashboard(ctx) {
                           "lifecycle",
                           "tool",
                           "cves",
+                          "first_seen",
+                          "sla_due",
+                          "sla_state",
+                          "fixed_at",
                         ],
                       ].concat(
                         rows.map(function (x) {
+                          /* ISO dates (BUG-P10-02): the same in every time zone and locale */
+                          var open = x.lifecycle !== "Fixed";
                           return [
                             SEV_LABEL[x.sev],
                             x.name,
@@ -469,6 +505,10 @@ export function Dashboard(ctx) {
                             x.lifecycle,
                             x.tool,
                             x.cves.join(" "),
+                            String(x.firstSeen || "").slice(0, 10),
+                            open && x.firstSeen ? addDays(AS_OF, x.daysLeft || 0) : "",
+                            !open ? "closed" : x.breached ? "breached" : x.atRisk ? "due soon" : "on track",
+                            String(x.fixedAt || "").slice(0, 10),
                           ];
                         }),
                       ),
@@ -866,7 +906,8 @@ export function Dashboard(ctx) {
             }
           }}
         >
-          {ctx.dash.widgets.map(function (w) {
+          {/* DOM order follows the grid, so screen readers and Tab read what is on screen */}
+          {inGridOrder(ctx.dash.widgets, ctx.dash.layout).map(function (w) {
             return (
               <div
                 key={w.i}
@@ -885,9 +926,37 @@ export function Dashboard(ctx) {
                   title={w.title || autoTitle(w.cfg)}
                   actions={[
                     <button
+                      key="up"
+                      type="button"
+                      className="vl-icon-btn w-btn"
+                      aria-label={"Move " + (w.title || autoTitle(w.cfg)) + " earlier"}
+                      title="Move earlier"
+                      onClick={function () {
+                        nudgeWidget(w.i, "earlier");
+                      }}
+                    >
+                      <V.Icon name="arrow-up" size={14} />
+                    </button>,
+                    gridBp === "sm" ? null : (
+                      <button
+                        key="w"
+                        type="button"
+                        className="vl-icon-btn w-btn"
+                        aria-label={"Change the width of " + (w.title || autoTitle(w.cfg))}
+                        title="Change width"
+                        onClick={function () {
+                          nudgeWidget(w.i, "width");
+                        }}
+                      >
+                        <V.Icon name="columns" size={14} />
+                      </button>
+                    ),
+                    <button
                       key="e"
                       type="button"
                       className="vl-icon-btn w-btn"
+                      disabled={ctx.readOnly}
+                      title={ctx.readOnly ? DASH_RO : undefined}
                       aria-label={"Edit " + (w.title || "widget")}
                       onClick={function () {
                         setBuilder(JSON.parse(JSON.stringify(w)));
@@ -899,6 +968,8 @@ export function Dashboard(ctx) {
                       key="x"
                       type="button"
                       className="vl-icon-btn w-btn"
+                      disabled={ctx.readOnly}
+                      title={ctx.readOnly ? DASH_RO : undefined}
                       aria-label={"Remove " + (w.title || "widget")}
                       onClick={function () {
                         var prevD = removeWidget(w.i),

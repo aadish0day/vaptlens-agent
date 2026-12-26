@@ -2,9 +2,14 @@ import React from "react";
 import { cx, fit, kbd, useSel } from "@/ui/core";
 
 export function Treemap(props) {
-  var data = (props.data || []).slice().sort(function (a, b) {
-    return b.value - a.value;
-  });
+  /* zero, negative or non-numeric values have no area: leave them out instead of drawing NaN rects (BUG-P04-09) */
+  var data = (props.data || [])
+    .filter(function (d) {
+      return d && isFinite(d.value) && d.value > 0;
+    })
+    .sort(function (a, b) {
+      return b.value - a.value;
+    });
   var W = props.width || 480,
     H = props.height || 220,
     total =

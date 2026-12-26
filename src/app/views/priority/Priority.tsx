@@ -16,6 +16,13 @@ import * as V from "@/ui";
 var QUEUE_CAP = 100;
 
 /* ================= 4. Prioritization ================= */
+/* why an approval email didn't go out, in words an operator can act on */
+function mailWhy(status) {
+  return status === "dry_run"
+    ? "Email is off on this server (offline mode, or N8N_WEBHOOK_URL isn't set)."
+    : "n8n didn't take it (" + status + "): check that n8n is running.";
+}
+
 export function Priority(ctx) {
   var RT = 40,
     ET = 6;
@@ -285,7 +292,18 @@ export function Priority(ctx) {
           res.dispatchStatus +
           ").";
         wfMsg[1](msg);
-        if (ctx.toast) ctx.toast({ title: "Approval requested", message: msg });
+        /* the request exists, but the approver got nothing: say so and point at Resend (BUG-P07-06) */
+        var sent = res.dispatchStatus === "dispatched";
+        if (ctx.toast)
+          ctx.toast(
+            sent
+              ? { title: "Approval requested", message: msg }
+              : {
+                  title: "Approval requested, but the email wasn't sent",
+                  message: mailWhy(res.dispatchStatus) + " Then use Resend on the request below.",
+                  tone: "danger",
+                },
+          );
         refreshApprovals();
       })
       .catch(function (e) {
@@ -530,7 +548,7 @@ export function Priority(ctx) {
           >
             {aiBusy[0]
               ? "Running 4-Agent Pipeline…"
-              : "Run Multi-Agent Triage (top " + Math.min(25, a.length) + " redacted)"}
+              : "Run multi-agent triage (top " + Math.min(25, a.length) + " redacted)"}
           </V.Button>
           <V.Button
             size="sm"
@@ -539,7 +557,7 @@ export function Priority(ctx) {
             disabled={evalBusy[0]}
             onClick={runPromptEval}
           >
-            {evalBusy[0] ? "Evaluating Prompts…" : "Prompt Strategy Eval (Sec 7.3)"}
+            {evalBusy[0] ? "Evaluating prompts…" : "Evaluate prompt strategies"}
           </V.Button>
           {aiErr[0] ? <span className="up-err">{aiErr[0]}</span> : null}
         </div>
@@ -673,9 +691,9 @@ export function Priority(ctx) {
                         return (
                           <div key={ti} className="vl-mono ti-trace-row">
                             {"[" +
-                              t.agent.toUpperCase() +
-                              " · attempt " +
-                              t.attempt +
+                              String(t.agent || "").toUpperCase() +
+                              /* enrichment and prioritizer run once: no attempt number (BUG-P06-13) */
+                              (t.attempt != null ? " · attempt " + t.attempt : "") +
                               "] " +
                               t.provider +
                               "/" +
@@ -695,7 +713,7 @@ export function Priority(ctx) {
             })}
           </div>
         ) : (
-          <V.EmptyState title="No AI triage run yet. Click 'Run Multi-Agent Triage' to enrich, prioritize, draft fixes, and cross-verify." />
+          <V.EmptyState title="No AI triage run yet. Click 'Run multi-agent triage' to enrich, prioritize, draft fixes, and cross-verify." />
         )}
       </V.WidgetCard>
       <V.WidgetCard
@@ -743,12 +761,13 @@ export function Priority(ctx) {
               escBusy[1](true);
               APPROVALS.escalate()
                 .then(function (r) {
+                  /* the server only previews a signed-in check: n8n's hourly run is what sends the emails */
                   var msg =
                     "Escalation check: " +
                     r.remindedCount +
-                    " reminded, " +
+                    " reminder(s) and " +
                     r.escalatedCount +
-                    " escalated.";
+                    " escalation(s) due. n8n emails them on its hourly run.";
                   wfMsg[1](msg);
                   if (ctx.toast) ctx.toast({ title: "Escalation check complete", message: msg });
                   refreshApprovals();
@@ -764,7 +783,7 @@ export function Priority(ctx) {
                 });
             }}
           >
-            {escBusy[0] ? "Checking Escalations…" : "Check SLA Escalations"}
+            {escBusy[0] ? "Checking escalations…" : "Check SLA escalations"}
           </V.Button>
           {wfMsg[0] ? (
             <span className="up-help" role="status">
@@ -778,6 +797,13 @@ export function Priority(ctx) {
               var tkt = wfState[0].tickets.find(function (t) {
                 return t.approval_id === ap.id;
               });
+              /* newest critical_approval attempt for this request (executions are newest first) */
+              var mail = wfState[0].executions.find(function (x) {
+                return x.approval_id === ap.id && x.workflow_name === "critical_approval";
+              });
+              var mailFailed =
+                mail && mail.status !== "dispatched" && mail.status !== "completed";
+              var open = ap.status === "pending" || ap.status === "escalated";
               return (
                 <div key={ap.id} className="triage-row">
                   <span className="ssvc ssvc-track">{ap.status.toUpperCase()}</span>
@@ -794,9 +820,42 @@ export function Priority(ctx) {
                         ap.approver_email +
                         " · Risk " +
                         ap.risk_score +
-                        (ap.decision_reason ? " · Reason: " + ap.decision_reason : "")}
+                        (ap.decision_reason ? " · Reason: " + ap.decision_reason : "") +
+                        (mail ? " · Email: " + (mailFailed ? "not sent (" + mail.status + ")" : "sent") : "")}
                     </span>
                   </div>
+                  {open && mailFailed && !ctx.readOnly ? (
+                    <V.Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={function () {
+                        APPROVALS.resend(ap.id).then(
+                          function (r) {
+                            var ok = r.dispatchStatus === "dispatched";
+                            if (ctx.toast)
+                              ctx.toast({
+                                title: ok ? "Approval email sent again" : "Still not sent",
+                                message: ok
+                                  ? "New links went to " + ap.approver_email + "; the old ones no longer work."
+                                  : mailWhy(r.dispatchStatus),
+                                tone: ok ? "ok" : "danger",
+                              });
+                            refreshApprovals();
+                          },
+                          function (e) {
+                            if (ctx.toast)
+                              ctx.toast({
+                                title: "Resend failed",
+                                message: (e && e.message) || "Try again.",
+                                tone: "danger",
+                              });
+                          },
+                        );
+                      }}
+                    >
+                      Resend
+                    </V.Button>
+                  ) : null}
                 </div>
               );
             })}
