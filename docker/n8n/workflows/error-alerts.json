@@ -42,7 +42,7 @@
         "subject": "={{ '[VAPTLens] Workflow failed: ' + $json.workflow.name }}",
         "emailFormat": "text",
         "text": "={{ [\n  'A VAPTLens n8n workflow failed.',\n  '',\n  'Workflow: ' + $json.workflow.name,\n  'Failed step: ' + ($json.execution.lastNodeExecuted || 'unknown'),\n  'Error: ' + (($json.execution.error && $json.execution.error.message) || 'unknown'),\n  'Mode: ' + ($json.execution.mode || 'unknown'),\n  'When: ' + $now.toISO(),\n  'Execution: ' + ($json.execution.url || $json.execution.id || 'n/a')\n].join('\\n') }}",
-        "options": {}
+        "options": {"appendAttribution": false}
       },
       "id": "a1b2c3d4-0004-4000-8000-000000000011",
       "name": "Send Failure Alert Email",

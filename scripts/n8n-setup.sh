@@ -18,15 +18,15 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir "$TMP/wf"
 
-# Credentials (the secret goes in as an argument, never echoed). n8n encrypts them on import.
-node -e '
-const [secret] = process.argv.slice(1);
+# Credentials (the secret goes in through the environment, not argv, so `ps` doesn't show it; never echoed). n8n encrypts them on import.
+VL_SETUP_SECRET="$SECRET" node -e '
+const secret = process.env.VL_SETUP_SECRET;
 process.stdout.write(JSON.stringify([
   { id: "vlWebhookHdrAuth1", name: "VAPTLens Webhook Header Auth", type: "httpHeaderAuth",
     data: { name: "X-VAPTLens-Webhook-Secret", value: secret } },
   { id: "vlSmtpMailpit0001", name: "VAPTLens SMTP", type: "smtp",
     data: { user: "", password: "", host: "mailpit", port: 1025, secure: false, disableStartTls: true } },
-]));' "$SECRET" > "$TMP/creds.json"
+]));' > "$TMP/creds.json"
 
 # Workflows with the REPLACE_WITH_ placeholders pointed at those credentials.
 for f in docker/n8n/workflows/*.json; do

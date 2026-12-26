@@ -126,7 +126,7 @@
         "subject": "={{ '[VAPTLens] ' + $json.body.severity + ' Finding Approval Required: ' + $json.body.title }}",
         "emailFormat": "html",
         "html": "={{ (() => {\n  const b = $json.body || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens Critical Finding Approval Required</h2>',\n    '<p><strong>Finding:</strong> ' + esc(b.title) + ' (<code>' + esc(b.findingId) + '</code>)</p>',\n    '<p><strong>Severity:</strong> ' + esc(b.severity) + ' &nbsp;|&nbsp; <strong>Risk Score:</strong> ' + esc(b.riskScore) + '/100</p>',\n    b.asset ? '<p><strong>Asset:</strong> ' + esc(b.asset) + '</p>' : '',\n    '<p><strong>AI Triage Reasoning:</strong><br>' + esc(b.aiReasoning) + '</p>',\n    '<p style=\"margin-top:20px;\">',\n    '<a href=\"' + esc(b.approveUrl) + '\" style=\"display:inline-block;padding:10px 18px;background:#16a34a;color:#ffffff;text-decoration:none;border-radius:6px;margin-right:12px;\">Approve</a>',\n    '<a href=\"' + esc(b.rejectUrl) + '\" style=\"display:inline-block;padding:10px 18px;background:#dc2626;color:#ffffff;text-decoration:none;border-radius:6px;\">Reject</a>',\n    '</p>',\n    '<p style=\"color:#6b7280;font-size:12px;\">Decision links are single-use and time-limited.</p>'\n  ].join('\\n');\n})() }}",
-        "options": {}
+        "options": {"appendAttribution": false}
       },
       "id": "a1b2c3d4-0001-4000-8000-000000000013",
       "name": "Send Approval Email to Manager",

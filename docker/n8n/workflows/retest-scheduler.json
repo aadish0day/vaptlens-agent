@@ -238,7 +238,7 @@
         "subject": "={{ '[VAPTLens Retest Due] ' + ($json.title || $json.findingId || 'Finding Verification Required') }}",
         "emailFormat": "html",
         "html": "={{ (() => {\n  const item = $json || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens Retest Verification Reminder</h2>',\n    '<p>The following finding is due for retest or remains open after its remediation deadline:</p>',\n    '<p><strong>Finding:</strong> ' + esc(item.title || item.findingId) + (item.findingId ? ' (<code>' + esc(item.findingId) + '</code>)' : '') + '</p>',\n    item.severity ? '<p><strong>Severity:</strong> ' + esc(item.severity) + '</p>' : '',\n    item.status ? '<p><strong>Current Status:</strong> ' + esc(item.status) + '</p>' : '',\n    item.dueDate ? '<p><strong>Remediation Due Date:</strong> ' + esc(item.dueDate) + '</p>' : '',\n    item.asset ? '<p><strong>Asset:</strong> ' + esc(item.asset) + '</p>' : '',\n    item.retestUrl && /^https?:\\/\\//i.test(item.retestUrl) ? '<p><a href=\"' + esc(item.retestUrl) + '\">Open Retest Verification in VAPTLens</a></p>' : ''\n  ].join('\\n');\n})() }}",
-        "options": {}
+        "options": {"appendAttribution": false}
       },
       "id": "c1b2c3d4-0003-4000-8000-000000000018",
       "name": "Send Analyst Retest Email",
