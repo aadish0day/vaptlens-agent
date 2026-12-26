@@ -193,5 +193,6 @@ export function computeExploitable(f) {
 
 /* the text part of the browser's isEol (its version-floor tables stay in src/lib/data.ts) */
 export function eolText(t) {
-  return /end-of-life|end of life|\(eol\)|outdated|unsupported version|no longer supported/i.test(t);
+  // Nessus titles its EOL plugins "… SEoL (8.04.x)" / "… Unsupported Version Detection" (BUG-P04-08)
+  return /end-of-life|end of life|\(eol\)|\bs?eol\b|outdated|unsupported version|no longer supported/i.test(t);
 }

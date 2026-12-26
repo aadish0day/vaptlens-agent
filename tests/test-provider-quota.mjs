@@ -75,4 +75,31 @@ delete process.env.GROQ_VERIFIER_MODEL;
 assert.equal(pickVerifierProvider("groq", ["groq"]).provider, "local");
 console.log("ok (d) same-provider verifier model");
 
+// (e) BUG-P06-01: AIRGAPPED=1 or OFFLINE=1 keeps cloud providers off, like VL_OFFLINE=1
+for (const k of ["AIRGAPPED", "OFFLINE"]) {
+  process.env[k] = "1";
+  assert.deepEqual(getConfiguredProviders(), [], k + "=1 must disable cloud AI");
+  delete process.env[k];
+}
+assert.deepEqual(getConfiguredProviders(), ["groq"]);
+console.log("ok (e) AIRGAPPED / OFFLINE disable cloud providers");
+
+// (f) BUG-P06-19: a 503 with a long retry-after is an outage: benched for at most 5 minutes, not an hour
+clearAdapterCache();
+calls = []; queue = [() => new Response("down", { status: 503, headers: { "retry-after": "3600" } })];
+res = await generateText({ prompt: "hi 503", provider: "groq" });
+assert.equal(res.provider, "local");
+assert.deepEqual(getConfiguredProviders(), [], "benched right after the 503");
+{
+  const realNow = Date.now;
+  Date.now = () => realNow() + 6 * 60000;
+  try {
+    assert.deepEqual(getConfiguredProviders(), ["groq"], "back after 5 minutes");
+  } finally {
+    Date.now = realNow;
+  }
+}
+clearAdapterCache();
+console.log("ok (f) 503 retry-after 3600 -> benched 5 min at most");
+
 console.log("\nprovider quota: all passed");

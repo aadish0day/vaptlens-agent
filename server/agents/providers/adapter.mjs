@@ -5,6 +5,12 @@
  * node:crypto with zero external npm dependencies.
  */
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
+import { SECRET_PATTERNS } from "./secrets.mjs";
+
+/* any of the documented offline switches keeps AI and webhook traffic on the local network (same rule as intel.mjs) */
+const offlineMode = () =>
+  ["VL_OFFLINE", "OFFLINE", "AIRGAPPED"].some((k) => process.env[k] === "1");
 
 export const DEFAULT_MODELS = {
   claude: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5",
@@ -30,6 +36,7 @@ const MAX_CACHE_ENTRIES = 500;
 const responseCache = new Map();
 // provider -> epoch ms until which its quota is spent (429 with a long retry-after); skipped until then.
 const exhaustedUntil = new Map();
+const exhaustedWhy = new Map(); // provider -> "quota exhausted" | "unavailable (503)"
 function exhaustedError(provider) {
   const until = exhaustedUntil.get(provider);
   if (!until) return null;
@@ -37,7 +44,7 @@ function exhaustedError(provider) {
     exhaustedUntil.delete(provider);
     return null;
   }
-  return `${provider} quota exhausted until ${new Date(until).toISOString()}`;
+  return `${provider} ${exhaustedWhy.get(provider) || "quota exhausted"} until ${new Date(until).toISOString()}`;
 }
 const mockHandlerIds = new WeakMap();
 let nextMockHandlerId = 1;
@@ -126,7 +133,7 @@ export function getOllamaBaseUrl() {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return null;
     }
-    if (process.env.VL_OFFLINE === "1" && !isLocalOllamaUrl(parsed)) {
+    if (offlineMode() && !isLocalOllamaUrl(parsed)) {
       return null;
     }
     return parsed.origin + parsed.pathname.replace(/\/+$/, "");
@@ -185,13 +192,15 @@ function sanitizeErrorMessage(err) {
   return msg;
 }
 
-// Defense in depth: whatever the client sent, no raw IP/email goes into agent prompts or outputs.
-const SCRUB_RES = [
+// Defense in depth: whatever the client sent, no raw IP/email/secret goes into agent prompts or outputs.
+// IPs must be real addresses: 4-part versions (1.8.0.292) and Perl/C++ names (Net::SSLeay) stay.
+const ipOnly = (m) => (isIP(m.split("/")[0]) ? "IP-REDACTED" : m);
+const SCRUB_RES = SECRET_PATTERNS.concat([
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "EMAIL-REDACTED"],
-  [/\b(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?\b/g, "IP-REDACTED"],
-  [/(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![\w:])/g, "IP-REDACTED"],
-  [/(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}::(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}(?![\w:])/g, (m) => (/[0-9A-Fa-f]/.test(m) ? "IP-REDACTED" : m)],
-];
+  [/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?(?![\d.]*\d)/g, ipOnly],
+  [/(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![\w:])/g, ipOnly],
+  [/(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}::(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}(?![\w:])/g, ipOnly],
+]);
 
 export function scrubPii(value) {
   if (typeof value === "string") {
@@ -230,7 +239,7 @@ export function getConfiguredProviders(options = {}) {
   }
 
   const configured = [];
-  if (process.env.VL_OFFLINE !== "1") {
+  if (!offlineMode()) {
     if (process.env.ANTHROPIC_API_KEY && process.env.ANTHROPIC_API_KEY.trim()) {
       configured.push("claude");
     }
@@ -631,7 +640,7 @@ export async function probeOllama({
  * Reports interactive AI Assistant availability and active provider/model metadata.
  */
 export async function getAssistantStatus({ timeoutMs = 600, force = false } = {}) {
-  const offline = process.env.VL_OFFLINE === "1";
+  const offline = offlineMode();
   const configured = getConfiguredProviders();
   const ollama = await probeOllama({ timeoutMs, force });
 
@@ -685,9 +694,14 @@ async function fetchRetry429(provider, url, init, retries = 3) {
     if (h && !Number.isFinite(ra)) ra = (Date.parse(h) - Date.now()) / 1000; // HTTP-date form
     const hasRa = Number.isFinite(ra) && ra > 0;
     if (attempt >= retries || (hasRa && ra * 1000 > RETRY_CAP_MS)) {
-      const until = Date.now() + (hasRa ? ra : 60) * 1000;
+      /* 503 is an outage, not a spent quota: say so, and bench it for at most 5 minutes whatever retry-after
+         says, so one bad answer doesn't take a provider out for an hour (BUG-P06-19) */
+      const outage = res.status === 503;
+      const secs = outage ? Math.min(hasRa ? ra : 60, 300) : hasRa ? ra : 60;
+      const until = Date.now() + secs * 1000;
       exhaustedUntil.set(provider, until);
-      throw new Error(`${provider} quota exhausted until ${new Date(until).toISOString()}`);
+      exhaustedWhy.set(provider, outage ? "unavailable (503)" : "quota exhausted");
+      throw new Error(`${provider} ${exhaustedWhy.get(provider)} until ${new Date(until).toISOString()}`);
     }
     const waitMs = Math.min(RETRY_CAP_MS, (hasRa ? ra : 2 ** attempt * 1.5) * 1000);
     await new Promise((resolve, reject) => {
@@ -711,6 +725,10 @@ async function callRemoteProvider({
 }) {
   const exhausted = exhaustedError(provider);
   if (exhausted) throw new Error(exhausted);
+  // the one door to every provider: nothing leaves without the IP/email/secret scrub (assistant chat included)
+  system = scrubPii(system);
+  prompt = scrubPii(prompt);
+  messages = scrubPii(messages);
   const { signal, cleanup } = linkAbortSignals(
     RATE_LIMITED_PROVIDERS.includes(provider) && timeoutMs ? timeoutMs + 30000 : timeoutMs,
     externalSignal,

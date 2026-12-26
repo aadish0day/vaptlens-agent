@@ -299,6 +299,15 @@ export async function verifyBackupFile(filePath, opts = {}) {
     }
     console.log(`[verify] HMAC-SHA256 signature OK (authenticated)`);
   }
+  if (!secret && !existsSync(hmacPath)) {
+    /* a .sha256 next to the file proves nothing: whoever edits the backup recomputes it */
+    if (!opts.allowUnsigned && !opts["allow-unsigned"])
+      throw new Error(
+        "This backup isn't signed (it was made without BACKUP_SECRET), so nothing proves it wasn't edited. " +
+          "Set BACKUP_SECRET for new backups, or pass --allow-unsigned to accept a checksum-only check.",
+      );
+    console.log(`[verify] WARNING: unsigned backup; checksum only, not authenticated (--allow-unsigned)`);
+  }
 
   /* Decompress and validate structure */
   let rawJson;
@@ -614,8 +623,8 @@ VAPTLens Disaster Recovery & Backup Utility
 -------------------------------------------
 Usage:
   node scripts/backup.mjs backup    [--out <dir>] [--secret <key>] [--filename <name>]
-  node scripts/backup.mjs verify    <backup-file.json.gz> [--secret <key>]
-  node scripts/backup.mjs restore   <backup-file.json.gz> [--secret <key>]
+  node scripts/backup.mjs verify    <backup-file.json.gz> [--secret <key>] [--allow-unsigned]
+  node scripts/backup.mjs restore   <backup-file.json.gz> [--secret <key>] [--allow-unsigned]
   node scripts/backup.mjs schedule  [--interval <minutes>] [--keep <count>] [--out <dir>]
 
 Environment Variables:

@@ -14,15 +14,18 @@ import {
 } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { isIP } from "node:net";
 import { promisify } from "node:util";
 import * as intel from "./intel.mjs";
 import {
   evaluatePromptStrategies,
   runTriageBatch,
 } from "./agents/orchestrator.mjs";
+import { PROMPT_STRATEGIES } from "./agents/remediation.mjs";
 import {
   generateText,
   getAssistantStatus,
+  scrubPii,
 } from "./agents/providers/adapter.mjs";
 import {
   buildTicketPayload,
@@ -31,13 +34,22 @@ import {
   getWebhookSecret,
   mintDecisionToken,
   verifyDecisionToken,
+  isReplayedSignature,
   verifyWebhookSecretHeader,
   verifyWebhookSignature,
 } from "./workflows/approval.mjs";
 
 const scrypt = promisify(scryptCb);
+const now = () => new Date().toISOString();
 
 const PORT = +(process.env.PORT || 8787);
+/* startup problems get one readable line, not a stack trace (BUG-P12-07) */
+function startupFail(msg) {
+  console.error("VAPTLens: " + msg);
+  process.exit(1);
+}
+if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535)
+  startupFail("PORT must be a whole number from 0 to 65535 (got " + JSON.stringify(process.env.PORT) + ").");
 const HOST = process.env.HOST || "127.0.0.1";
 const MAX_BYTES =
   64 *
@@ -78,6 +90,7 @@ const SYSTEM_WS = "_system";
 
 const LOCK_AFTER = 5;
 const LOCK_MINUTES = 5;
+const ghostFails = new Map(); /* failed sign-ins per unknown username (B-08) */
 const SESSION_MAX_HOURS = 12;
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, keylen: 32 };
 
@@ -124,6 +137,8 @@ if (isPostgres) {
         connectionTimeoutMillis: 5000,
         idleTimeoutMillis: 30000,
         statement_timeout: 30000,
+        /* a transaction left open (a stuck request) can't hold a pooled connection forever (BUG-P01-01) */
+        idle_in_transaction_session_timeout: 60000,
       },
     ),
   );
@@ -135,16 +150,21 @@ if (isPostgres) {
   q = (sql, params) => run(pool, sql, params);
   tx = async (fn) => {
     const c = await pool.connect();
+    let broken = null;
     try {
       await c.query("BEGIN");
       const out = await fn((sql, params) => run(c, sql, params));
       await c.query("COMMIT");
       return out;
     } catch (e) {
-      await c.query("ROLLBACK").catch(() => {});
+      /* a connection that can't even roll back is broken: destroy it instead of handing it to the next request (BUG-P01-01) */
+      broken = await c.query("ROLLBACK").then(
+        () => null,
+        (re) => re,
+      );
       throw e;
     } finally {
-      c.release();
+      c.release(broken || undefined);
     }
   };
 } else {
@@ -155,9 +175,13 @@ if (isPostgres) {
       dbPath +
       " - development/testing only, not a supported deployment. Set DATABASE_URL for Postgres.",
   );
-  const dir = dirname(dbPath);
-  if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true });
-  sqlite = new DatabaseSync(dbPath);
+  try {
+    const dir = dirname(dbPath);
+    if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true });
+    sqlite = new DatabaseSync(dbPath);
+  } catch (e) {
+    startupFail("can't open the SQLite database " + dbPath + ": " + e.message);
+  }
   sqlite.exec(
     "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
   );
@@ -450,15 +474,36 @@ async function migrate() {
     });
   }
 }
-await migrate();
+try {
+  await migrate();
+  /* the API only needs to own its vl_* tables: say so when it runs as a superuser (BUG-P12-04, docker/postgres/app-role.sh).
+     SQLite has no pg_roles, so the query fails there and nothing is said */
+  try {
+    const su = await q("SELECT rolsuper FROM pg_roles WHERE rolname = current_user");
+    if (su[0] && su[0].rolsuper)
+      log({
+        level: "warn",
+        msg: "the API is connected to Postgres as a superuser; set VL_DB_USER and VL_DB_PASSWORD and run docker/postgres/app-role.sh for a least-privilege role",
+      });
+  } catch (e) {}
+} catch (e) {
+  startupFail(
+    "can't set up the database (" +
+      (e && (e.code || e.message)) +
+      "). Check that " +
+      (isPostgres ? "PostgreSQL is running and DATABASE_URL / POSTGRES_* are right" : "DB_PATH is writable") +
+      ".",
+  );
+}
 await intel.initIntel({ q, tx });
 // Refresh KEV / EPSS / Exploit-DB once a day (CISA adds KEV entries most weeks). Skipped offline and in tests.
 if (!intel.isOffline() && process.env.VL_TEST !== "1" && process.env.VL_INTEL_AUTOSYNC !== "0") {
   setInterval(() => intel.triggerSync("all").catch(() => {}), 24 * 3600 * 1000).unref();
+  // and once shortly after start, so a fresh or long-stopped server doesn't wait a day for current feeds
+  setTimeout(() => intel.triggerSync("all").catch(() => {}), 60 * 1000).unref();
 }
 
 /* ---------- helpers ---------- */
-const now = () => new Date().toISOString();
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
 export function log(o) {
@@ -496,12 +541,23 @@ function readBody(req, limit = MAX_BYTES) {
   return new Promise((resolve, reject) => {
     const parts = [];
     let size = 0;
+    const tooBig = () => {
+      /* answer 413 and discard the rest instead of resetting the socket: a reset reaches the user as nginx's 502 */
+      req.removeAllListeners("data");
+      req.resume();
+      parts.length = 0;
+      reject(
+        new HttpError(
+          413,
+          "Too large to send: the server accepts up to " + Math.round(limit / 1024) + " KB here.",
+        ),
+      );
+    };
+    if (+req.headers["content-length"] > limit) return tooBig();
     req.on("data", (c) => {
       size += c.length;
-      if (size > limit) {
-        reject(new HttpError(413, "Payload too large"));
-        req.destroy();
-      } else parts.push(c);
+      if (size > limit) tooBig();
+      else parts.push(c);
     });
     req.on("end", () => resolve(Buffer.concat(parts).toString("utf8")));
     req.on("error", reject);
@@ -542,7 +598,8 @@ function isValidKey(key) {
     key !== "__proto__" &&
     key !== "constructor" &&
     key !== "prototype" &&
-    !/[/\\\x00]/.test(key)
+    /* finding keys carry "/" and "\\" (Nmap 22/tcp, SARIF paths); keys are only DB values, never paths */
+    !/\x00/.test(key)
   );
 }
 
@@ -624,20 +681,31 @@ function clientIp(req) {
 }
 
 /* ---------- passwords ---------- */
+/* display names: no control characters (BEL, NUL), no bidi overrides (U+202E spoofs "gnp.exe"), at most 80 (BUG-P03-04) */
+export function cleanDisplayName(v, fallback) {
+  return (
+    String(v ?? "")
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+      .trim()
+      .slice(0, 80) || fallback
+  );
+}
+
 export function passwordIssues(pw, username) {
   const out = [];
   if (typeof pw !== "string" || pw.length < 12)
     out.push("at least 12 characters");
   else {
     if (pw.length > 256) out.push("at most 256 characters");
-    if (!/[a-z]/.test(pw) || !/[A-Z]/.test(pw))
+    /* any script (B-19): cased letters need both cases; caseless scripts (CJK, Arabic…) count as mixed */
+    if (!(/\p{Ll}/u.test(pw) && /\p{Lu}/u.test(pw)) && !/\p{Lo}/u.test(pw))
       out.push("upper and lower case");
-    if (!/\d/.test(pw) && !/[^A-Za-z0-9]/.test(pw))
+    if (!/\p{N}/u.test(pw) && !/[^\p{L}\p{N}]/u.test(pw))
       out.push("a number or symbol");
     if (username && pw.toLowerCase().includes(String(username).toLowerCase()))
-      out.push("not containing the username");
+      out.push("to leave out the username");
     if (/^(password|passw0rd|letmein|qwerty|12345)/i.test(pw))
-      out.push("not a common password");
+      out.push("to be less common (it starts like a well-known password)");
   }
   return out;
 }
@@ -707,6 +775,24 @@ function rateLimited(ip) {
     }
   }
   return a.length >= 20;
+}
+/* per-user budget for routes that call paid AI providers or remote intel (BUG-P12-06): a sliding window in memory.
+   ponytail: per process; several API replicas would each allow the budget */
+const budgets = new Map();
+function spendBudget(user, route, max, windowMs) {
+  const k = route + "|" + user.id;
+  const t = Date.now();
+  const a = (budgets.get(k) || []).filter((x) => t - x < windowMs);
+  if (a.length >= max) {
+    budgets.set(k, a);
+    fail(429, "Too many requests. Wait " + Math.ceil((windowMs - (t - a[0])) / 1000) + " s and try again.", {
+      code: "rate_limited",
+    });
+  }
+  a.push(t);
+  budgets.set(k, a);
+  if (budgets.size > 5000)
+    for (const [bk, v] of budgets) if (v.every((x) => t - x >= 10 * 60000)) budgets.delete(bk);
 }
 function noteAttempt(ip) {
   attempts.set(ip, (attempts.get(ip) || []).concat([Date.now()]));
@@ -838,6 +924,16 @@ export function auditHash(e) {
 
 const auditLocks = new Map();
 
+/* every action appendAudit is called with in server code (plus a few look-alikes); clients may not post these */
+const SERVER_AUDIT_ACTIONS = new Set([
+  "APPROVAL_CANCELLED", "APPROVAL_DECIDED", "APPROVAL_DISPATCH_FAILED", "APPROVAL_ESCALATED", "APPROVAL_EXPIRED",
+  "APPROVAL_REQUESTED",
+  "BACKUP", "BACKUP_RESTORE", "EVIDENCE_UPDATE", "INTEL_SYNC", "LOGIN", "LOGIN_FAILED",
+  "MEMBER_ADD", "MEMBER_REMOVE", "PASSWORD_CHANGE", "REPORT_WITHDRAWN", "RESTORE",
+  "RETEST_CORRELATED", "SCANS_UPLOAD", "SETTINGS", "SETUP", "STORE_SAVE", "STORE_UPDATE",
+  "TRIAGE_RUN", "USER_ADD", "USER_DELETE", "USER_REMOVE", "USER_UPDATE",
+  "WORKSPACE_CREATE", "WORKSPACE_DELETE", "WORKSPACE_OPEN",
+]);
 async function appendAudit(workspace, user, action, detail, ref) {
   const prev = auditLocks.get(workspace) || Promise.resolve();
   let release;
@@ -1058,7 +1154,7 @@ async function putVersioned(
 }
 
 function parseVersion(v) {
-  if (!Number.isInteger(v) || v < 0)
+  if (!Number.isInteger(v) || v < 0 || v > 2147483647)
     fail(400, "Send the version you loaded (an integer, 0 for new).");
   return v;
 }
@@ -1105,6 +1201,19 @@ export function findingFacts(scans) {
 }
 
 const decided = (s) => s === "accepted" || s === "fp";
+/* key-order-independent equality for stored JSON values */
+const canon = (v) =>
+  Array.isArray(v)
+    ? "[" + v.map(canon).join(",") + "]"
+    : v && typeof v === "object"
+      ? "{" +
+        Object.keys(v)
+          .filter((k) => v[k] !== undefined)
+          .sort()
+          .map((k) => JSON.stringify(k) + ":" + canon(v[k]))
+          .join(",") +
+        "}"
+      : JSON.stringify(v === undefined ? null : v);
 const same = (a, b) => (a == null ? null : a) === (b == null ? null : b);
 function addDaysIso(day, n) {
   const d = new Date(day + "T00:00:00Z");
@@ -1113,8 +1222,17 @@ function addDaysIso(day, n) {
 }
 
 /* throws 403/400 with a human reason; returns nothing when the change is allowed */
-export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
+export function checkRemediation(
+  oldGov,
+  newGov,
+  actor,
+  policy,
+  facts,
+  today,
+  vexList,
+) {
   oldGov = oldGov || {};
+  const vexStatements = Array.isArray(vexList) ? vexList : [];
   newGov = newGov || {};
   const pol = Object.assign({}, POLICY_DEFAULTS, policy || {});
   const sod = pol.sod !== false;
@@ -1124,6 +1242,8 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
   for (const k of keys) {
     const o = oldGov[k] || {};
     const n = newGov[k] || {};
+    /* an entry this save doesn't change is not this user's doing (someone else's pending renewal, BUG-P05-01) */
+    if (canon(o) === canon(n)) continue;
     const fact = facts.get(k);
     const critOrKev =
       !fact ||
@@ -1138,10 +1258,15 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
         !same(o.requestedBy, n.requestedBy) ||
         !same(o.requestedState, n.requestedState))
     ) {
+      /* undo puts back exactly the request that was approved: same kind, reason and end date */
       const undoOwnApproval =
         decided(o.state) &&
         o.approvedBy === me &&
-        same(n.requestedBy, o.requestedBy);
+        same(n.requestedBy, o.requestedBy) &&
+        (n.requestedState || "accepted") === o.state &&
+        same(n.reason, o.reason) &&
+        (o.state !== "accepted" ||
+          same(n.requestedUntil || n.until, o.until));
       if (n.requestedBy !== me && !undoOwnApproval)
         fail(403, "A request has to be made in your own name.", {
           code: "governance",
@@ -1149,8 +1274,37 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
         });
     }
 
+    /* a renewal needs its own reason, not just the old one carried over (N-05; the UI asks, the server insists) */
+    const renewing =
+      (n.pendingRenewal && !o.pendingRenewal) || (n.requestedRenewal && !o.requestedRenewal);
+    if (renewing && (!n.reason || String(n.reason).trim() === String(o.reason || "").trim()))
+      fail(400, "Give a reason for the renewal.", { code: "governance", key: k });
+
+    /* someone else's pending request isn't yours to replace (BUG-P05-02); administrators decide it instead */
+    if (
+      o.state === "requested" &&
+      n.state === "requested" &&
+      o.requestedBy &&
+      o.requestedBy !== me &&
+      !same(o.requestedBy, n.requestedBy) &&
+      !admin
+    )
+      fail(403, "Someone else's request is pending here; an administrator has to decide it first.", {
+        code: "governance",
+        key: k,
+      });
+
     /* revoking, clearing, or deleting an approved exception or false positive requires an administrator */
-    if (decided(o.state) && !decided(n.state) && !admin)
+    /* …except asking to renew an expired exception (it no longer suppresses anything), BUG-P05-08 */
+    const renewExpired =
+      o.state === "accepted" &&
+      o.until &&
+      o.until < today &&
+      n.state === "requested" &&
+      (n.requestedState || "accepted") === "accepted" &&
+      n.requestedBy === me &&
+      !n.approvedBy;
+    if (decided(o.state) && !decided(n.state) && !admin && !renewExpired)
       fail(
         403,
         "Only an administrator can revoke or clear an approved exception or false positive.",
@@ -1178,12 +1332,17 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
         typeof n.vexId === "string" &&
         n.vexId.trim().length > 0 &&
         !n.approvedBy;
+      /* the VEX path needs a stored not_affected/false_positive statement for one of this finding's CVEs */
       const vex =
         isVexCandidate &&
-        (factCves.length === 0 ||
-          factCves.some((c) =>
-            String(n.vexId).toUpperCase().includes(String(c).toUpperCase()),
-          ));
+        vexStatements.some(
+          (v) =>
+            v &&
+            typeof v.cve === "string" &&
+            /not_affected|false_positive/.test(String(v.status || "")) &&
+            v.cve + "|" + (v.product || "") === n.vexId &&
+            factCves.includes(v.cve.toUpperCase()),
+        );
       if (!admin)
         fail(
           403,
@@ -1220,7 +1379,12 @@ export function checkRemediation(oldGov, newGov, actor, policy, facts, today) {
         const max =
           (pol.maxDays || {})[fact && fact.sev] ||
           Math.min(...Object.values(pol.maxDays || { x: 365 }).map(Number));
-        if (!n.until || n.until > addDaysIso(today, max) || n.until < today)
+        if (n.until && n.until < today)
+          fail(400, "That end date has already passed. Pick today or a later date.", {
+            code: "governance",
+            key: k,
+          });
+        if (!n.until || n.until > addDaysIso(today, max))
           fail(
             400,
             "Exceptions for this finding can last at most " +
@@ -1293,9 +1457,10 @@ export function checkEngagement(oldE, newE, actor, policy, lastEditor) {
       fail(400, "An approval has to be recorded in your own name.", {
         code: "governance",
       });
+    const editors = [].concat(lastEditor || []);
     if (
       pol.sod !== false &&
-      (lastEditor === actor.username || strip(o) !== strip(n))
+      (editors.includes(actor.username) || strip(o) !== strip(n))
     )
       fail(
         403,
@@ -1373,10 +1538,7 @@ route(
     const u = {
       id: randomUUID(),
       username,
-      name:
-        String(b.name || "")
-          .trim()
-          .slice(0, 80) || username,
+      name: cleanDisplayName(b.name, username),
       role: ADMIN,
     };
     await tx(async (t) => {
@@ -1424,19 +1586,31 @@ route(
     const u = (
       await q("SELECT * FROM vl_users WHERE username = $1", [username])
     )[0];
-    if (u && u.locked_until && u.locked_until > now())
-      fail(423, "Too many failed attempts. Try again in a few minutes.", {
-        code: "locked",
-      });
+    /* scrypt runs on every path first, so a locked account answers as slowly as any other (B-08) */
     const ok = await verifyPassword(pw, u ? u.pw_hash : DUMMY_HASH);
+    const lockedMsg = "Too many failed attempts. Try again in a few minutes.";
+    if (u && u.locked_until && u.locked_until > now()) {
+      /* attempts against a locked account are part of the story too (BUG-P03-12); the per-IP rate limit bounds them */
+      await appendAudit(SYSTEM_WS, u, "LOGIN_FAILED", "Sign-in attempt while locked: " + u.username);
+      fail(423, lockedMsg, { code: "locked" });
+    }
     const bad = () => fail(401, "Wrong username or password.", { code: "bad" });
     if (!u) {
+      /* unknown names lock like real ones, so 423 doesn't reveal which accounts exist (B-08) */
+      const g = ghostFails.get(username) || { n: 0, until: 0 };
+      if (g.until > Date.now()) fail(423, lockedMsg, { code: "locked" });
+      g.n = g.until && g.until <= Date.now() ? 1 : g.n + 1;
+      g.until = g.n >= LOCK_AFTER ? Date.now() + LOCK_MINUTES * 60000 : 0;
+      if (ghostFails.size > 10000) ghostFails.clear(); /* ponytail: crude cap, the per-IP limit bounds growth anyway */
+      ghostFails.set(username, g);
       await appendAudit(
         SYSTEM_WS,
         { id: null, username: username.slice(0, 64), role: "unknown" },
         "LOGIN_FAILED",
         "Failed sign-in attempt for unknown username: " + username.slice(0, 64),
       );
+      if (g.until)
+        fail(423, "Too many failed attempts. Locked for " + LOCK_MINUTES + " minutes.", { code: "locked" });
       bad();
     }
     if (!ok) {
@@ -1505,6 +1679,7 @@ route(
         mustChange: !!u.must_change,
         hadFails,
         prevLogin: u.last_login,
+        idleMinutes: await idleMinutes(),
       },
       headers: { "Set-Cookie": await createSession(req, u.id) },
     };
@@ -1590,15 +1765,10 @@ route(
     if (!ROLES.includes(b.role)) fail(400, "Pick a role.");
     const issues = passwordIssues(b.password, username);
     if (issues.length) fail(400, "Password needs " + issues.join(", ") + ".");
-    if (b.name != null && /\x00/.test(String(b.name)))
-      fail(400, "Invalid characters in name.");
     const u = {
       id: randomUUID(),
       username,
-      name:
-        String(b.name || "")
-          .trim()
-          .slice(0, 80) || username,
+      name: cleanDisplayName(b.name, username),
       role: b.role,
     };
     try {
@@ -1658,12 +1828,7 @@ route(
         !(await activeAdmins(t, u.id))
       )
         fail(409, "Keep at least one active administrator.");
-      if (b.name !== undefined && /\x00/.test(String(b.name)))
-        fail(400, "Invalid characters in name.");
-      const name =
-        b.name !== undefined
-          ? String(b.name).trim().slice(0, 80) || u.username
-          : u.name;
+      const name = b.name !== undefined ? cleanDisplayName(b.name, u.username) : u.name;
       await t(
         "UPDATE vl_users SET name = $1, role = $2, disabled = $3 WHERE id = $4",
         [name, role, disabled, u.id],
@@ -1794,7 +1959,17 @@ route(
         400,
         "Workspace names are 1–128 letters, numbers, spaces and . @ # - _",
       );
-    const restricted = ctx.body.restricted ? 1 : 0;
+    /* a non-admin's workspace is private to its creator until an administrator adds members */
+    const restricted = ctx.body.restricted || ctx.user.role !== ADMIN ? 1 : 0;
+    /* a deleted workspace's audit chain stays (it includes the name), so the name can't be handed to a new owner */
+    if (
+      (await q("SELECT 1 AS x FROM vl_audit WHERE workspace = $1 LIMIT 1", [name]))
+        .length
+    )
+      fail(
+        409,
+        "That name belonged to a deleted workspace and its audit history is kept. Choose another name.",
+      );
     const ins = await q(
       "INSERT INTO vl_workspaces (name, created_at, created_by, is_restricted) VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO NOTHING RETURNING name",
       [name, now(), ctx.user.username, restricted],
@@ -1825,7 +2000,25 @@ route(
 
 route("DELETE", "/api/workspaces/:ws", { roles: [ADMIN] }, async (req, ctx) => {
   await requireWorkspace(ctx.params.ws, ctx.user);
-  await q("DELETE FROM vl_workspaces WHERE name = $1", [ctx.params.ws]);
+  /* rows without a foreign key to vl_workspaces go too (children first); the audit chain is kept on purpose */
+  await tx(async (t) => {
+    for (const table of [
+      "vl_tickets",
+      "vl_retests",
+      "vl_workflow_executions",
+      "vl_approvals",
+      "vl_agent_runs",
+      "vl_triage_results",
+      "vl_triage_runs",
+      "vl_redacted_findings",
+      "vl_scans",
+      "vl_stores",
+      "vl_evidence",
+      "vl_workspace_members",
+    ])
+      await t(`DELETE FROM ${table} WHERE workspace = $1`, [ctx.params.ws]);
+    await t("DELETE FROM vl_workspaces WHERE name = $1", [ctx.params.ws]);
+  });
   await appendAudit(
     ctx.params.ws,
     ctx.user,
@@ -1908,6 +2101,22 @@ route(
   },
 );
 
+/* a restricted workspace whose last member was removed is open only to administrators; this opens it to everyone
+   signed in again. Refused while it still has members (remove them first), so it can't open one by accident. */
+route(
+  "POST",
+  "/api/workspaces/:ws/open",
+  { roles: [ADMIN], limit: MAX_AUTH_BYTES },
+  async (req, ctx) => {
+    await requireWorkspace(ctx.params.ws, ctx.user);
+    const n = await q("SELECT 1 FROM vl_workspace_members WHERE workspace = $1 LIMIT 1", [ctx.params.ws]);
+    if (n.length) fail(409, "Remove the members first: a workspace with members is open only to them.");
+    await q("UPDATE vl_workspaces SET is_restricted = 0 WHERE name = $1", [ctx.params.ws]);
+    await appendAudit(ctx.params.ws, ctx.user, "WORKSPACE_OPEN", "Opened workspace " + ctx.params.ws + " to everyone signed in", ctx.params.ws);
+    return { body: { ok: true, restricted: false } };
+  },
+);
+
 route(
   "DELETE",
   "/api/workspaces/:ws/members/:id",
@@ -1972,6 +2181,13 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
     const mine =
       b.data && typeof b.data === "object" ? b.data[ctx.user.username] : null;
     const json = JSON.stringify(mine === undefined ? null : mine);
+    /* last write wins, but a version is still required, and an edit made against a row that is gone
+       (the workspace was deleted and recreated) is refused instead of landing in the new one (BUG-P03-08) */
+    const want = parseVersion(b.version);
+    if (want > 0) {
+      const had = await q("SELECT 1 FROM vl_stores WHERE workspace = $1 AND name = $2", [ws, prefsRow(ctx.user)]);
+      if (!had.length) fail(409, "Your view settings for this workspace were reset. Reload to continue.", { current: 0 });
+    }
     const r = await q(
       `INSERT INTO vl_stores (workspace, name, value, version, updated_at, updated_by) VALUES ($1, $2, $3, 1, $4, $5)
        ON CONFLICT (workspace, name) DO UPDATE SET value = $3, version = vl_stores.version + 1, updated_at = $4 RETURNING version`,
@@ -1980,6 +2196,15 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
     return { body: { version: +r[0].version } };
   }
   const want = parseVersion(b.version);
+  /* the logo is embedded in reports: an uploaded image only, never a remote URL (a tracking beacon in the HTML export) */
+  if (
+    name === "engagement" &&
+    b.data &&
+    b.data.logo &&
+    !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(String(b.data.logo))
+  )
+    fail(400, "The client logo has to be an uploaded PNG, JPEG, WebP or GIF image.");
+  let wasApproved = false;
   if (name === "remediation" || name === "engagement") {
     const cur = (
       await q(
@@ -1990,6 +2215,7 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
     /* only validate against the version the client is replacing; a stale version gets the normal 409 below */
     if ((cur ? +cur.version : 0) === want) {
       const old = cur ? JSON.parse(cur.value) : null;
+      wasApproved = name === "engagement" && !!old && old.status === "Approved";
       const pRow = (
         await q(
           "SELECT value FROM vl_stores WHERE workspace = $1 AND name = 'policy'",
@@ -2004,6 +2230,12 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
             [ws],
           )
         )[0];
+        const vRow = (
+          await q(
+            "SELECT value FROM vl_stores WHERE workspace = $1 AND name = 'vex'",
+            [ws],
+          )
+        )[0];
         checkRemediation(
           old,
           b.data,
@@ -2011,15 +2243,21 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
           policy,
           findingFacts(sRow ? JSON.parse(sRow.value) : null),
           now().slice(0, 10),
+          vRow ? JSON.parse(vRow.value) : null,
         );
-      } else
-        checkEngagement(
-          old,
-          b.data,
-          ctx.user,
-          policy,
+      } else {
+        /* whoever last edited the engagement or the report (executive summary…) can't approve it */
+        const rRow = (
+          await q(
+            "SELECT updated_by FROM vl_stores WHERE workspace = $1 AND name = 'report'",
+            [ws],
+          )
+        )[0];
+        checkEngagement(old, b.data, ctx.user, policy, [
           cur ? cur.updated_by : null,
-        );
+          rRow ? rRow.updated_by : null,
+        ]);
+      }
     }
   }
   let oldReport = null;
@@ -2071,6 +2309,14 @@ route("PUT", "/api/stores/:ws/:name", {}, async (req, ctx) => {
       }
     }
   }
+  /* taking an approved report back out of Approved is its own event, not a generic store update (N-07, BUG-P05-05) */
+  if (wasApproved && !(b.data && b.data.status === "Approved"))
+    await appendAudit(
+      ws,
+      ctx.user,
+      "REPORT_WITHDRAWN",
+      "Approved report set back to " + String((b.data && b.data.status) || "Draft").slice(0, 40),
+    );
   if (name !== "prefs") {
     await appendAudit(
       ws,
@@ -2206,24 +2452,11 @@ route("POST", "/api/audit/:ws", { limit: 256 * 1024 }, async (req, ctx) => {
     if (!AUDITOR_ALLOWED_ACTIONS.includes(b.action)) {
       fail(403, "Security Auditors can only log read/export audit events.");
     }
-  } else if (ctx.user.role !== ADMIN) {
-    const RESERVED_SYSTEM_ACTIONS = [
-      "USER_ADD",
-      "USER_UPDATE",
-      "USER_DELETE",
-      "PASSWORD_CHANGE",
-      "WORKSPACE_CREATE",
-      "WORKSPACE_DELETE",
-      "MEMBER_ADD",
-      "MEMBER_REMOVE",
-      "BACKUP_RESTORE",
-      "LOGIN_FAILED",
-      "SETUP",
-    ];
-    if (RESERVED_SYSTEM_ACTIONS.includes(b.action)) {
-      fail(403, "Client audit events cannot forge system actions.");
-    }
   }
+  /* actions the server writes itself (approvals, restores, triage runs, store saves…) can't come from a client,
+     whatever its role: otherwise the trail could show a decision nobody made */
+  if (SERVER_AUDIT_ACTIONS.has(b.action))
+    fail(403, "Client audit events cannot forge system actions.");
   if (
     b.detail != null &&
     (typeof b.detail !== "string" ||
@@ -2329,32 +2562,36 @@ route(
         }
       }
     }
+    /* a backup file is not proof of anyone's approval: every imported decision comes back as a request
+       that an administrator decides again (separation of duties applies as usual) */
+    let demoted = 0;
     if (b.stores.engagement && typeof b.stores.engagement === "object") {
       const eng = b.stores.engagement;
-      if (
-        eng.status === "Approved" &&
-        (!eng.approvedBy || eng.approvedBy === ctx.user.username)
-      ) {
+      if (eng.status === "Approved") {
         eng.status = "In review";
         eng.approvedAt = null;
         eng.approvedBy = null;
+        demoted++;
       }
     }
     if (b.stores.remediation && typeof b.stores.remediation === "object") {
       const rem = b.stores.remediation;
       for (const k of Object.keys(rem)) {
         const item = rem[k];
-        if (
-          item &&
-          typeof item === "object" &&
-          (item.state === "accepted" || item.state === "fp") &&
-          item.by &&
-          item.approvedBy &&
-          item.by === item.approvedBy
-        ) {
+        if (item && typeof item === "object" && item.by === "VEX") {
+          /* VEX suppressions are re-derived from the restored vex store (and re-checked against it) */
+          for (const f of ["state", "by", "vexId", "requestedState", "requestedBy", "approvedBy", "approvedAt"])
+            delete item[f];
+          demoted++;
+        } else if (item && typeof item === "object" && decided(item.state)) {
+          item.requestedState = item.state;
+          item.requestedBy = item.requestedBy || item.by || null;
+          if (item.state === "accepted" && item.until && !item.requestedUntil)
+            item.requestedUntil = item.until;
           item.state = "requested";
           item.approvedBy = null;
           item.approvedAt = null;
+          demoted++;
         }
       }
     }
@@ -2387,10 +2624,14 @@ route(
         names.length +
         " stores, " +
         evKeys.length +
-        " evidence sets)",
+        " evidence sets" +
+        (demoted ? ", " + demoted + " approvals reopened as requests" : "") +
+        ")",
     );
     return {
-      body: { ok: true, stores: names.length, evidence: evKeys.length },
+      body: demoted
+        ? { ok: true, stores: names.length, evidence: evKeys.length, demoted }
+        : { ok: true, stores: names.length, evidence: evKeys.length },
     };
   },
 );
@@ -2427,6 +2668,7 @@ route("POST", "/api/intel/sync", { roles: [ADMIN] }, async (req, ctx) => {
   return { body: { ok: true, message: "Sync started in background" } };
 });
 
+const cveRefreshAt = new Map();
 route("GET", "/api/intel/cve/:cve", {}, async (req, ctx) => {
   const cve = ctx.params.cve;
   if (!/^CVE-\d{4}-\d{4,}$/i.test(cve)) {
@@ -2434,12 +2676,19 @@ route("GET", "/api/intel/cve/:cve", {}, async (req, ctx) => {
   }
   const refresh = ctx.url.searchParams.get("refresh") === "1";
   if (refresh && ctx.user.role === AUDITOR) fail(403, "Your role can't refresh intelligence.");
+  /* each refresh is an NVD call (rate-limited per server key): one per user every 10 s (BUG-P06-16) */
+  if (refresh) {
+    const last = cveRefreshAt.get(ctx.user.id) || 0;
+    if (Date.now() - last < 10000) fail(429, "Refreshed a moment ago. Try again in a few seconds.");
+    cveRefreshAt.set(ctx.user.id, Date.now());
+  }
   const data = await intel.getCveIntel(cve, { refresh });
   if (!data) fail(404, "CVE not found");
   return { body: data };
 });
 
 route("POST", "/api/intel/lookup", {}, async (req, ctx) => {
+  spendBudget(ctx.user, "intel", 60, 60000);
   const cves = Array.isArray(ctx.body?.cves) ? ctx.body.cves : [];
   if (cves.length > 200) {
     fail(400, "Maximum 200 CVEs per lookup request");
@@ -2660,6 +2909,7 @@ route("GET", "/api/findings", {}, async (req, ctx) => {
 /* ---------- module 2: multi-agent AI triage routes ---------- */
 route("POST", "/api/triage/run", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
   requireRole(ctx.user, [ADMIN, LEAD]);
+  spendBudget(ctx.user, "triage", 10, 10 * 60000);
   const ws = String(ctx.body?.workspace || "Default").trim() || "Default";
   if (!isValidName(ws)) fail(400, "Invalid workspace name");
   await requireWorkspace(ws, ctx.user);
@@ -2727,10 +2977,10 @@ route("POST", "/api/triage/run", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
     fail(400, "Provide scanId or a non-empty findings array");
   }
 
-  const threshold = Math.min(
-    100,
-    Math.max(0, Number(ctx.body?.threshold ?? 40)),
-  );
+  /* a non-number would make every "score < threshold" false and switch the cost gate off (BUG-P06-07) */
+  const rawThreshold = Number(ctx.body?.threshold ?? 40);
+  if (!Number.isFinite(rawThreshold)) fail(400, "threshold must be a number from 0 to 100");
+  const threshold = Math.min(100, Math.max(0, rawThreshold));
   const maxRetries = Math.min(
     2,
     Math.max(0, Number(ctx.body?.maxRetries ?? 2)),
@@ -2929,7 +3179,11 @@ route("GET", "/api/triage/:runId", {}, async (req, ctx) => {
     await q("SELECT * FROM vl_triage_runs WHERE id = $1", [runId])
   )[0];
   if (!run) fail(404, "Triage run not found");
-  await requireWorkspace(run.workspace, ctx.user);
+  /* a run in a workspace you can't open answers like a missing one, so run ids don't leak (existence oracle) */
+  await requireWorkspace(run.workspace, ctx.user).catch((e) => {
+    if (e && e.status === 403) fail(404, "Triage run not found");
+    throw e;
+  });
 
   const results = await q(
     "SELECT * FROM vl_triage_results WHERE run_id = $1 ORDER BY risk_score DESC",
@@ -2964,9 +3218,18 @@ route(
   { roles: [ADMIN, LEAD] },
   async (req, ctx) => {
     requireRole(ctx.user, [ADMIN, LEAD]);
+    spendBudget(ctx.user, "triage", 10, 10 * 60000);
     const dataset = ctx.body?.dataset;
     if (!Array.isArray(dataset) || !dataset.length || dataset.length > 100) {
       fail(400, "dataset must be an array of 1 to 100 labeled findings");
+    }
+    /* an unknown name would come back as an all-zero row for an evaluation that never ran (BUG-P06-08) */
+    if (ctx.body?.strategies !== undefined) {
+      const bad = !Array.isArray(ctx.body.strategies) || !ctx.body.strategies.length
+        ? ["(not a list)"]
+        : ctx.body.strategies.filter((x) => !PROMPT_STRATEGIES.includes(x));
+      if (bad.length)
+        fail(400, "Unknown prompt strategy: " + bad.map(String).join(", ").slice(0, 200) + ". Use: " + PROMPT_STRATEGIES.join(", "));
     }
     const strategies = Array.isArray(ctx.body?.strategies)
       ? ctx.body.strategies
@@ -2991,10 +3254,16 @@ const ASSISTANT_IPV4_GLOBAL_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?\b/g;
 const ASSISTANT_EMAIL_GLOBAL_RE =
   /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g;
 
+/* hostnames with a TLD (api.prod-corp.com, db01.acme.local): masked like IPs; the browser masks known hosts,
+   this catches the ones typed by hand (BUG-P06-05) */
+const ASSISTANT_FQDN_RE =
+  /\b(?=[a-z0-9-]*[a-z])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|local|corp|internal|lan|intranet|home|co|in|uk|de|fr|au|ca|gov|edu|biz|info|cloud|dev|app|tech|site)\b/gi;
 function scrubAssistantContent(text) {
-  return String(text ?? "")
-    .replace(ASSISTANT_IPV4_GLOBAL_RE, "IP-x")
-    .replace(ASSISTANT_EMAIL_GLOBAL_RE, "EMAIL-x");
+  return scrubPii(
+    String(text ?? "")
+      .replace(ASSISTANT_IPV4_GLOBAL_RE, "IP-x")
+      .replace(ASSISTANT_EMAIL_GLOBAL_RE, "EMAIL-x"),
+  ).replace(ASSISTANT_FQDN_RE, "HOST-x");
 }
 
 route("GET", "/api/assistant/status", {}, async (req, ctx) => {
@@ -3004,6 +3273,7 @@ route("GET", "/api/assistant/status", {}, async (req, ctx) => {
 });
 
 route("POST", "/api/assistant/ask", {}, async (req, ctx) => {
+  spendBudget(ctx.user, "assistant", 30, 60000);
   const messages = ctx.body?.messages;
   if (!Array.isArray(messages) || messages.length === 0) {
     fail(400, "messages must be a non-empty array");
@@ -3095,14 +3365,6 @@ route("POST", "/api/assistant/ask", {}, async (req, ctx) => {
 });
 
 /* ---------- module 3: approval workflow automation (n8n) ---------- */
-function escHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 async function recordWorkflowExecution({
   workspace,
   workflowName,
@@ -3157,10 +3419,12 @@ async function applyApprovalDecision({
   let retest = null;
 
   await tx(async (t) => {
-    await t(
-      "UPDATE vl_approvals SET status = $1, decision_reason = $2, rejection_disposition = $3, decided_by = $4, decided_at = $5 WHERE id = $6",
+    /* only one decision wins: a parallel click (approve + reject, or the same link twice) finds no pending row */
+    const won = await t(
+      "UPDATE vl_approvals SET status = $1, decision_reason = $2, rejection_disposition = $3, decided_by = $4, decided_at = $5 WHERE id = $6 AND status IN ('pending', 'escalated') RETURNING id",
       [decision, reason, cleanDisposition, decidedBy, decidedAt, approval.id],
     );
+    if (!won.length) fail(409, "Approval already decided");
     if (decision === "approved") {
       const built = buildTicketPayload({
         approval,
@@ -3195,7 +3459,7 @@ async function applyApprovalDecision({
 
       const retestId = randomBytes(12).toString("hex");
       const dueAt = new Date(
-        Date.now() + Math.max(1, Number(retestDays) || 7) * 86400000,
+        Date.now() + Math.min(365, Math.max(1, Number(retestDays) || 7)) * 86400000,
       ).toISOString();
       let cveIds = "[]";
       const rfRow = (
@@ -3303,10 +3567,10 @@ async function requireSessionOrWebhook(req, roles = [ADMIN, LEAD]) {
   const sec = req.headers["x-vaptlens-webhook-secret"];
   if (sig || sec) {
     const ts = req.headers["x-vaptlens-timestamp"];
-    const ok =
-      (sig && verifyWebhookSignature(ctxRaw(req), String(sig), ts ? String(ts) : undefined)) ||
-      (sec && verifyWebhookSecretHeader(String(sec)));
+    const sigOk = sig && verifyWebhookSignature(ctxRaw(req), String(sig), ts ? String(ts) : undefined);
+    const ok = sigOk || (sec && verifyWebhookSecretHeader(String(sec)));
     if (!ok) fail(401, "Invalid webhook signature");
+    if (sigOk && isReplayedSignature(sig)) fail(409, "This signed request was already received (replay).");
     return { mode: "webhook", user: null };
   }
   const s = await requireSession(req);
@@ -3315,8 +3579,118 @@ async function requireSessionOrWebhook(req, roles = [ADMIN, LEAD]) {
   return { mode: "session", user: s.user };
 }
 
+/* the shared webhook secret proves the request came from n8n, not who decided: the decision can only be recorded as the
+   approval's own approver (or second approver), never a name the caller makes up */
+function webhookDecider(claimed, approval) {
+  const allowed = [approval.approver_email, approval.secondary_approver_email].filter(Boolean);
+  if (claimed === undefined || claimed === null || claimed === "") return approval.approver_email;
+  const c = String(claimed).trim().toLowerCase();
+  const hit = allowed.find((a) => String(a).toLowerCase() === c);
+  if (!hit) fail(400, "decidedBy must be this approval's approver.");
+  return hit;
+}
+
 function ctxRaw(req) {
   return req._rawBody !== undefined ? req._rawBody : "";
+}
+
+/* Sends the approval mail through n8n with these signed links and records the attempt. */
+async function mailApproval(req, ap, appTok, rejTok) {
+  /* links in the mail: only a plain http/https scheme and an allowed host, never whatever a header says */
+  const fwdProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  const proto = TRUST_PROXY && /^https?$/.test(fwdProto) ? fwdProto : "http";
+  const fwdHost = String(req.headers["x-forwarded-host"] || "").split(",")[0].trim();
+  const hostHdr =
+    (TRUST_PROXY && fwdHost && /^[\w.\-:\[\]]+$/.test(fwdHost) && hostAllowed({ headers: { host: fwdHost } })
+      ? fwdHost
+      : req.headers.host) || "localhost:8080";
+  const baseUrl = `${proto}://${hostHdr}`;
+  const webhookPayload = {
+    approvalId: ap.id,
+    workspace: ap.workspace,
+    findingId: ap.finding_id,
+    title: ap.title,
+    severity: String(ap.severity || "").toUpperCase(),
+    riskScore: ap.risk_score,
+    ssvcDecision: ap.ssvc_decision,
+    asset: ap.asset_ref,
+    assetRef: ap.asset_ref,
+    aiReasoning: ap.ai_reasoning,
+    managerEmail: ap.approver_email,
+    secondaryApproverEmail: ap.secondary_approver_email,
+    approveUrl: `${baseUrl}/approve.html?token=${encodeURIComponent(appTok.token)}`,
+    rejectUrl: `${baseUrl}/approve.html?token=${encodeURIComponent(rejTok.token)}`,
+    expiresAt: appTok.expiresAt,
+  };
+  const dispatch = await dispatchToN8n({
+    workflowName: "critical_approval",
+    webhookUrl: process.env.N8N_WEBHOOK_URL,
+    payload: webhookPayload,
+  });
+  await recordWorkflowExecution({
+    workspace: ap.workspace,
+    workflowName: "critical_approval",
+    approvalId: ap.id,
+    executionId: dispatch.executionId,
+    direction: "outbound",
+    status: dispatch.status,
+    payload: { ...webhookPayload, approveUrl: "[signed]", rejectUrl: "[signed]" },
+    response: dispatch.response,
+  });
+  return dispatch;
+}
+
+/* The mail didn't go out (n8n or SMTP down): send it again with fresh links; the old links stop working (BUG-P07-06). */
+route("POST", "/api/approvals/:id/resend", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
+  requireRole(ctx.user, [ADMIN, LEAD]);
+  const ap = (await q("SELECT * FROM vl_approvals WHERE id = $1", [ctx.params.id]))[0];
+  if (!ap) fail(404, "Approval request not found");
+  await requireWorkspace(ap.workspace, ctx.user);
+  /* an expired request (its links ran out) can be sent again: that reopens it */
+  if (ap.status !== "pending" && ap.status !== "escalated" && ap.status !== "expired")
+    fail(409, "This request was already decided or cancelled; there is nothing to resend.");
+  const ttlMs = 72 * 3600 * 1000;
+  const appTok = mintDecisionToken({ approvalId: ap.id, decision: "approved", ttlMs });
+  const rejTok = mintDecisionToken({ approvalId: ap.id, decision: "rejected", ttlMs });
+  const upd = await q(
+    "UPDATE vl_approvals SET approve_token_hash = $1, reject_token_hash = $2, token_expires_at = $3, status = CASE WHEN status = 'expired' THEN 'pending' ELSE status END WHERE id = $4 AND status IN ('pending','escalated','expired') RETURNING id",
+    [appTok.tokenHash, rejTok.tokenHash, appTok.expiresAt, ap.id],
+  );
+  if (!upd.length) fail(409, "This request was decided meanwhile; there is nothing to resend.");
+  const dispatch = await mailApproval(req, ap, appTok, rejTok);
+  await appendAudit(ap.workspace, ctx.user, "APPROVAL_REQUESTED", ap.id, {
+    resend: true,
+    approverEmail: ap.approver_email,
+    dispatchStatus: dispatch.status,
+  });
+  return { body: { ok: true, approvalId: ap.id, dispatchStatus: dispatch.status, expiresAt: appTok.expiresAt } };
+});
+
+/* withdraw a request nobody has decided yet: an Administrator, or the Lead who asked. Its links stop working. */
+route("POST", "/api/approvals/:id/cancel", { roles: [ADMIN, LEAD], limit: MAX_AUTH_BYTES }, async (req, ctx) => {
+  requireRole(ctx.user, [ADMIN, LEAD]);
+  const ap = (await q("SELECT * FROM vl_approvals WHERE id = $1", [ctx.params.id]))[0];
+  if (!ap) fail(404, "Approval request not found");
+  await requireWorkspace(ap.workspace, ctx.user);
+  if (ctx.user.role !== ADMIN && ap.requested_by !== ctx.user.username)
+    fail(403, "Only the person who asked, or an administrator, can cancel this request.");
+  const reason = String(ctx.body?.reason || "").trim().slice(0, 1000) || null;
+  const upd = await q(
+    "UPDATE vl_approvals SET status = 'cancelled', approve_token_hash = '', reject_token_hash = '', decision_reason = $1, decided_by = $2, decided_at = $3 WHERE id = $4 AND status IN ('pending','escalated','expired') RETURNING id",
+    [reason, ctx.user.username, now(), ap.id],
+  );
+  if (!upd.length) fail(409, "This request was already decided or cancelled.");
+  await appendAudit(ap.workspace, ctx.user, "APPROVAL_CANCELLED", "Cancelled approval request: " + ap.title + (reason ? " (" + reason + ")" : ""), ap.id);
+  return { body: { ok: true, approvalId: ap.id, status: "cancelled" } };
+});
+
+/* requests whose decision links ran out are "expired", not left looking pending (they can be sent again) */
+async function expireApprovals(ws) {
+  const gone = await q(
+    "UPDATE vl_approvals SET status = 'expired' WHERE workspace = $1 AND status IN ('pending','escalated') AND token_expires_at IS NOT NULL AND token_expires_at < $2 RETURNING id, title",
+    [ws, now()],
+  );
+  for (const g of gone) await appendAudit(ws, null, "APPROVAL_EXPIRED", "Approval links expired: " + g.title, g.id);
 }
 
 route("POST", "/api/approvals/request", { roles: [ADMIN, LEAD] }, async (req, ctx) => {
@@ -3326,23 +3700,36 @@ route("POST", "/api/approvals/request", { roles: [ADMIN, LEAD] }, async (req, ct
   await requireWorkspace(ws, ctx.user);
 
   const findingId = String(ctx.body?.findingId || randomBytes(8).toString("hex")).trim();
-  const title = String(ctx.body?.title || "").trim().slice(0, 500);
+  /* title and reasoning go out by mail (n8n, SMTP): no raw IPs, emails or secrets in them */
+  const title = scrubPii(String(ctx.body?.title || "").trim().slice(0, 500));
   if (!title) fail(400, "title is required");
+  /* the address n8n will accept: one mailbox, no CR/LF header tricks, a dotted domain (BUG-P07-14) */
+  const EMAIL_OK = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
   const approverEmail = String(ctx.body?.approverEmail || "").trim().slice(0, 200);
-  if (!approverEmail || !approverEmail.includes("@")) {
-    fail(400, "Valid approverEmail is required");
-  }
+  if (!EMAIL_OK.test(approverEmail)) fail(400, "Valid approverEmail is required");
   const secondaryEmail = ctx.body?.secondaryApproverEmail
     ? String(ctx.body.secondaryApproverEmail).trim().slice(0, 200)
     : null;
+  if (secondaryEmail && !EMAIL_OK.test(secondaryEmail))
+    fail(400, "The secondary approver's email isn't valid.");
+  if (secondaryEmail && secondaryEmail.toLowerCase() === approverEmail.toLowerCase())
+    fail(400, "The secondary approver has to be a different person.");
   const severity = String(ctx.body?.severity || "critical").toLowerCase().slice(0, 24);
   const riskScore = Math.min(100, Math.max(0, Number(ctx.body?.riskScore ?? 85) || 0));
   const ssvcDecision = String(ctx.body?.ssvcDecision || "Act").slice(0, 24);
   const assetRef = String(ctx.body?.assetRef || "HOST-?").trim().slice(0, 120);
-  if (RAW_IPV4_RE.test(assetRef) || RAW_EMAIL_RE.test(assetRef)) {
+  /* it goes out by mail: a pseudonym (HOST-1A2B), never a real address or host name (BUG-P07-15) */
+  if (
+    RAW_IPV4_RE.test(assetRef) ||
+    RAW_EMAIL_RE.test(assetRef) ||
+    assetRef.split(/[\s,;|]+/).some((t) => isIP(t.replace(/^\[|\](:\d+)?$/g, "")) === 6) ||
+    /(?:^|[^A-Za-z0-9-])(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,63}(?![A-Za-z0-9-])/.test(assetRef)
+  ) {
     fail(400, "Unredacted assetRef is not allowed");
   }
-  const aiReasoning = String(ctx.body?.aiReasoning || "High contextual risk requiring manager approval.").slice(0, 4000);
+  const aiReasoning = scrubPii(
+    String(ctx.body?.aiReasoning || "High contextual risk requiring manager approval.").slice(0, 4000),
+  );
   const triageRunId = ctx.body?.triageRunId ? String(ctx.body.triageRunId).trim() : null;
   const ttlHours = Math.min(168, Math.max(1, Number(ctx.body?.ttlHours ?? 72) || 72));
 
@@ -3383,46 +3770,19 @@ route("POST", "/api/approvals/request", { roles: [ADMIN, LEAD] }, async (req, ct
     ],
   );
 
-  const proto = TRUST_PROXY && req.headers["x-forwarded-proto"] ? req.headers["x-forwarded-proto"] : "http";
-  const hostHdr = (TRUST_PROXY && req.headers["x-forwarded-host"]) || req.headers.host || "localhost:8080";
-  const baseUrl = `${proto}://${hostHdr}`;
-  const approveUrl = `${baseUrl}/api/approvals/decide?token=${encodeURIComponent(appTok.token)}`;
-  const rejectUrl = `${baseUrl}/api/approvals/decide?token=${encodeURIComponent(rejTok.token)}`;
-
-  const webhookPayload = {
-    approvalId,
+  const dispatch = await mailApproval(req, {
+    id: approvalId,
     workspace: ws,
-    findingId,
+    finding_id: findingId,
     title,
-    severity: severity.toUpperCase(),
-    riskScore,
-    ssvcDecision,
-    asset: assetRef,
-    assetRef,
-    aiReasoning,
-    managerEmail: approverEmail,
-    secondaryApproverEmail: secondaryEmail,
-    approveUrl,
-    rejectUrl,
-    expiresAt: appTok.expiresAt,
-  };
-
-  const dispatch = await dispatchToN8n({
-    workflowName: "critical_approval",
-    webhookUrl: process.env.N8N_WEBHOOK_URL,
-    payload: webhookPayload,
-  });
-
-  await recordWorkflowExecution({
-    workspace: ws,
-    workflowName: "critical_approval",
-    approvalId,
-    executionId: dispatch.executionId,
-    direction: "outbound",
-    status: dispatch.status,
-    payload: { ...webhookPayload, approveUrl: "[signed]", rejectUrl: "[signed]" },
-    response: dispatch.response,
-  });
+    severity,
+    risk_score: riskScore,
+    ssvc_decision: ssvcDecision,
+    asset_ref: assetRef,
+    ai_reasoning: aiReasoning,
+    approver_email: approverEmail,
+    secondary_approver_email: secondaryEmail,
+  }, appTok, rejTok);
 
   await appendAudit(ws, ctx.user, "APPROVAL_REQUESTED", approvalId, {
     findingId,
@@ -3438,68 +3798,81 @@ route("POST", "/api/approvals/request", { roles: [ADMIN, LEAD] }, async (req, ct
       approvalId,
       status: "pending",
       expiresAt: appTok.expiresAt,
-      approveUrl,
-      rejectUrl,
+      /* the signed links go only to the approver's mailbox, never back to the requester */
       dispatchStatus: dispatch.status,
       executionId: dispatch.executionId,
     },
   };
 });
 
-route("GET", "/api/approvals/decide", { auth: false }, async (req, ctx) => {
-  const sp = ctx.url.searchParams;
-  const token = String(sp.get("token") || "").trim();
-  const reason = sp.get("reason") ? String(sp.get("reason")).slice(0, 1000) : null;
-  const disposition = sp.get("disposition") ? String(sp.get("disposition")).trim() : null;
-  const retestDays = sp.get("retestDays") ? Number(sp.get("retestDays")) : 7;
-
-  const verified = verifyDecisionToken(token);
-  if (!verified.ok) {
+/* A signed link only identifies the request. GET never decides (mail scanners and prefetchers follow links):
+   it sends a browser to the confirm page (/approve.html, works from any mail client) or, as JSON, describes
+   the request. The decision is a same-origin JSON POST from that page. */
+async function approvalForToken(token) {
+  const verified = verifyDecisionToken(String(token || "").trim());
+  if (!verified.ok)
     fail(verified.reason === "expired" ? 410 : 400, `Approval link is ${verified.reason}`);
-  }
-
   const approval = (
     await q("SELECT * FROM vl_approvals WHERE id = $1", [verified.approvalId])
   )[0];
   if (!approval) fail(404, "Approval request not found");
-
   const expectedHash =
     verified.decision === "approved"
       ? approval.approve_token_hash
       : approval.reject_token_hash;
-  if (verified.tokenHash !== expectedHash) {
-    fail(400, "Invalid token for decision");
-  }
+  if (verified.tokenHash !== expectedHash) fail(400, "Invalid token for decision");
+  return { approval, decision: verified.decision };
+}
 
+route("GET", "/api/approvals/decide", { auth: false }, async (req, ctx) => {
+  const sp = ctx.url.searchParams;
+  const token = String(sp.get("token") || "").trim();
+  const accept = req.headers.accept || "";
+  if (accept.includes("text/html") && !accept.includes("application/json") && sp.get("format") !== "json")
+    return {
+      status: 303,
+      body: {},
+      headers: { Location: "/approve.html?token=" + encodeURIComponent(token) },
+    };
+  const { approval, decision } = await approvalForToken(token);
+  return {
+    body: {
+      approvalId: approval.id,
+      decision,
+      status: approval.status,
+      title: approval.title,
+      severity: approval.severity,
+      riskScore: approval.risk_score,
+      assetRef: approval.asset_ref,
+      requestedBy: approval.requested_by,
+      expiresAt: approval.token_expires_at,
+    },
+  };
+});
+
+route("POST", "/api/approvals/decide", { auth: false, limit: MAX_AUTH_BYTES }, async (req, ctx) => {
+  const b = ctx.body || {};
+  const { approval, decision } = await approvalForToken(b.token);
+  const retestDays = b.retestDays != null ? Number(b.retestDays) : 7;
+  if (!Number.isFinite(retestDays) || retestDays < 1 || retestDays > 365)
+    fail(400, "retestDays is a number of days from 1 to 365.");
   const result = await applyApprovalDecision({
     approval,
-    decision: verified.decision,
-    reason,
-    disposition,
+    decision,
+    reason: b.reason ? String(b.reason).slice(0, 1000) : null,
+    disposition: b.disposition ? String(b.disposition).trim() : null,
     decidedBy: approval.approver_email,
     retestDays,
   });
-
   await recordWorkflowExecution({
     workspace: approval.workspace,
     workflowName: "critical_approval",
     approvalId: approval.id,
     direction: "inbound",
     status: "completed",
-    payload: { via: "signed_link", decision: verified.decision, disposition: result.disposition },
+    payload: { via: "signed_link", decision, disposition: result.disposition },
     response: { ticket: result.ticket, retest: result.retest },
   });
-
-  const wantsHtml =
-    (req.headers.accept || "").includes("text/html") &&
-    !(req.headers.accept || "").includes("application/json") &&
-    sp.get("format") !== "json";
-  if (wantsHtml) {
-    return {
-      status: 200,
-      html: `<!doctype html><html><body style="font-family:system-ui,sans-serif;max-width:600px;margin:40px auto;padding:24px;border:1px solid #ddd;border-radius:8px"><h2>VAPTLens Approval Recorded</h2><p><strong>Finding:</strong> ${escHtml(approval.title)}</p><p><strong>Decision:</strong> ${escHtml(result.status.toUpperCase())}${result.disposition ? " (" + escHtml(result.disposition) + ")" : ""}</p>${result.ticket ? `<p><strong>Ticket Created:</strong> ${escHtml(result.ticket.external_ref)}</p>` : ""}${result.retest ? `<p><strong>Retest Scheduled:</strong> ${escHtml(result.retest.due_at)}</p>` : ""}<p style="color:#666;font-size:13px">Recorded in the VAPTLens cryptographic audit trail.</p></body></html>`,
-    };
-  }
   return { status: 200, body: result };
 });
 
@@ -3507,12 +3880,12 @@ route("POST", "/api/approvals/webhook", { auth: false }, async (req, ctx) => {
   const sig = req.headers["x-vaptlens-signature"];
   const sec = req.headers["x-vaptlens-webhook-secret"];
   const ts = req.headers["x-vaptlens-timestamp"];
-  const authOk =
-    (sig && verifyWebhookSignature(ctxRaw(req), String(sig), ts ? String(ts) : undefined)) ||
-    (sec && verifyWebhookSecretHeader(String(sec)));
+  const sigOk = sig && verifyWebhookSignature(ctxRaw(req), String(sig), ts ? String(ts) : undefined);
+  const authOk = sigOk || (sec && verifyWebhookSecretHeader(String(sec)));
   if (!authOk) {
     fail(401, "Invalid or missing X-VAPTLens-Signature");
   }
+  if (sigOk && isReplayedSignature(sig)) fail(409, "This signed request was already received (replay).");
 
   const approvalId = String(ctx.body?.approvalId || "").trim();
   const failedEvent = ctx.body?.event;
@@ -3524,16 +3897,22 @@ route("POST", "/api/approvals/webhook", { auth: false }, async (req, ctx) => {
     if (!approval) fail(404, "Approval request not found");
     const reminder = failedEvent === "reminder_email_sent";
     const at = now();
-    if (reminder)
-      await q(
-        "UPDATE vl_approvals SET reminder_sent_at = $1 WHERE id = $2 AND reminder_sent_at IS NULL AND status IN ('pending', 'escalated')",
-        [at, approval.id],
-      );
-    else
-      await q(
-        "UPDATE vl_approvals SET status = 'escalated', escalated_at = $1, escalation_count = escalation_count + 1 WHERE id = $2 AND status = 'pending'",
-        [at, approval.id],
-      );
+    const changed = reminder
+      ? await q(
+          "UPDATE vl_approvals SET reminder_sent_at = $1 WHERE id = $2 AND reminder_sent_at IS NULL AND status IN ('pending', 'escalated') RETURNING id",
+          [at, approval.id],
+        )
+      : await q(
+          "UPDATE vl_approvals SET status = 'escalated', escalated_at = $1, escalation_count = escalation_count + 1 WHERE id = $2 AND status = 'pending' RETURNING id",
+          [at, approval.id],
+        );
+    /* nothing changed (already decided, already reminded or escalated): no trail entry for a step that didn't happen (BUG-P07-13) */
+    if (!changed.length) {
+      const cur = (await q("SELECT status FROM vl_approvals WHERE id = $1", [approval.id]))[0];
+      if (cur && cur.status !== "pending" && cur.status !== "escalated")
+        fail(409, "This request was already decided.");
+      return { status: 200, body: { ok: true, approvalId: approval.id, event: failedEvent, changed: false } };
+    }
     const action = reminder ? "send_reminder" : "escalate_secondary";
     await recordWorkflowExecution({
       workspace: approval.workspace,
@@ -3612,7 +3991,7 @@ route("POST", "/api/approvals/webhook", { auth: false }, async (req, ctx) => {
     decision,
     reason: ctx.body?.reason ? String(ctx.body.reason).slice(0, 1000) : null,
     disposition: ctx.body?.disposition ? String(ctx.body.disposition) : null,
-    decidedBy: String(ctx.body?.decidedBy || approval.approver_email).slice(0, 200),
+    decidedBy: webhookDecider(ctx.body?.decidedBy, approval),
     retestDays: ctx.body?.retestDays || 7,
   });
 
@@ -3740,6 +4119,25 @@ route("POST", "/api/retests/check", { auth: false }, async (req, ctx) => {
     correlated = await reconcileRetestsForScan(ws, scanId, parsed, auth.user);
   }
 
+  // The retest-scheduler workflow mails each of `dueFindings` to its analystEmail: give it that shape and a
+  // recipient (RETEST_NOTIFY_EMAIL, else the approver who asked for the retest), or no mail is ever sent (BUG-P07-07).
+  const notify = String(process.env.RETEST_NOTIFY_EMAIL || "").trim();
+  const dueFindings = [];
+  for (const rt of dueRows) {
+    const ap = (await q("SELECT approver_email, severity FROM vl_approvals WHERE id = $1", [rt.approval_id]))[0];
+    dueFindings.push({
+      retestId: rt.id,
+      findingId: rt.finding_id,
+      title: rt.title,
+      severity: ap?.severity || null,
+      status: rt.status,
+      dueDate: rt.due_at,
+      asset: rt.asset_ref,
+      workspace: rt.workspace,
+      analystEmail: notify || ap?.approver_email || null,
+    });
+  }
+
   return {
     status: 200,
     body: {
@@ -3747,6 +4145,7 @@ route("POST", "/api/retests/check", { auth: false }, async (req, ctx) => {
       workspace: allWs ? null : ws,
       dueCount: dueRows.length,
       dueRetests: dueRows,
+      dueFindings,
       correlated,
     },
   };
@@ -3757,6 +4156,7 @@ route("GET", "/api/approvals", {}, async (req, ctx) => {
   const ws = String(sp.get("workspace") || "Default").trim() || "Default";
   if (!isValidName(ws)) fail(400, "Invalid workspace name");
   await requireWorkspace(ws, ctx.user);
+  await expireApprovals(ws);
 
   const approvals = await q(
     "SELECT id, workspace, finding_id, triage_run_id, title, severity, risk_score, ssvc_decision, asset_ref, ai_reasoning, approver_email, secondary_approver_email, requested_by, status, decision_reason, rejection_disposition, decided_by, decided_at, token_expires_at, reminder_sent_at, escalated_at, escalation_count, created_at FROM vl_approvals WHERE workspace = $1 ORDER BY created_at DESC LIMIT 100",
@@ -3801,7 +4201,11 @@ export async function handler(req, res) {
       return send(res, 421, {
         error: "Unknown host. Add it to ALLOWED_HOSTS on the server.",
       });
-    if (crossSiteBlocked(req))
+    /* the one exception: opening a mailed approval link (a GET that only redirects or describes, never decides) */
+    if (
+      crossSiteBlocked(req) &&
+      !(req.method === "GET" && /^\/api\/approvals\/decide(\?|$)/.test(req.url || ""))
+    )
       return send(res, 403, { error: "Cross-site requests are not allowed" });
     /* writes must be JSON: a plain HTML form or text/plain beacon can't reach a mutating route */
     if (
@@ -3900,6 +4304,17 @@ export async function handler(req, res) {
           ? { "Set-Cookie": sessionCookie(req, "", 0) }
           : undefined,
       );
+    } else if (e instanceof RangeError && /call stack/i.test(e.message)) {
+      /* a value nested thousands deep (JSON.stringify / walkers recurse): the request is bad, not the server (BUG-P08-02);
+         logged, so a real recursion bug in the server still shows up */
+      log({ level: "warn", msg: "stack overflow answered 400", route: req.method + " " + String(req.url || "").split("?")[0] });
+      send(res, 400, { error: "That data is nested too deeply to store." });
+    } else if (pool && e && /timeout exceeded when trying to connect/i.test(String(e.message))) {
+      /* every pooled connection is busy: say so and let the client retry, and log the pool's state (BUG-P01-01) */
+      log({ level: "error", msg: "postgres pool exhausted", route: ctx.route, total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount });
+      if (!res.headersSent)
+        send(res, 503, { error: "The server is busy. Try again in a moment.", code: "busy" }, { "Retry-After": "2" });
+      else res.end();
     } else {
       log({
         level: "error",
@@ -3979,6 +4394,9 @@ if (isMain) {
         log({ level: "error", msg: "handler crashed", err: String(e) }),
       );
     });
+    server.on("error", (e) =>
+      startupFail("can't listen on " + HOST + ":" + PORT + " (" + (e.code || e.message) + ")."),
+    );
     server.listen(PORT, HOST, () =>
       log({
         msg: "listening",
