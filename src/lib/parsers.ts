@@ -1359,8 +1359,25 @@ export function flatten(o, pre?, acc?) {
 
 /* --- dispatcher: returns { format, tool, rows } or { format:'csv-unknown', headers, data } --- */
 export function parseScanText(name, text) {
-  var r = parseScanTextRaw(name, text);
+  var r;
+  try {
+    r = parseScanTextRaw(name, text);
+  } catch (e) {
+    /* a known format with fields of the wrong type (or nested absurdly deep) gets a plain message, not a raw
+       TypeError / RangeError (BUG-P04-02, BUG-P04-19, B-10) */
+    if (e instanceof RangeError && /call stack/i.test(e.message))
+      throw new Error("this file is nested too deeply to read (thousands of levels), so it isn't a normal scan export");
+    if (e instanceof TypeError || e instanceof RangeError)
+      throw new Error(
+        "this file looks like a supported format, but some fields are missing or of the wrong type, so it can't be read",
+      );
+    throw e;
+  }
   if (r.rows) {
+    r.rows.forEach(function (x) {
+      if (x && x.name != null && typeof x.name !== "string")
+        x.name = JSON.stringify(x.name).slice(0, 300);
+    });
     var hosts = r.rows
       .map(function (x) {
         return x.host;
@@ -1399,8 +1416,16 @@ export function parseScanTextRaw(name, text) {
   }
   var t = text.replace(/^﻿/, "").trim(),
     low = name.toLowerCase();
+  /* an image or archive renamed to .nessus/.csv: say so instead of showing its bytes as CSV columns (B-11) */
+  var head = t.slice(0, 4096),
+    junk = (head.match(/[\u0000-\u0008\u000E-\u001F\uFFFD]/g) || []).length;
+  if (head.length && junk / head.length > 0.02)
+    throw new Error("this isn't a scan export: it looks like binary data (an image, archive or other non-text file)");
   if (t[0] === "<") {
-    if (/<!ENTITY/i.test(t) || /<!DOCTYPE[^>]+(SYSTEM|PUBLIC)/i.test(t)) {
+    /* markup inside CDATA and comments is text (scanner output quoting an XXE probe), not a declaration (BUG-P00-01) */
+    /* one left-to-right pass, as an XML parser reads it: a comment can't hide a declaration behind a CDATA opener */
+    var markup = t.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, "");
+    if (/<!ENTITY/i.test(markup) || /<!DOCTYPE[^>]+(SYSTEM|PUBLIC)/i.test(markup)) {
       throw new Error(
         "XML entity declarations (DTD entities) and external DTDs are forbidden",
       );
@@ -1509,22 +1534,29 @@ export function parseScanTextRaw(name, text) {
     try {
       j = JSON.parse(t);
     } catch (e) {
-      var lines = t.split(/\r?\n/).filter(Boolean),
+      /* JSON Lines: one object per line. Only object lines count, so a truncated pretty-printed file is
+         "malformed" (not "unrecognised", BUG-P04-01), and lines that don't parse are reported (B-12) */
+      var lines = t.split(/\r?\n/).filter(function (l) {
+          return l.trim();
+        }),
         objs = [];
       lines.forEach(function (l) {
         try {
-          objs.push(JSON.parse(l));
+          var o = JSON.parse(l);
+          if (o && typeof o === "object" && !Array.isArray(o)) objs.push(o);
         } catch (e2) {}
       });
-      if (objs.length && objs[0] && (objs[0]["template-id"] || objs[0].info))
+      if (!objs.length || objs.length < lines.length / 2) {
+        throw new Error("the JSON is malformed (cut short or not valid JSON)");
+      }
+      var skipped = lines.length - objs.length;
+      var skipNote = skipped ? " · " + skipped + " unreadable line" + (skipped > 1 ? "s" : "") + " skipped" : "";
+      if (objs[0]["template-id"] || objs[0].info)
         return {
-          format: "Nuclei JSON",
+          format: "Nuclei JSON" + skipNote,
           tool: "Nuclei",
           rows: objs.map(parseNucleiObj),
         };
-      if (!objs.length) {
-        throw new Error("the JSON is malformed");
-      }
       j = objs;
     }
     if (j && j.bomFormat === "CycloneDX")
@@ -1553,7 +1585,10 @@ export function parseScanTextRaw(name, text) {
       return {
         format: "SARIF",
         tool:
-          (j.runs[0] && j.runs[0].tool && j.runs[0].tool.driver.name) ||
+          (j.runs[0] &&
+            j.runs[0].tool &&
+            j.runs[0].tool.driver &&
+            j.runs[0].tool.driver.name) ||
           "SARIF",
         rows: parseSarif(j),
       };
@@ -1674,7 +1709,8 @@ export function parseScanTextRaw(name, text) {
 
 export function rowsFromTable(headers, data, map, tool, scale?) {
   if (!scale && /nessus|tenable/i.test(tool || "")) scale = "0-4";
-  return data
+  var unknownSev = 0;
+  var out: any = data
     .map(function (r) {
       function gv(k) {
         var col = map[k];
@@ -1701,7 +1737,7 @@ export function rowsFromTable(headers, data, map, tool, scale?) {
         sev:
           scale === "0-4" && /^[0-4]$/.test(gv("severity"))
             ? ["info", "low", "medium", "high", "critical"][+gv("severity")]
-            : normSev(gv("severity"), cvss),
+            : sevOrCount(gv("severity"), cvss),
         cvss: cvss,
         vector: vector,
         cwe: cwesIn(gv("cwe")),
@@ -1715,4 +1751,13 @@ export function rowsFromTable(headers, data, map, tool, scale?) {
       });
     })
     .filter(Boolean);
+  /* severity words we don't know are kept as medium, and counted so the upload card can say so (BUG-P04-03) */
+  function sevOrCount(raw, cvss) {
+    var v = normSev(raw, cvss, "?");
+    if (v !== "?") return v;
+    unknownSev++;
+    return "medium";
+  }
+  out.unknownSev = unknownSev;
+  return out;
 }

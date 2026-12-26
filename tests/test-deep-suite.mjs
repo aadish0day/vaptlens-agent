@@ -761,7 +761,7 @@ await check("FIXTURE-CDX-01: synthetic-cyclonedx.json parses 4 active vulnerabil
 await check("FIXTURE-NUCLEI-01: synthetic-nuclei.jsonl skips corrupted proxy line & extracts ports 21 and 445", async () => {
   const txt = readFileSync("test-data/synthetic-nuclei.jsonl", "utf8");
   const parsed = core.parseScanTextRaw("synthetic-nuclei.jsonl", txt);
-  assert.equal(parsed.format, "Nuclei JSON");
+  assert.equal(parsed.format, "Nuclei JSON · 1 unreadable line skipped"); // B-12: the skipped line is reported
   assert.equal(parsed.rows.length, 2);
   assert.equal(parsed.rows[0].host, "192.168.29.253");
   assert.equal(String(parsed.rows[0].port), "21");
@@ -1202,7 +1202,7 @@ await check("UI-SSR-02: DataDrawer.tsx renders Threat intel tab cleanly for Admi
       log: () => {},
     };
     const adminHtml = ssr.renderToStaticMarkup(ssr.React.createElement(ssr.DataDrawer, baseProps));
-    assert.ok(adminHtml.includes("Sync All Feeds"));
+    assert.ok(adminHtml.includes("Sync all feeds"));
     assert.ok(adminHtml.includes("CISA Known Exploited Vulnerabilities (KEV)"));
     assert.ok(adminHtml.includes("FIRST EPSS Scores"));
     assert.ok(adminHtml.includes("Exploit-DB Mapping"));
@@ -1214,7 +1214,7 @@ await check("UI-SSR-02: DataDrawer.tsx renders Threat intel tab cleanly for Admi
     const roHtml = ssr.renderToStaticMarkup(
       ssr.React.createElement(ssr.DataDrawer, { ...baseProps, isAdmin: false, readOnly: true }),
     );
-    assert.ok(roHtml.includes("Sync All Feeds"));
+    assert.ok(roHtml.includes("Sync all feeds"));
     assert.ok(roHtml.includes("disabled"));
   } finally {
     if (prevLS === undefined) delete globalThis.localStorage;

@@ -317,6 +317,10 @@ export function subnetOf(host) {
     }
   }
 
+  /* SBOM component name@version (app-1@1.0.0) is a package, not user@host; user@10.0.0.5 still strips (BUG-P00-08) */
+  var atVer = /^[^@\s]+@v?(\d+(?:\.\d+)*)(?:[-+][\w.-]+)?$/.exec(low);
+  if (atVer && !/^\d+\.\d+\.\d+\.\d+$/.test(atVer[1])) return "Containers / Packages";
+
   /* Strip optional userinfo or :port / :tag */
   var bare = low.replace(/^[^@]+@/, "");
   var colonIdx = bare.indexOf(":");
@@ -687,6 +691,7 @@ export var TOKENS = {
   scanDate: ["date", "time"],
 };
 
+var GENERIC_COLS = ["title", "severity", "solution", "host", "url", "risk", "cve", "cwe", "port", "path", "confidence", "description", "name", "target", "uri"];
 export function detectTool(headers) {
   var H = headers.map(function (x) {
       return String(x || "")
@@ -695,10 +700,16 @@ export function detectTool(headers) {
     }),
     best = null;
   PRESETS.forEach(function (p) {
-    var m = p.sig.filter(function (s) {
-      return H.indexOf(s.toLowerCase()) >= 0;
+    var hit = p.sig.filter(function (s) {
+        return H.indexOf(s.toLowerCase()) >= 0;
+      }),
+      m = hit.length;
+    /* words every scanner CSV has (Title, Severity, Host…) can't name the tool alone: at least one match has to
+       be the tool's own column (QID, Plugin ID, NVT…), or any CSV is "Qualys VM" (BUG-P04-05) */
+    var own = hit.filter(function (s) {
+      return GENERIC_COLS.indexOf(s.toLowerCase()) < 0;
     }).length;
-    if (m >= 2 && (!best || m > best.matched))
+    if (m >= 2 && own && (!best || m > best.matched))
       best = {
         preset: p,
         matched: m,
@@ -786,7 +797,7 @@ export function guessMapping(headers) {
   return map;
 }
 
-export function normSev(raw, cvss?) {
+export function normSev(raw, cvss?, unknownAs?) {
   var s = String(raw == null ? "" : raw)
     .trim()
     .toLowerCase();
@@ -795,7 +806,10 @@ export function normSev(raw, cvss?) {
   if (/^(high|important|serious|error|major|p2\b|s2\b)/.test(s)) return "high";
   if (/^(med|moderate|warn|p3\b|s3\b)/.test(s)) return "medium";
   if (/^(low|minor|note|p4\b|s4\b)/.test(s)) return "low";
-  if (/^(info|none|log|negligible|trivial|p5\b|s5\b)/.test(s) || s === "0")
+  /* "negligible"/"trivial" (Grype, Trivy, distro trackers) with a real CVSS is the lowest real severity, not info,
+     so it still gets an SLA; without a score it is info */
+  if (/^(negligible|trivial)/.test(s)) return parseFloat(cvss) > 0 ? "low" : "info";
+  if (/^(info|none|log|p5\b|s5\b)/.test(s) || s === "0")
     return "info";
 
   var c = parseFloat(cvss);
@@ -821,5 +835,5 @@ export function normSev(raw, cvss?) {
   if (c >= 4) return "medium";
   if (c > 0) return "low";
   /* a severity word we don't know and no score: don't bury it as info — medium keeps it in the queue */
-  return s ? "medium" : "info";
+  return s ? unknownAs || "medium" : "info";
 }

@@ -204,8 +204,9 @@ export function matchDim(f, key, val, ctx) {
 export function computeMeasure(rows, m) {
   if (!rows.length) return 0;
   if (m === "avgCvss") {
+    /* a finding with no scanner score is stored as 0: it has no score, so it isn't averaged in as one (BUG-P04-10) */
     var withCvss = rows.filter(function (r) {
-      return r.cvss != null;
+      return r.cvss > 0;
     });
     if (!withCvss.length) return 0;
     return (
@@ -309,13 +310,16 @@ export function aggregate(rows, cfg, ctx) {
     Object.keys(sub).forEach(function (k) {
       subVals[k] = computeMeasure(sub[k], cfg.measure);
     });
-    var keys = orderLabels(
+    var allKeys = orderLabels(
       Object.keys(sub),
       cfg.colorBy,
       ctx,
       subVals,
       "desc",
-    ).slice(0, 6);
+    );
+    /* at most 6 series: the top 5 and an "Other" for the rest, never a silent cut (BUG-P04-11) */
+    var keys = allKeys.length > 6 ? allKeys.slice(0, 5) : allKeys,
+      rest = allKeys.length > 6 ? allKeys.slice(5) : [];
     out.series = keys.map(function (k) {
       return {
         label: k,
@@ -330,6 +334,20 @@ export function aggregate(rows, cfg, ctx) {
         }),
       };
     });
+    if (rest.length)
+      out.series.push({
+        label: "Other (" + rest.length + ")",
+        values: labels.map(function (l) {
+          return computeMeasure(
+            (g[l] || []).filter(function (r) {
+              return rest.some(function (k) {
+                return matchDim(r, cfg.colorBy, k, ctx);
+              });
+            }),
+            cfg.measure,
+          );
+        }),
+      });
   }
   return out;
 }

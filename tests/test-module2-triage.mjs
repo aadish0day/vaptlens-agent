@@ -960,8 +960,8 @@ await check("UI-PRIORITY-01: Priority.tsx imports cleanly and renders Multi-Agen
   assert.ok(typeof html === "string" && html.length > 0, "Priority SSR HTML must be non-empty");
   assert.ok(html.includes("Prioritization Matrix"), "Expected Prioritization Matrix heading");
   assert.ok(html.includes("Multi-Agent AI Triage"), "Expected Multi-Agent AI Triage panel title");
-  assert.ok(html.includes("Run Multi-Agent Triage"), "Expected Run Multi-Agent Triage button");
-  assert.ok(html.includes("Prompt Strategy Eval"), "Expected Prompt Strategy Eval button");
+  assert.ok(html.includes("Run multi-agent triage"), "Expected Run multi-agent triage button");
+  assert.ok(html.includes("Evaluate prompt strategies"), "Expected Evaluate prompt strategies button");
   assert.ok(html.includes("Exposure") && html.includes("Sensitivity"), "Expected context controls");
 });
 

@@ -113,6 +113,8 @@ delete process.env.POSTGRES_URL;
 delete process.env.POSTGRES_HOST;
 process.env.VL_QUIET = "1";
 process.env.VL_TEST = "1";
+/* no live calls to FIRST/NVD/CISA from the test suite (C-REL-02); a test that needs a feed passes a data: URL */
+process.env.VL_OFFLINE = process.env.VL_OFFLINE ?? "1";
 
 const { handler, q } = await import("../server/server.mjs");
 const srv = createServer(handler);

@@ -465,7 +465,8 @@ export function sevFromScore(x) {
 export function isPrivate(host) {
   host = String(host || "").replace(/^\[|\]$/g, "");
   if (/:/.test(host) && !/\./.test(host))
-    return /^(fc|fd|fe8|fe9|fea|feb)|^::1$/i.test(host);
+    /* 2001:db8::/32 is the documentation range: never routed on the internet, so not "internet-facing" */
+    return /^(fc|fd|fe8|fe9|fea|feb)|^::1$|^2001:0?db8(:|$)/i.test(host);
   return (
     /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.)/.test(
       host,
@@ -868,26 +869,27 @@ export function enrich(f) {
    key keeps its governance, and the merged finding lists both tools. Web findings keep their path-based keys, and two
    checks from the SAME scanner stay separate. */
 export function crossSourceAliases(rows) {
+  /* matched per CVE, not per exact CVE list: scanners list different extra CVEs for the same check (one tool's
+     vsftpd backdoor carries CVE-2011-2523 only, another adds CVE-2011-0762), and an exact-list match left the
+     same backdoor as several findings (B-06) */
   var first = {},
     alias = {};
   rows.forEach(function (x) {
     if (!x.cves || !x.cves.length || familyOf(x.tool) === "web") return;
     var k = x.key || fingerprint(x),
       src = sourceOf(x.tool),
-      corr =
-        String(x.host || "").toLowerCase() +
-        "|" +
-        (x.port || "") +
-        "|" +
-        x.cves
-          .map(function (c) {
-            return String(c).toUpperCase();
-          })
-          .sort()
-          .join(",");
-    var g = first[corr];
-    if (!g) first[corr] = { key: k, src: src };
-    else if (g.key !== k && g.src !== src && !alias[k]) alias[k] = g.key;
+      where = String(x.host || "").toLowerCase() + "|" + (x.port || "") + "|";
+    var target = null;
+    x.cves.forEach(function (c) {
+      var g = first[where + String(c).toUpperCase()];
+      if (!target && g && g.src !== src) target = alias[g.key] || g.key;
+    });
+    if (target && target !== k && !alias[k]) alias[k] = target;
+    var own = alias[k] || k;
+    x.cves.forEach(function (c) {
+      var ck = where + String(c).toUpperCase();
+      if (!first[ck]) first[ck] = { key: own, src: src };
+    });
   });
   return alias;
 }
@@ -1021,10 +1023,39 @@ export function runEngine(raw, batches, env?) {
       hist = [],
       cycles = [],
       cur = null,
-      lastB = null;
+      lastB = null,
+      byTool = {};
     order.forEach(function (b) {
       var occ = (byBatch[b.id] || {})[k];
       if (occ) {
+        /* across batches, like inside one: each scanner's latest rating in this open cycle counts and the worst
+           wins (Nessus Critical then Nmap High stays Critical); a re-scan by the same tool replaces its own (BUG-P04-16) */
+        if (!st || st === "fixed") byTool = {};
+        var mine = occ.tools.map(String);
+        mine.forEach(function (t) {
+          byTool[t] = occ;
+        });
+        var others = Object.keys(byTool).filter(function (t) {
+          return mine.indexOf(t) < 0;
+        });
+        if (others.length) {
+          occ = Object.assign({}, occ, {
+            tools: occ.tools.concat(
+              others.map(function (t) {
+                return byTool[t].tools[byTool[t].tools.map(String).indexOf(t)];
+              }),
+            ),
+          });
+          others.forEach(function (t) {
+            var o = byTool[t];
+            if (SEV.indexOf(o.sev) < SEV.indexOf(occ.sev)) occ.sev = o.sev;
+            if ((o.cvss || 0) > (occ.cvss || 0)) {
+              occ.cvss = o.cvss;
+              if (o.vector) occ.vector = o.vector;
+            }
+            occ.cves = uniqA((occ.cves || []).concat(o.cves || []));
+          });
+        }
         proto = occ;
         var lc;
         if (!st) {
@@ -1454,7 +1485,8 @@ export function parseEpssCsv(text) {
     n = 0,
     ci = 0,
     ei = 1,
-    pi = 2;
+    pi = 2,
+    bad = 0;
   for (var i = 0; i < lines.length; i++) {
     var l = lines[i];
     if (!l) continue;
@@ -1471,17 +1503,27 @@ export function parseEpssCsv(text) {
     }
     var c = l.split(",");
     if (!/^CVE-/i.test(c[ci])) continue;
-    out[c[ci].toUpperCase()] = [parseFloat(c[ei]), parseFloat(c[pi])];
+    /* both are probabilities: anything outside 0..1 or not a number is a bad row, not a score (BUG-P04-07) */
+    var es = Number(c[ei]),
+      ps = Number(c[pi]);
+    if (!(c[ei] !== "" && es >= 0 && es <= 1 && c[pi] !== "" && ps >= 0 && ps <= 1)) {
+      bad++;
+      continue;
+    }
+    out[c[ci].toUpperCase()] = [es, ps];
     n++;
   }
   if (!n)
     throw new Error(
-      "no cve,epss,percentile rows found — is this the FIRST EPSS CSV?",
+      bad
+        ? "every EPSS row had a score or percentile outside 0–1, so nothing was loaded"
+        : "no cve,epss,percentile rows found — is this the FIRST EPSS CSV?",
     );
   var sd = /score_date:([0-9-]{10})/.exec(meta);
   return {
     epss: out,
     epssCount: n,
+    epssSkipped: bad,
     epssDate: sd ? sd[1] : "",
     epssModel: (/model_version:([^,]+)/.exec(meta) || [])[1] || "",
   };
@@ -1976,7 +2018,9 @@ SELF_TESTS.push(
         hostOf("fe80::1") === "fe80::1" &&
         hostOf("https://[fe80::1]:8443/x") === "fe80::1" &&
         hostOf("https://app.example.com/login") === "app.example.com" &&
-        isPrivate("[fe80::1]") === true
+        isPrivate("[fe80::1]") === true &&
+        isPrivate("2001:db8::1") === true &&
+        isPrivate("2001:4860::8888") === false
       );
     },
   ],

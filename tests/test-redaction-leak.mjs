@@ -16,6 +16,7 @@ import { build } from "esbuild";
 
 import { clearAdapterCache } from "../server/agents/providers/adapter.mjs";
 import { triageFinding } from "../server/agents/orchestrator.mjs";
+import { scrubPii } from "../server/agents/providers/adapter.mjs";
 
 const RAW_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|fe80::1/;
 
@@ -146,9 +147,60 @@ await check("client redactFindings pseudonymises key/id (host|port|plugin)", asy
     assertClean("id", r.findings[0].id);
     assert.match(r.findings[0].key, /^IP-[0-9A-F]{4}\|8009\|10028$/);
     assert.match(r.findings[1].key, /^HOST-[0-9A-F]{4}\|443\|1$/);
+    // BUG-P06-04 / -04b / -04c: secrets, the client's other names and the subnet never leave unmasked
+    const s = redactFindings([
+      {
+        host: "app.client-corp.com",
+        subnet: "10.9.8.0/24",
+        name: "Default credentials",
+        desc:
+          "password: Hunter2Pass api_key=abcd1234efgh AKIAIOSFODNN7EXAMPLE Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlc2ln " +
+          "Cookie: sid=abc -----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY----- see vpn.client-corp.com",
+      },
+    ]).findings[0];
+    for (const leak of ["Hunter2Pass", "abcd1234efgh", "AKIAIOSFODNN7EXAMPLE", "eyJhbGci", "sid=abc", "MIIE", "vpn.client-corp.com"])
+      assert.ok(!s.desc.includes(leak), leak + " leaked: " + s.desc);
+    assertClean("subnet", s.subnet);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+await check("server scrub: secrets go, versions and package names stay (BUG-P06-04, BUG-P06-02)", () => {
+  const out = scrubPii(
+    "password: hunter22 api_key=\"abcd1234efgh\" AKIAIOSFODNN7EXAMPLE Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlc2ln " +
+      "Cookie: sid=abc; x=y\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\n" +
+      "postgres://app:s3cr3t@db/x ghp_abcdefghijklmnopqrstuvwxyz0123 Zm9vYmFyQmF6UXV4MTIzNDU2Nzg5MGFiY2RlZkdISUpLTE1OT1A 10.1.2.3",
+  );
+  for (const leak of ["hunter22", "abcd1234efgh", "AKIAIOSFODNN7EXAMPLE", "eyJhbGci", "sid=abc", "MIIE", "s3cr3t", "ghp_", "Zm9vYmFy", "10.1.2.3"])
+    assert.ok(!out.includes(leak), leak + " leaked: " + out);
+  const keep =
+    "OpenJDK 1.8.0.292 on /usr/lib/x86_64-linux-gnu/libssl.so.1.1, Net::SSLeay, CVE-2021-44228, Apache Tomcat 9.0.41, author: Jane";
+  assert.equal(scrubPii(keep), keep);
+});
+
+await check("N-29: redacting 5,000 distinct hosts is linear (was 35 s, froze the upload tab)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vl-n29-"));
+  const outFile = join(dir, "redaction.cjs");
+  await build({ entryPoints: ["src/lib/redaction.ts"], bundle: true, format: "cjs", platform: "node", outfile: outFile, logLevel: "error", tsconfig: "tsconfig.json" });
+  const { redactFindings } = createRequire(import.meta.url)(outFile);
+  rmSync(dir, { recursive: true, force: true });
+  const rows = [];
+  for (let i = 0; i < 5000; i++)
+    rows.push({ host: "10." + (i >> 16) + "." + ((i >> 8) & 255) + "." + (i & 255), port: i, name: "Finding " + i, desc: "seen on web" + i + ".corp.local", sev: "high" });
+  const t = Date.now();
+  const out = redactFindings(rows).findings;
+  assert.ok(Date.now() - t < 5000, "took " + (Date.now() - t) + " ms");
+  assert.ok(!/10\.0\.\d+\.\d+|corp\.local/.test(JSON.stringify(out)), "a host leaked");
+  /* BUG-P06-22: past the 65,536 four-digit pseudonyms it still finishes (was > 10 min), each host unique */
+  const big = [];
+  for (let i = 0; i < 70000; i++)
+    big.push({ host: "10." + (i >> 16) + "." + ((i >> 8) & 255) + "." + (i & 255), port: 1, name: "F", sev: "low" });
+  const t2 = Date.now();
+  const outBig = redactFindings(big).findings;
+  assert.ok(Date.now() - t2 < 20000, "70k hosts took " + (Date.now() - t2) + " ms");
+  assert.equal(new Set(outBig.map((f) => f.host)).size, 70000, "every host got its own pseudonym");
+  assert.ok(outBig.every((f) => /^IP-[0-9A-F]{4}([0-9A-F]{2})?$/.test(f.host)), "pseudonym format");
 });
 
 if (failed) {

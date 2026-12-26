@@ -21,13 +21,15 @@ export var ROLE_HELP = {
 export function passwordIssues(pw, username) {
   var out = [];
   if (pw.length < 12) out.push("at least 12 characters");
-  if (!/[a-z]/.test(pw) || !/[A-Z]/.test(pw)) out.push("upper and lower case");
-  if (!/\d/.test(pw) && !/[^A-Za-z0-9]/.test(pw))
+  if (pw.length > 256) out.push("at most 256 characters"); /* the server's limit (BUG-P03-03) */
+  if (!(/\p{Ll}/u.test(pw) && /\p{Lu}/u.test(pw)) && !/\p{Lo}/u.test(pw))
+    out.push("upper and lower case"); /* any script (B-19) */
+  if (!/\p{N}/u.test(pw) && !/[^\p{L}\p{N}]/u.test(pw))
     out.push("a number or symbol");
   if (username && pw.toLowerCase().indexOf(String(username).toLowerCase()) >= 0)
-    out.push("not containing the username");
+    out.push("to leave out the username");
   if (/^(password|passw0rd|letmein|qwerty|12345)/i.test(pw))
-    out.push("not a common password");
+    out.push("to be less common (it starts like a well-known password)");
   return out;
 }
 
@@ -35,9 +37,9 @@ export function passwordScore(pw) {
   var s = 0;
   if (pw.length >= 12) s++;
   if (pw.length >= 16) s++;
-  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) s++;
-  if (/\d/.test(pw)) s++;
-  if (/[^A-Za-z0-9]/.test(pw)) s++;
+  if ((/\p{Ll}/u.test(pw) && /\p{Lu}/u.test(pw)) || /\p{Lo}/u.test(pw)) s++;
+  if (/\p{N}/u.test(pw)) s++;
+  if (/[^\p{L}\p{N}]/u.test(pw)) s++;
   return Math.min(4, s);
 }
 
@@ -82,13 +84,25 @@ export var AUTH = {
       body: { username: username, password: password },
     }).then(function (r) {
       AUTH.user = r.user;
+      /* the server's limit, not the 15-minute default, from the first minute (BUG-P03-09) */
+      if (r.idleMinutes) AUTH.idleMinutes = r.idleMinutes;
       return r;
     });
   },
+  /* resolves true once the server session is gone (401 = it already was), false if the server couldn't be told */
   logout: function () {
-    AUTH.user = null;
-    return api("/api/auth/logout", { method: "POST", body: {} }).catch(
-      function () {},
+    return api("/api/auth/logout", { method: "POST", body: {} }).then(
+      function () {
+        AUTH.user = null;
+        return true;
+      },
+      function (e) {
+        if (e && e.status === 401) {
+          AUTH.user = null;
+          return true;
+        }
+        return false;
+      },
     );
   },
   changePassword: function (current: string, next: string) {
