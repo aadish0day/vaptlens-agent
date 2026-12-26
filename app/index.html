@@ -27,7 +27,34 @@
     <title>VAPTLens Agent</title>
   </head>
   <body>
-    <div id="root"></div>
+    <noscript
+      ><p
+        style="
+          font:
+            16px/1.5 system-ui,
+            sans-serif;
+          padding: 24px;
+        "
+      >
+        VAPTLens needs JavaScript (and cookies, to keep you signed in). Turn
+        them on for this site and reload.
+      </p></noscript
+    >
+    <!-- shown until the app's scripts arrive (slow networks), then replaced by React (BUG-P11-07) -->
+    <div id="root">
+      <p
+        role="status"
+        style="
+          font:
+            15px/1.5 system-ui,
+            sans-serif;
+          padding: 24px;
+          opacity: 0.7;
+        "
+      >
+        Loading VAPTLens…
+      </p>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

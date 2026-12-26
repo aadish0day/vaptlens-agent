@@ -1,4 +1,5 @@
-import { canonHost, reEsc } from "@/lib/engine";
+import { canonHost, crossSourceAliases, fingerprint, reEsc } from "@/lib/engine";
+import { scrubSecrets } from "../../server/agents/providers/secrets.mjs";
 
 export interface RedactorOptions {
   salt?: string;
@@ -39,9 +40,11 @@ export interface DeduplicationResult<T> {
 
 type Category = "HOST" | "IP" | "USER" | "EMAIL";
 
-const PSEUDO_RE = /^(?:HOST|IP|USER|EMAIL)-[0-9A-F]{4}$/;
+const PSEUDO_RE = /^(?:HOST|IP|USER|EMAIL)-[0-9A-F]{4}(?:[0-9A-F]{2})?$/;
 
 const TEXT_FIELDS = [
+  "key", // engine fingerprint host|port|plugin: the server uses it as the finding id in LLM prompts
+  "id",
   "name",
   "title",
   "desc",
@@ -54,6 +57,7 @@ const TEXT_FIELDS = [
   "path",
   "location",
   "owner",
+  "subnet",
 ] as const;
 
 const WIN_PATH_PREFIXES = new Set([
@@ -194,41 +198,47 @@ export function createRedactor(options?: RedactorOptions): Redactor {
 
   // Lookup table of known host/IP/alias/short-name tokens -> pseudonym
   const hostTokens: Record<string, string> = {};
+  /* registrable domains of the hosts seen (app.client.com → client.com): other names under them are the client's too.
+     ponytail: last two labels, so a host under co.uk-style suffixes masks the whole suffix; use a PSL if that matters */
+  const ownDomains: Record<string, true> = {};
+  const oddKeys: string[] = [];
+  let oddRe: RegExp | null = null;
+  function setToken(k: string, pseudo: string) {
+    if (hostTokens[k] === undefined && !/^[A-Za-z0-9._-]+$/.test(k)) {
+      oddKeys.push(k);
+      oddRe = null;
+    }
+    hostTokens[k] = pseudo;
+  }
 
+  /* 4 hex digits (HOST-1A2B) while that space has room; after a few collisions a name gets 6 digits (16.7M per
+     category), so a 70k-host import doesn't probe a nearly full 65,536 table for every value (BUG-P06-22, N-29) */
   function getOrCreatePseudonym(category: Category, normalizedValue: string): string {
     const existing = categoryMaps[category][normalizedValue];
     if (existing) return existing;
 
-    let probe = 0;
     let candidate = "";
-    while (probe < 65536) {
+    const free = (next: string) => reverseMap[next] === undefined || reverseMap[next] === normalizedValue;
+    for (let probe = 0; probe < 72 && !candidate; probe++) {
       const seed =
         probe === 0
           ? `${salt}:${category}:${normalizedValue}`
           : `${salt}:${category}:${normalizedValue}#${probe}`;
       const hash = fnv1a32(seed);
-      const hex = (((hash >>> 16) ^ hash) & 0xffff)
-        .toString(16)
-        .toUpperCase()
-        .padStart(4, "0");
+      const hex =
+        probe < 8
+          ? (((hash >>> 16) ^ hash) & 0xffff).toString(16).toUpperCase().padStart(4, "0")
+          : (hash & 0xffffff).toString(16).toUpperCase().padStart(6, "0");
       const next = `${category}-${hex}`;
-      if (reverseMap[next] === undefined || reverseMap[next] === normalizedValue) {
-        candidate = next;
-        break;
-      }
-      probe++;
+      if (free(next)) candidate = next;
     }
 
     if (!candidate) {
-      // Fallback linear probe in 16-bit space if all hash probes collided
-      const base = fnv1a32(`${salt}:${category}:${normalizedValue}`) & 0xffff;
-      for (let i = 0; i < 65536; i++) {
-        const hex = ((base + i) & 0xffff).toString(16).toUpperCase().padStart(4, "0");
-        const next = `${category}-${hex}`;
-        if (reverseMap[next] === undefined) {
-          candidate = next;
-          break;
-        }
+      // all hash probes collided (practically never): walk the 6-digit space
+      const base = fnv1a32(`${salt}:${category}:${normalizedValue}`) & 0xffffff;
+      for (let i = 0; i < 0x1000000 && !candidate; i++) {
+        const next = `${category}-${((base + i) & 0xffffff).toString(16).toUpperCase().padStart(6, "0")}`;
+        if (reverseMap[next] === undefined) candidate = next;
       }
     }
 
@@ -254,13 +264,14 @@ export function createRedactor(options?: RedactorOptions): Redactor {
     const category: Category = isIp ? "IP" : "HOST";
     const pseudo = getOrCreatePseudonym(category, canonAddr);
 
-    hostTokens[canonAddr] = pseudo;
+    setToken(canonAddr, pseudo);
     const rawLower = addr.toLowerCase();
     if (rawLower && rawLower !== canonAddr) {
-      hostTokens[rawLower] = pseudo;
+      setToken(rawLower, pseudo);
     }
 
     if (!isIp && canonAddr.includes(".")) {
+      ownDomains[canonAddr.split(".").slice(-2).join(".")] = true;
       const shortName = canonAddr.split(".")[0];
       if (
         shortName.length > 3 &&
@@ -268,7 +279,7 @@ export function createRedactor(options?: RedactorOptions): Redactor {
         /^[a-z0-9-]+$/i.test(shortName)
       ) {
         if (!hostTokens[shortName]) {
-          hostTokens[shortName] = pseudo;
+          setToken(shortName, pseudo);
         }
       }
     }
@@ -278,7 +289,8 @@ export function createRedactor(options?: RedactorOptions): Redactor {
 
   function redactText(text: string): string {
     if (!text || typeof text !== "string") return text;
-    let out = text;
+    // 0) Secrets (passwords, keys, tokens, cookies, private keys): never pseudonymised, just removed
+    let out: string = scrubSecrets(text);
 
     // a) Emails
     out = out.replace(
@@ -337,16 +349,23 @@ export function createRedactor(options?: RedactorOptions): Redactor {
       }
     );
 
-    // e) Known registered hosts/aliases/short-names (longest-first, whole-token boundary)
-    const keys = Object.keys(hostTokens);
-    if (keys.length > 0) {
-      keys.sort((a, b) => b.length - a.length);
-      const pattern = keys.map((k) => reEsc(k)).join("|");
-      const hostRe = new RegExp(
-        `(?<![A-Za-z0-9._-])(?:${pattern})(?![A-Za-z0-9._-])`,
-        "gi"
-      );
-      out = out.replace(hostRe, (match) => {
+    // e) Known registered hosts/aliases/short-names, whole tokens only. A match can't be preceded or followed by
+    //    [A-Za-z0-9._-], so for names made of those characters it is a whole run of them: one lookup per run.
+    //    (It used to rebuild one regex of every known name per call: O(n²), 35 s for 5,000 CSV rows, N-29.)
+    out = out.replace(/[A-Za-z0-9._-]+/g, (match) => {
+      if (PSEUDO_RE.test(match)) return match;
+      return hostTokens[match.toLowerCase()] || match;
+    });
+    // names with other characters (IPv6 "fe80::1"): few, so a regex of just those, rebuilt only when one is added
+    if (oddKeys.length > 0) {
+      if (!oddRe) {
+        const odd = oddKeys.slice().sort((a, b) => b.length - a.length);
+        oddRe = new RegExp(
+          `(?<![A-Za-z0-9._-])(?:${odd.map((k) => reEsc(k)).join("|")})(?![A-Za-z0-9._-])`,
+          "gi"
+        );
+      }
+      out = out.replace(oddRe as RegExp, (match) => {
         if (PSEUDO_RE.test(match)) return match;
         return hostTokens[match.toLowerCase()] || match;
       });
@@ -360,6 +379,21 @@ export function createRedactor(options?: RedactorOptions): Redactor {
         return registerHost(match);
       }
     );
+
+    // f2) Other names under the client's own domains (www.client.com when the host is app.client.com)
+    const doms = Object.keys(ownDomains);
+    if (doms.length > 0) {
+      out = out.replace(
+        /(?<![A-Za-z0-9._@-])(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])/g,
+        (match) => {
+          if (PSEUDO_RE.test(match)) return match;
+          const low = match.toLowerCase();
+          return doms.some((d) => low === d || low.endsWith("." + d))
+            ? registerHost(match)
+            : match;
+        }
+      );
+    }
 
     // g) Remaining IPv4 addresses (including CIDR /24, preserving :port)
     out = out.replace(
@@ -514,7 +548,7 @@ export function redactFindings<T extends Record<string, any>>(
  */
 export function unmaskText(text: string, reverseMap: Record<string, string>): string {
   if (!text || typeof text !== "string" || !reverseMap) return text;
-  return text.replace(/\b(?:HOST|IP|USER|EMAIL)-[0-9A-F]{4}\b/g, (match) => {
+  return text.replace(/\b(?:HOST|IP|USER|EMAIL)-[0-9A-F]{4}(?:[0-9A-F]{2})?\b/g, (match) => {
     return reverseMap[match] !== undefined ? reverseMap[match] : match;
   });
 }
@@ -530,15 +564,14 @@ export function deduplicateFindings<T extends Record<string, any>>(
   const unique: T[] = [];
   const duplicates: T[] = [];
 
+  /* the engine's key and its cross-scanner merge, so the upload preview's "unique" matches the count after import (BUG-P00-03) */
+  const keyed = findings.map((f) =>
+    aliases || !f.key ? { ...f, host: canonHost(f.host, aliases), key: fingerprint({ ...f, host: canonHost(f.host, aliases) }) } : f,
+  );
+  const merged = crossSourceAliases(keyed);
   for (let i = 0; i < findings.length; i++) {
     const f = findings[i];
-    const cvePart =
-      Array.isArray(f.cves) && f.cves.length
-        ? f.cves.slice().sort().join(",")
-        : String(f.name || f.title || "")
-            .toLowerCase()
-            .trim();
-    const key = `${canonHost(f.host, aliases)}|${f.port || ""}|${cvePart}`;
+    const key = merged[keyed[i].key] || keyed[i].key;
 
     if (seen[key]) {
       duplicates.push(f);

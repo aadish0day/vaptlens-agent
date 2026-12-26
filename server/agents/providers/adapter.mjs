@@ -5,17 +5,25 @@
  * node:crypto with zero external npm dependencies.
  */
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
+import { SECRET_PATTERNS } from "./secrets.mjs";
+
+/* any of the documented offline switches keeps AI and webhook traffic on the local network (same rule as intel.mjs) */
+const offlineMode = () =>
+  ["VL_OFFLINE", "OFFLINE", "AIRGAPPED"].some((k) => process.env[k] === "1");
 
 export const DEFAULT_MODELS = {
   claude: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5",
-  gemini: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+  gemini: process.env.GEMINI_MODEL || "gemini-4-hydrogen",
   openai: process.env.OPENAI_MODEL || "gpt-4o-mini",
+  groq: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
+  openrouter: process.env.OPENROUTER_MODEL || "z-ai/glm-5.3:free",
   ollama: process.env.OLLAMA_MODEL || "llama3.2",
   local: "deterministic-fallback-v1",
 };
 
-const REMOTE_PROVIDERS = ["claude", "gemini", "openai"];
-const ALL_MODEL_PROVIDERS = ["claude", "gemini", "openai", "ollama"];
+const REMOTE_PROVIDERS = ["claude", "gemini", "openai", "groq", "openrouter"];
+const ALL_MODEL_PROVIDERS = ["claude", "gemini", "openai", "groq", "openrouter", "ollama"];
 const OLLAMA_DEFAULT_CANDIDATES = [
   "http://ollama:11434",
   "http://host.docker.internal:11434",
@@ -26,6 +34,18 @@ let ollamaProbeCache = null;
 
 const MAX_CACHE_ENTRIES = 500;
 const responseCache = new Map();
+// provider -> epoch ms until which its quota is spent (429 with a long retry-after); skipped until then.
+const exhaustedUntil = new Map();
+const exhaustedWhy = new Map(); // provider -> "quota exhausted" | "unavailable (503)"
+function exhaustedError(provider) {
+  const until = exhaustedUntil.get(provider);
+  if (!until) return null;
+  if (until <= Date.now()) {
+    exhaustedUntil.delete(provider);
+    return null;
+  }
+  return `${provider} ${exhaustedWhy.get(provider) || "quota exhausted"} until ${new Date(until).toISOString()}`;
+}
 const mockHandlerIds = new WeakMap();
 let nextMockHandlerId = 1;
 
@@ -50,6 +70,10 @@ export function getDefaultModel(provider) {
       return process.env.GEMINI_MODEL || DEFAULT_MODELS.gemini;
     case "openai":
       return process.env.OPENAI_MODEL || DEFAULT_MODELS.openai;
+    case "groq":
+      return process.env.GROQ_MODEL || DEFAULT_MODELS.groq;
+    case "openrouter":
+      return process.env.OPENROUTER_MODEL || DEFAULT_MODELS.openrouter;
     case "ollama":
       return process.env.OLLAMA_MODEL || DEFAULT_MODELS.ollama;
     case "local":
@@ -109,7 +133,7 @@ export function getOllamaBaseUrl() {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return null;
     }
-    if (process.env.VL_OFFLINE === "1" && !isLocalOllamaUrl(parsed)) {
+    if (offlineMode() && !isLocalOllamaUrl(parsed)) {
       return null;
     }
     return parsed.origin + parsed.pathname.replace(/\/+$/, "");
@@ -123,6 +147,7 @@ export function getOllamaBaseUrl() {
  */
 export function clearAdapterCache() {
   responseCache.clear();
+  exhaustedUntil.clear();
   ollamaProbeCache = null;
 }
 
@@ -156,6 +181,8 @@ function sanitizeErrorMessage(err) {
     process.env.ANTHROPIC_API_KEY,
     process.env.GEMINI_API_KEY,
     process.env.OPENAI_API_KEY,
+    process.env.GROQ_API_KEY,
+    process.env.OPENROUTER_API_KEY,
   ];
   for (const secret of secrets) {
     if (secret && secret.trim().length > 0) {
@@ -163,6 +190,29 @@ function sanitizeErrorMessage(err) {
     }
   }
   return msg;
+}
+
+// Defense in depth: whatever the client sent, no raw IP/email/secret goes into agent prompts or outputs.
+// IPs must be real addresses: 4-part versions (1.8.0.292) and Perl/C++ names (Net::SSLeay) stay.
+const ipOnly = (m) => (isIP(m.split("/")[0]) ? "IP-REDACTED" : m);
+const SCRUB_RES = SECRET_PATTERNS.concat([
+  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "EMAIL-REDACTED"],
+  [/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?(?![\d.]*\d)/g, ipOnly],
+  [/(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![\w:])/g, ipOnly],
+  [/(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}::(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}(?![\w:])/g, ipOnly],
+]);
+
+export function scrubPii(value) {
+  if (typeof value === "string") {
+    return SCRUB_RES.reduce((s, [re, rep]) => s.replace(re, rep), value);
+  }
+  if (Array.isArray(value)) return value.map(scrubPii);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const k of Object.keys(value)) out[k] = scrubPii(value[k]);
+    return out;
+  }
+  return value;
 }
 
 /**
@@ -189,7 +239,7 @@ export function getConfiguredProviders(options = {}) {
   }
 
   const configured = [];
-  if (process.env.VL_OFFLINE !== "1") {
+  if (!offlineMode()) {
     if (process.env.ANTHROPIC_API_KEY && process.env.ANTHROPIC_API_KEY.trim()) {
       configured.push("claude");
     }
@@ -199,11 +249,17 @@ export function getConfiguredProviders(options = {}) {
     if (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) {
       configured.push("openai");
     }
+    if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim()) {
+      configured.push("groq");
+    }
+    if (process.env.OPENROUTER_API_KEY && process.env.OPENROUTER_API_KEY.trim()) {
+      configured.push("openrouter");
+    }
   }
   if (getOllamaBaseUrl()) {
     configured.push("ollama");
   }
-  return configured;
+  return configured.filter((p) => !exhaustedError(p));
 }
 
 /**
@@ -230,11 +286,11 @@ export function pickGeneratorProvider(preferred, tier = "standard", options = {}
 
   let preferenceOrder;
   if (tier === "bulk") {
-    preferenceOrder = ["gemini", "openai", "claude", "ollama"];
+    preferenceOrder = ["gemini", "openai", "claude", "groq", "openrouter", "ollama"];
   } else if (tier === "critical") {
-    preferenceOrder = ["claude", "openai", "gemini", "ollama"];
+    preferenceOrder = ["claude", "openai", "gemini", "groq", "openrouter", "ollama"];
   } else {
-    preferenceOrder = ["claude", "gemini", "openai", "ollama"];
+    preferenceOrder = ["claude", "gemini", "openai", "groq", "openrouter", "ollama"];
   }
 
   for (const candidate of preferenceOrder) {
@@ -243,6 +299,15 @@ export function pickGeneratorProvider(preferred, tier = "standard", options = {}
     }
   }
   return "local";
+}
+
+/**
+ * Optional second model on the same provider, used as verifier when no other provider is configured.
+ */
+export function getVerifierModel(provider) {
+  if (provider === "groq") return process.env.GROQ_VERIFIER_MODEL || "";
+  if (provider === "openrouter") return process.env.OPENROUTER_VERIFIER_MODEL || "";
+  return "";
 }
 
 /**
@@ -261,6 +326,13 @@ export function pickVerifierProvider(generatorProvider, availableProviders) {
   const distinct = available.find(
     (p) => p && p !== "local" && p !== gen,
   );
+  if (!distinct && available.includes(gen)) {
+    // Only one provider configured: a different model on it still gives a cross-model check.
+    const verifierModel = getVerifierModel(gen);
+    if (verifierModel && verifierModel !== getDefaultModel(gen)) {
+      return { provider: gen, model: verifierModel, crossModel: true };
+    }
+  }
   const provider = distinct || "local";
 
   return {
@@ -568,7 +640,7 @@ export async function probeOllama({
  * Reports interactive AI Assistant availability and active provider/model metadata.
  */
 export async function getAssistantStatus({ timeoutMs = 600, force = false } = {}) {
-  const offline = process.env.VL_OFFLINE === "1";
+  const offline = offlineMode();
   const configured = getConfiguredProviders();
   const ollama = await probeOllama({ timeoutMs, force });
 
@@ -608,6 +680,37 @@ export async function getAssistantStatus({ timeoutMs = 600, force = false } = {}
   };
 }
 
+// Free tiers (Groq, OpenRouter, Gemini) answer bursts with 429 (Gemini also 503 "high demand"); wait for retry-after (max 8s) and retry up to 3 times.
+// A longer retry-after (daily quota) or 429 after the last retry marks the provider exhausted until then.
+const RATE_LIMITED_PROVIDERS = ["groq", "openrouter", "gemini"];
+const RETRY_CAP_MS = 8000;
+async function fetchRetry429(provider, url, init, retries = 3) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, init);
+    if (res.status !== 429 && res.status !== 503) return res;
+    res.body?.cancel().catch(() => {});
+    const h = res.headers.get("retry-after");
+    let ra = Number(h);
+    if (h && !Number.isFinite(ra)) ra = (Date.parse(h) - Date.now()) / 1000; // HTTP-date form
+    const hasRa = Number.isFinite(ra) && ra > 0;
+    if (attempt >= retries || (hasRa && ra * 1000 > RETRY_CAP_MS)) {
+      /* 503 is an outage, not a spent quota: say so, and bench it for at most 5 minutes whatever retry-after
+         says, so one bad answer doesn't take a provider out for an hour (BUG-P06-19) */
+      const outage = res.status === 503;
+      const secs = outage ? Math.min(hasRa ? ra : 60, 300) : hasRa ? ra : 60;
+      const until = Date.now() + secs * 1000;
+      exhaustedUntil.set(provider, until);
+      exhaustedWhy.set(provider, outage ? "unavailable (503)" : "quota exhausted");
+      throw new Error(`${provider} ${exhaustedWhy.get(provider)} until ${new Date(until).toISOString()}`);
+    }
+    const waitMs = Math.min(RETRY_CAP_MS, (hasRa ? ra : 2 ** attempt * 1.5) * 1000);
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(resolve, waitMs);
+      init.signal?.addEventListener("abort", () => { clearTimeout(t); reject(init.signal.reason || new Error("Aborted")); }, { once: true });
+    });
+  }
+}
+
 async function callRemoteProvider({
   provider,
   model,
@@ -620,7 +723,16 @@ async function callRemoteProvider({
   timeoutMs,
   signal: externalSignal,
 }) {
-  const { signal, cleanup } = linkAbortSignals(timeoutMs, externalSignal);
+  const exhausted = exhaustedError(provider);
+  if (exhausted) throw new Error(exhausted);
+  // the one door to every provider: nothing leaves without the IP/email/secret scrub (assistant chat included)
+  system = scrubPii(system);
+  prompt = scrubPii(prompt);
+  messages = scrubPii(messages);
+  const { signal, cleanup } = linkAbortSignals(
+    RATE_LIMITED_PROVIDERS.includes(provider) && timeoutMs ? timeoutMs + 30000 : timeoutMs,
+    externalSignal,
+  );
   const chatMessages = Array.isArray(messages) && messages.length > 0
     ? mergeConsecutiveMessages(messages)
     : [{ role: "user", content: String(prompt ?? "") }];
@@ -665,7 +777,7 @@ async function callRemoteProvider({
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }],
       }));
-      res = await fetch(url, {
+      res = await fetchRetry429("gemini", url, {
         method: "POST",
         headers: {
           "x-goog-api-key": apiKey,
@@ -720,6 +832,62 @@ async function callRemoteProvider({
       return json?.choices?.[0]?.message?.content || "";
     }
 
+    if (provider === "groq") {
+      const apiKey = process.env.GROQ_API_KEY;
+      if (!apiKey) throw new Error("Missing GROQ_API_KEY");
+      const gqMessages = [];
+      if (system) gqMessages.push({ role: "system", content: system });
+      gqMessages.push(...chatMessages);
+
+      res = await fetchRetry429("groq", "https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          temperature,
+          ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+          messages: gqMessages,
+        }),
+        signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Groq HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      return json?.choices?.[0]?.message?.content || "";
+    }
+
+    if (provider === "openrouter") {
+      const apiKey = process.env.OPENROUTER_API_KEY;
+      if (!apiKey) throw new Error("Missing OPENROUTER_API_KEY");
+      const orMessages = [];
+      if (system) orMessages.push({ role: "system", content: system });
+      orMessages.push(...chatMessages);
+
+      res = await fetchRetry429("openrouter", "https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          temperature,
+          ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+          messages: orMessages,
+        }),
+        signal,
+      });
+      if (!res.ok) {
+        throw new Error(`OpenRouter HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      return json?.choices?.[0]?.message?.content || "";
+    }
+
     if (provider === "ollama") {
       const base = (ollamaBaseUrl || getOllamaBaseUrl() || "").replace(/\/+$/, "");
       if (!base) throw new Error("Ollama URL is not configured or reachable");
@@ -769,6 +937,9 @@ export async function generate({
   allowLocalFallback = true,
   timeoutMs = 20000,
 } = {}) {
+  // Agent prompts never carry raw IPs/emails, whatever path built them (instructions, feedback, data).
+  system = scrubPii(system);
+  prompt = scrubPii(prompt);
   const startTime = Date.now();
   const hasMock = typeof mockHandler === "function";
   const resolvedProvider =

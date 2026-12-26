@@ -942,7 +942,7 @@
   --sev-medium-soft: #f8f0cf;
   --sev-low-soft: #dcf3f8;
   --sev-info-soft: #ece5d7;
-  --status-ok: #047857;
+  --status-ok: #046c4e;
   --status-ok-soft: #dcf5ea;
   --status-warn: #806000;
   --status-warn-soft: #f8f0cf;
@@ -1360,7 +1360,7 @@
   --sev-medium-soft: #f8f0cf;
   --sev-low-soft: #dcf3f8;
   --sev-info-soft: #efe3d2;
-  --status-ok: #047857;
+  --status-ok: #046c4e;
   --status-ok-soft: #dcf5ea;
   --status-warn: #806000;
   --status-warn-soft: #f8f0cf;
@@ -1443,7 +1443,7 @@
   --sev-medium-soft: #f8f0cf;
   --sev-low-soft: #dcf3f8;
   --sev-info-soft: #e7e8de;
-  --status-ok: #047857;
+  --status-ok: #046c4e;
   --status-ok-soft: #dcf5ea;
   --status-warn: #806000;
   --status-warn-soft: #f8f0cf;
@@ -1526,7 +1526,7 @@
   --sev-medium-soft: #f8f0cf;
   --sev-low-soft: #dcf3f8;
   --sev-info-soft: #eee8f3;
-  --status-ok: #047857;
+  --status-ok: #046c4e;
   --status-ok-soft: #dcf5ea;
   --status-warn: #806000;
   --status-warn-soft: #f8f0cf;
@@ -1593,37 +1593,37 @@
   --lens-strong: #000050;
   --lens-soft: #d0d0e8;
   --on-lens: #ffffff;
-  --signal: #006666;
+  --signal: #005959;
   --signal-soft: #cde3e3;
   --on-signal: #ffffff;
   --scrim: rgba(0, 0, 0, 0.4);
   --tooltip-bg: var(--surface-300);
   --focus-ring: #000080;
-  --sev-critical: #c8173a;
-  --sev-high: #b54a06;
-  --sev-medium: #806000;
-  --sev-low: #0e7490;
+  --sev-critical: #9d122d;
+  --sev-high: #863704;
+  --sev-medium: #644b00;
+  --sev-low: #0a566b;
   --sev-info: #383838;
   --sev-critical-soft: #fde6ea;
   --sev-high-soft: #fdeadb;
   --sev-medium-soft: #f8f0cf;
   --sev-low-soft: #dcf3f8;
   --sev-info-soft: #d0d0d0;
-  --status-ok: #047857;
+  --status-ok: #035a42;
   --status-ok-soft: #dcf5ea;
-  --status-warn: #806000;
+  --status-warn: #644b00;
   --status-warn-soft: #f8f0cf;
   --status-danger: var(--sev-critical);
   --status-danger-soft: var(--sev-critical-soft);
-  --threat-zeroday: #8a2fb0;
+  --threat-zeroday: #772998;
   --threat-zeroday-soft: #f5e6fb;
   --threat-kev: var(--sev-critical);
   --threat-ransomware: var(--sev-high);
   --chart-1: #1d3fae;
-  --chart-2: #006666;
-  --chart-3: #8a5c00;
-  --chart-4: #b0336e;
-  --chart-5: #4d7a1f;
+  --chart-2: #005959;
+  --chart-3: #6b4800;
+  --chart-4: #8c2958;
+  --chart-5: #375716;
   --chart-6: #383838;
   --chart-grid: #cfcfcf;
   --chart-axis: var(--ink-muted);
@@ -1957,7 +1957,20 @@
   --ring-inset: inset 0 0 0 1px var(--border);
   --ring-signal: 0 0 0 1px var(--signal);
   --on-danger: #ffffff;
+}/* the report sheet keeps its light palette in the high-contrast theme too, so give it hc's 7:1 text (BUG-P11-03) */
+:root[data-vt="hc"] .paper,
+:root[data-theme="hc"] .paper {
+  --sev-critical: #ad1432;
+  --sev-high: #953d05;
+  --sev-medium: #6e5300;
+  --sev-low: #0c5f76;
+  --status-ok: #036449;
+  --status-warn: #6e5300;
+  --threat-zeroday: #852daa;
+  --signal: #804b00;
+  --ink-subtle: #525862;
 }
+
 
 /* spacing roles by breakpoint (media queries can't read tokens, so the scale values are written out) */
 @media (max-width: 1023px) {

@@ -96,8 +96,7 @@
 ## Overlays
 - `Upload.tsx`
 - `DataDrawer.tsx`: Scans / Workspaces / Threat intel / Security / Backup / Self-test
-- `Findings.tsx` (opened from rail tiles, buttons, or `/`), plus:
-  - `BulkBar`, `Detail`, `LinkedRecords`, `Timeline`, `CvssCalc`, `Evidence`, `LibraryModal`
+- `Findings.tsx` is not an overlay: it renders inline at the bottom of the Dashboard (`table.vl-table`; rail tiles, buttons and `/` filter and scroll to it). `BulkBar` and `Detail` (`tr.vl-tr-detail`) are inline in it too. From `Detail`: `LinkedRecords`, `Timeline`, `CvssCalc`, `Evidence`, `LibraryModal`. The host drawer's alias input is on its Profile tab
 - `FindingDrawer`, `Inbox`, `ApprovalsModal`, `Rules`, `AuditTrail`, `Palette`, `ShortcutsHelp`
 - `Assistant` (+ `src/app/assistant/Md.tsx`)
 - `UsersModal`, `MyPasswordModal`, `ThemePicker`, `RejectButton`

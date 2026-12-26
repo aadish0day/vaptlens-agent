@@ -4,6 +4,7 @@ import { SEV_LABEL, uniq } from "@/app/lib/common";
 import { SEV } from "@/lib/data";
 import { AS_OF, canonHost, reEsc, threatIndex } from "@/lib/engine";
 import { WS } from "@/lib/store";
+import { scrubSecrets } from "../../../server/agents/providers/secrets.mjs";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as V from "@/ui";
 
@@ -70,7 +71,7 @@ export function Assistant(p) {
       var all = Object.assign({}, extra, m),
         keys = Object.keys(all)
           .filter(function (k) {
-            return k.length > 2;
+            return k.length >= 2; /* a 2-letter host like "db" is a name too (BUG-P06-05) */
           })
           .sort(function (a, b) {
             return b.length - a.length;
@@ -117,7 +118,11 @@ export function Assistant(p) {
   /* scrub everything that leaves the browser: known names → HOST-n, any other IPv4 → IP-x */
   function scrub(t) {
     if (!mask[0] || !t) return t;
-    var o = String(t);
+    /* secrets, emails, DOMAIN\\user and /home/<user> never leave the browser either (BUG-P06-04, BUG-P06-05b) */
+    var o = scrubSecrets(String(t))
+      .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "EMAIL-x")
+      .replace(/\b[A-Z][A-Z0-9-]{1,14}\\[A-Za-z0-9._-]+/g, "DOMAIN\\USER-x")
+      .replace(/(\/(?:home|Users)\/)[^/\s]+/g, "$1USER-x");
     if (hostMap.re)
       o = o.replace(hostMap.re, function (m0, pre, k) {
         return pre + (hostMap.lower[k.toLowerCase()] || "HOST-?");
@@ -233,13 +238,12 @@ export function Assistant(p) {
     var base = [
       {
         role: "user",
+        /* "Explain with AI" is about one finding: send that finding only, not the whole workspace (BUG-P06-06) */
         content:
           RULES +
-          "\n\nDATA SNAPSHOT:\n" +
-          snapshot() +
           (p.init && p.init.finding
             ? "\n\nFOCUS FINDING:\n" + focusText(p.init.finding)
-            : ""),
+            : "\n\nDATA SNAPSHOT:\n" + snapshot()),
       },
     ];
     var history = turns[0].slice(-6);
@@ -466,7 +470,11 @@ export function Assistant(p) {
         </V.Banner>
       ) : (
         <div className="stack ask">
-          <V.Banner tone="privacy" title="Privacy-preserving AI analysis">
+          {/* turning masking off is a real change in what leaves the server: make it look like one (BUG-P06-09) */}
+          <V.Banner
+            tone={mask[0] ? "privacy" : "warn"}
+            title={mask[0] ? "Privacy-preserving AI analysis" : "Masking is off: real hostnames and IPs go to the AI provider"}
+          >
             {"Findings and attack paths are processed securely with privacy-preserving redaction. " +
               (mask[0]
                 ? "Hostnames and IPs are replaced with HOST-n and restored in the answer."

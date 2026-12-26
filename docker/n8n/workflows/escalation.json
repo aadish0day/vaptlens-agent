@@ -1,6 +1,7 @@
 {
+  "id": "IqrMh9eIxOjieSAY",
   "name": "VAPTLens SLA Escalation",
-  "description": "Polls VAPTLens every hour for overdue critical finding approvals and emails the secondary approver for each escalated item.",
+  "description": "Polls VAPTLens every hour across all workspaces for pending approvals: emails a reminder to the approver after 12 h and escalates to the secondary approver once the SLA (24 h) is exceeded.",
   "nodes": [
     {
       "parameters": {
@@ -30,7 +31,7 @@
     },
     {
       "parameters": {
-        "content": "### Unattended Error Handling\nCaptures API/SMTP failures after retries; configure `settings.errorWorkflow` in n8n UI for on-call paging.",
+        "content": "### Unattended Error Handling\nA failed email is reported to VAPTLens (audit `APPROVAL_DISPATCH_FAILED`) and retried next hour without stopping the run. A VAPTLens API call that still fails after retries stops the run and fires `settings.errorWorkflow` for on-call paging.",
         "height": 272,
         "width": 768,
         "color": 3
@@ -135,8 +136,8 @@
         "toEmail": "={{ $json.secondaryApproverEmail || $json.escalateTo || $json.managerEmail }}",
         "subject": "={{ '[VAPTLens SLA Escalation] Approval Overdue: ' + ($json.title || $json.findingId || 'Critical Finding') }}",
         "emailFormat": "html",
-        "html": "={{ (() => {\n  const item = $json || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens SLA Escalation Notice</h2>',\n    '<p>A pending approval has exceeded its SLA window and has been escalated to you as secondary approver.</p>',\n    '<p><strong>Finding:</strong> ' + esc(item.title || item.findingId) + (item.findingId ? ' (<code>' + esc(item.findingId) + '</code>)' : '') + '</p>',\n    item.severity ? '<p><strong>Severity:</strong> ' + esc(item.severity) + '</p>' : '',\n    item.originalApprover ? '<p><strong>Primary Approver:</strong> ' + esc(item.originalApprover) + '</p>' : '',\n    item.hoursOverdue !== undefined ? '<p><strong>Hours Overdue:</strong> ' + esc(item.hoursOverdue) + '</p>' : '',\n    item.approveUrl && /^https?:\\/\\//i.test(item.approveUrl) ? '<p><a href=\"' + esc(item.approveUrl) + '\">Review &amp; Decide in VAPTLens</a></p>' : ''\n  ].join('\\n');\n})() }}",
-        "options": {}
+        "html": "={{ (() => {\n  const item = $json || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens SLA Escalation Notice</h2>',\n    '<p>A pending approval has exceeded its SLA window and has been escalated to you as secondary approver.</p>',\n    '<p><strong>Finding:</strong> ' + esc(item.title || item.findingId) + (item.findingId ? ' (<code>' + esc(item.findingId) + '</code>)' : '') + '</p>',\n    item.severity ? '<p><strong>Severity:</strong> ' + esc(item.severity) + '</p>' : '',\n    (item.originalApprover || item.approverEmail) ? '<p><strong>Primary Approver:</strong> ' + esc(item.originalApprover || item.approverEmail) + '</p>' : '',\n    item.workspace ? '<p><strong>Workspace:</strong> ' + esc(item.workspace) + '</p>' : '',\n    item.hoursOverdue !== undefined ? '<p><strong>Hours Overdue:</strong> ' + esc(item.hoursOverdue) + '</p>' : '',\n    item.approveUrl && /^https?:\\/\\//i.test(item.approveUrl) ? '<p><a href=\"' + esc(item.approveUrl) + '\">Review &amp; Decide in VAPTLens</a></p>' : ''\n  ].join('\\n');\n})() }}",
+        "options": {"appendAttribution": false}
       },
       "id": "b1b2c3d4-0002-4000-8000-000000000014",
       "name": "Send Escalation Email to Secondary Approver",
@@ -204,6 +205,225 @@
       "typeVersion": 3.4,
       "position": [1392, 464],
       "notes": "Sanitizes error details so no secrets or stack traces are persisted in execution output."
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'SLA escalation failed: ' + ($json.error || 'unknown error') }}"
+      },
+      "id": "a1b2c3d4-0002-4000-8000-000000000030",
+      "name": "Fail: Escalation",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [1632, 464],
+      "notes": "Fails the execution on purpose so the VAPTLens Error Alerts workflow emails the on-call address."
+    },
+    {
+      "parameters": {
+        "content": "### Approver Reminders\nThe API returns approvals pending longer than 12 h in `reminded`; this branch emails each one to its approver, then reports `reminder_email_sent` so VAPTLens marks it. An email that fails is reported, stays unmarked and is tried again on the next hourly run.",
+        "height": 240,
+        "width": 768,
+        "color": 5
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000040",
+      "name": "Note: Approver Reminders",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1056, 600]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "reminded-count-check",
+              "leftValue": "={{ Array.isArray($json.reminded) ? $json.reminded.length : ($json.remindedCount ?? 0) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000041",
+      "name": "If Reminder Items > 0",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [816, 720]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "reminded",
+        "options": {}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000042",
+      "name": "Split Reminder Items",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [1104, 720]
+    },
+    {
+      "parameters": {
+        "fromEmail": "vaptlens-noreply@example.com",
+        "toEmail": "={{ $json.approverEmail }}",
+        "subject": "={{ '[VAPTLens Reminder] Approval waiting: ' + ($json.title || $json.approvalId || 'Critical Finding') }}",
+        "emailFormat": "html",
+        "html": "={{ (() => {\n  const item = $json || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens Approval Reminder</h2>',\n    '<p>An approval request is still waiting for your decision. If it is not decided within the SLA window it will be escalated to the secondary approver.</p>',\n    '<p><strong>Finding:</strong> ' + esc(item.title || item.approvalId) + '</p>',\n    item.severity ? '<p><strong>Severity:</strong> ' + esc(item.severity) + '</p>' : '',\n    item.workspace ? '<p><strong>Workspace:</strong> ' + esc(item.workspace) + '</p>' : '',\n    '<p>Use the approve or reject link in the original request email.</p>'\n  ].join('\\n');\n})() }}",
+        "options": {"appendAttribution": false}
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000043",
+      "name": "Send Reminder Email to Approver",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1392, 720],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Emails the primary approver once per reminded approval; retries transient SMTP errors (3x / 5000ms).",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_VAPTLENS_SMTP_ID",
+          "name": "VAPTLens SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "b1b2c3d4-0002-4000-8000-000000000044",
+      "name": "No Reminders Due",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1104, 880]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://sync:8787/api/approvals/webhook",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  event: 'reminder_email_failed',\n  approvalId: $('Split Reminder Items').item.json.approvalId,\n  failedStep: 'Send Reminder Email to Approver',\n  error: typeof $json.error === 'string' ? $json.error : (($json.error && $json.error.message) || 'unknown error'),\n  executionId: $execution.id,\n  failedAt: $now.toISO()\n}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000045",
+      "name": "Report Reminder Failure to VAPTLens",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1680, 816],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Records in VAPTLens that the email never went out (audit APPROVAL_DISPATCH_FAILED). The approval stays unmarked, so the next hourly run tries again; the run goes on, so one bad address doesn't hold back the other branch.",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_API_HEADER_AUTH_ID",
+          "name": "VAPTLens API Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://sync:8787/api/approvals/webhook",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  event: 'escalation_email_failed',\n  approvalId: $('Split Escalated Items').item.json.approvalId,\n  failedStep: 'Send Escalation Email to Secondary Approver',\n  error: typeof $json.error === 'string' ? $json.error : (($json.error && $json.error.message) || 'unknown error'),\n  executionId: $execution.id,\n  failedAt: $now.toISO()\n}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000046",
+      "name": "Report Escalation Failure to VAPTLens",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1680, 272],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Records in VAPTLens that the email never went out (audit APPROVAL_DISPATCH_FAILED). The approval stays unmarked, so the next hourly run tries again; the run goes on, so one bad address doesn't hold back the other branch.",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_API_HEADER_AUTH_ID",
+          "name": "VAPTLens API Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://sync:8787/api/approvals/webhook",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  event: 'reminder_email_sent',\n  approvalId: $('Split Reminder Items').item.json.approvalId,\n  executionId: $execution.id,\n  sentAt: $now.toISO()\n}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000047",
+      "name": "Mark Reminder Sent in VAPTLens",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1680, 624],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Tells VAPTLens the email went out; only then is the approval marked (an unmarked approval comes back on the next hourly run).",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_API_HEADER_AUTH_ID",
+          "name": "VAPTLens API Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://sync:8787/api/approvals/webhook",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  event: 'escalation_email_sent',\n  approvalId: $('Split Escalated Items').item.json.approvalId,\n  executionId: $execution.id,\n  sentAt: $now.toISO()\n}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "b1b2c3d4-0002-4000-8000-000000000048",
+      "name": "Mark Escalation Sent in VAPTLens",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1680, 80],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "Tells VAPTLens the email went out; only then is the approval marked (an unmarked approval comes back on the next hourly run).",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_API_HEADER_AUTH_ID",
+          "name": "VAPTLens API Header Auth"
+        }
+      }
     }
   ],
   "connections": {
@@ -223,6 +443,11 @@
         [
           {
             "node": "If Escalated Items > 0",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If Reminder Items > 0",
             "type": "main",
             "index": 0
           }
@@ -267,6 +492,118 @@
     },
     "Send Escalation Email to Secondary Approver": {
       "main": [
+        [
+          {
+            "node": "Mark Escalation Sent in VAPTLens",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report Escalation Failure to VAPTLens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture Escalation Error": {
+      "main": [
+        [
+          {
+            "node": "Fail: Escalation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Reminder Items > 0": {
+      "main": [
+        [
+          {
+            "node": "Split Reminder Items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Reminders Due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Reminder Items": {
+      "main": [
+        [
+          {
+            "node": "Send Reminder Email to Approver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reminder Email to Approver": {
+      "main": [
+        [
+          {
+            "node": "Mark Reminder Sent in VAPTLens",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report Reminder Failure to VAPTLens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report Reminder Failure to VAPTLens": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Capture Escalation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report Escalation Failure to VAPTLens": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Capture Escalation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Escalation Sent in VAPTLens": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Capture Escalation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Reminder Sent in VAPTLens": {
+      "main": [
         [],
         [
           {
@@ -281,7 +618,8 @@
   "pinData": {},
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "errorWorkflow": "vlErrorAlerts001"
   },
   "meta": {
     "templateCredsSetupCompleted": false,

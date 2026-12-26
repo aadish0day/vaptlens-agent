@@ -318,8 +318,8 @@ Postgres is required to run VAPTLens. SQLite is only for `npm test` and quick lo
 
 5. **Run tests:**
    ```bash
-   npm test                                   # API check on a temporary SQLite database
-   DATABASE_URL=postgres://… node server/check.mjs   # same check against Postgres
+   npm test                                   # engine self-tests, regression suite, API check (temporary SQLite) and the module suites, offline
+   DATABASE_URL=postgres://… node server/check.mjs   # the API check against Postgres
    npm run typecheck
    ```
 
@@ -335,7 +335,30 @@ DB_PATH=./vaptlens.db node scripts/backup.mjs backup
 DATABASE_URL=postgres://… node scripts/backup.mjs restore backups/<file>.json.gz
 ```
 
-Set `BACKUP_SECRET` (or pass `--secret <key>`) on both commands to sign and verify the archive with an HMAC.
+Set `BACKUP_SECRET` (or pass `--secret <key>`) on both commands to sign and verify the archive with an HMAC. `verify` and `restore` refuse an unsigned archive, because anyone who edits it can recompute its `.sha256`. Pass `--allow-unsigned` to accept a checksum-only check, for example for a one-off migration on your own machine.
+
+### Operations runbook
+
+- **Locked out or forgot a password:** an administrator resets it in Users. If no administrator can sign in, run on the server
+  `docker compose exec sync node server/server.mjs reset-password <username>` (outside Docker: `node server/server.mjs reset-password <username>`
+  with the same `DATABASE_URL`). It prints a temporary password, unlocks and re-enables the account, ends its sessions and writes an audit entry;
+  the user must change the password at the next sign-in.
+- **Least-privilege database role:** by default the API connects as `POSTGRES_USER`, which the postgres image makes a superuser,
+  and the API logs a warning about it at startup. Set `VL_DB_USER` and `VL_DB_PASSWORD` in `.env` and the API connects as a role that
+  owns only the `vl_*` tables. A new install creates it on first start; on an existing one run
+  `docker compose up -d postgres` (recreates the container with the script mounted; the data volume stays), then
+  `docker compose exec postgres sh /docker-entrypoint-initdb.d/10-app-role.sh` and `docker compose up -d sync`. DB Studio keeps using `POSTGRES_USER`.
+- **Postgres down:** `GET /api/health` answers 503 `database unavailable` and the `sync` container turns unhealthy. Open tabs keep unsaved changes
+  and show "offline"; they save again once the database is back. Check `docker compose logs postgres`, then `docker compose up -d postgres`.
+- **Disk full:** Postgres refuses writes, so saves fail and stay pending in open tabs. Free space (old dumps in the `backups` and
+  `dbconsole-backups` volumes, `docker system prune` for unused images), then restart Postgres if it stopped. Take a backup before deleting anything you are unsure of.
+- **n8n down or approval mails stuck:** approvals stay pending and nothing is lost; the request records the failed delivery. Check
+  `docker compose logs n8n` and Mailpit (http://localhost:8025), restart with `docker compose up -d n8n`, re-run `npm run n8n:setup` if the
+  workflows are missing, then resend the mail (`POST /api/approvals/<id>/resend`, Administrator or Lead) or ask again from the finding.
+- **Upgrade:** back up first (`node scripts/backup.mjs backup`; an administrator can also use Export workspace in the Data drawer), then `git pull` and `docker compose up -d --build`.
+  Migrations run at startup and only add to the schema.
+- **Roll back:** check out the previous version and `docker compose up -d --build`. If a newer version already changed data you need to undo,
+  restore the backup taken before the upgrade (`node scripts/backup.mjs restore <file>`, which replaces everything in the target database).
 
 ---
 

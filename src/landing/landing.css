@@ -120,6 +120,19 @@ a {
   border-radius: 999px;
   transition: background 0.2s;
 }
+button.lx-link {
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.lx-motion {
+  display: inline-flex;
+  padding: 10px;
+}
+.lx-motion:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
 .lx-link:hover {
   background: rgba(242, 237, 228, 0.08);
 }
@@ -899,6 +912,19 @@ a.lx-btn {
   }
 }
 @media (max-width: 420px) {
+  .lx-top-r {
+    gap: 2px;
+  }
+  .lx-link {
+    padding: 10px 6px;
+    white-space: nowrap;
+  }
+  .lx-motion {
+    padding: 8px;
+  }
+  .lx-btn.sm {
+    padding: 10px;
+  }
   .lx-plate .nm {
     display: none;
   }

@@ -168,7 +168,7 @@ function DiffTab(props: { ctx: Ctx; lists: Lists }) {
         <Endpoint id="dbc-df-to" title="Target" hint="what to change" lists={lists} db={toDb} setDb={setToDb} schema={toSchema} setSchema={setToSchema} />
         {/* the same schema on both sides can only ever be "identical": say what to pick instead */}
         <div className="dbc-row">
-          <V.Button type="submit" variant="primary" icon="columns" loading={busy === "diff"} disabled={sameSide}>Compare</V.Button>
+          <V.Button type="submit" variant="primary" icon="columns" loading={busy === "diff"} disabled={sameSide} title={sameSide ? "Pick two different sides to compare" : undefined}>Compare</V.Button>
           {sameSide ? <span className="dbc-faint">{lists.dbs.length > 1 ? "Pick a different database or schema on one side." : "Both sides are the same. Make a branch (Database → Backups) or pick another schema to compare."}</span> : null}
         </div>
       </form>

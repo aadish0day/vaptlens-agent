@@ -29,6 +29,8 @@ if (!process.env.DATABASE_URL) {
 }
 process.env.VL_QUIET = "1";
 process.env.VL_TEST = "1";
+/* no live calls to FIRST/NVD/CISA from the test suite (C-REL-02); a test that needs a feed passes a data: URL */
+process.env.VL_OFFLINE = process.env.VL_OFFLINE ?? "1";
 const { handler, verifyAuditChain, q, intel } = await import("./server.mjs");
 const { calculateCvss3BaseScore, parseCsv } = await import("./intel.mjs");
 const srv = createServer(handler);
@@ -69,6 +71,13 @@ const PW = "Correct-Horse-9";
 
 step("health checks the database");
 assert.equal((await fetch(base + "/api/health")).status, 200);
+
+step("B-02: an over-limit body is answered 413 (not a reset socket, which nginx turns into 502)");
+{
+  const big = JSON.stringify({ username: "x", password: "y".repeat(17 * 1024) });
+  const r = await fetch(base + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: big });
+  assert.equal(r.status, 413);
+}
 
 step("fresh install needs setup; nothing else is reachable");
 const admin = client();
@@ -161,6 +170,37 @@ assert.equal(
   ).status,
   409,
 );
+
+{
+  /* BUG-P03-04: control and bidi characters are stripped from display names */
+  const odd = await admin("/api/users", {
+    method: "POST",
+    body: { username: "oddname", name: "Ev\u0007il\u202Egnp.exe", role: "Security Auditor", password: PW + "z" },
+  });
+  assert.equal(odd.status, 201);
+  assert.equal(odd.data.user ? odd.data.user.name : odd.data.name, "Evilgnp.exe");
+  /* B-19: a passphrase in a non-Latin script is fine (cased scripts need both cases; caseless ones count) */
+  for (const [i, pw] of ["Пароль очень длинная фраза 9", "長いパスフレーズです安全な123"].entries()) {
+    const r = await admin("/api/users", {
+      method: "POST",
+      body: { username: "intl" + i, role: "Security Auditor", password: pw },
+    });
+    assert.equal(r.status, 201, pw + " → " + r.status + " " + JSON.stringify(r.data));
+  }
+  /* B-08: an unknown name locks after as many tries as a real one, so 423 doesn't reveal which names exist */
+  {
+    const g = client();
+    const codes = [];
+    for (let i = 0; i < 5; i++)
+      codes.push((await g("/api/auth/login", { method: "POST", body: { username: "ghost_b08", password: "nope" } })).status);
+    assert.deepEqual(codes, [401, 401, 401, 401, 423]);
+  }
+  /* BUG-P08-02: a value nested thousands deep is a bad request, not a server error */
+  /* built as text: JSON.stringify of an object this deep overflows the stack on Node 22, in the test itself */
+  const deep = '{"a":'.repeat(5000) + "{}" + "}".repeat(5000);
+  const dr = await admin("/api/workspaces/Default/import", { method: "POST", body: '{"stores":{"notes":' + deep + "}}" });
+  assert.ok(dr.status < 500, "deep import gave " + dr.status);
+}
 
 step("login: wrong password, must-change gate, change password");
 const lead = client();
@@ -275,6 +315,9 @@ assert.equal(
 );
 assert.equal((await put(admin, "nonsense", {}, 0)).status, 404);
 assert.equal((await put(admin, "scans", {}, "1")).status, 400);
+/* B-03: out-of-range versions are a 400, not a 500 */
+assert.equal((await put(admin, "scans", {}, 2147483648)).status, 400);
+assert.equal((await put(admin, "scans", {}, 1e20)).status, 400);
 const all = (await lead("/api/stores/Default")).data;
 assert.deepEqual(all.scans, { data: { data: [1, 2, 3] }, version: 3 });
 assert.equal((await admin("/api/stores/Nope")).status, 404);
@@ -339,6 +382,9 @@ assert.deepEqual((await auditor("/api/stores/Default")).data.prefs.data, {
 assert.deepEqual((await admin("/api/stores/Default")).data.prefs.data, {
   root: { cols: ["mine"] },
 });
+/* BUG-P03-08: prefs need a valid version, and an edit for a row that's gone (workspace recreated) is refused */
+assert.equal((await put(admin, "prefs", { root: {} }, -1)).status, 400);
+assert.equal((await put(lead, "prefs", { lead: { cols: [] } }, 7)).status, 409);
 
 step("evidence: list keys, versioned writes");
 assert.deepEqual((await lead("/api/evidence/Default/a%7C1")).data, {
@@ -444,6 +490,13 @@ assert.equal(
   ).status,
   400,
 );
+/* N-27: server-written actions can't be posted by any client role */
+for (const [who, action] of [[lead, "APPROVAL_DECIDED"], [lead, "RESTORE"], [lead, "TRIAGE_RUN"], [lead, "STORE_SAVE"], [admin, "APPROVAL_DECIDED"]])
+  assert.equal(
+    (await who("/api/audit/Default", { method: "POST", body: { action } })).status,
+    403,
+    action + " is the server's to write",
+  );
 const log1 = (await auditor("/api/audit/Default")).data;
 assert.equal(log1.entries[0].action, "EXPORT");
 assert.equal(log1.entries[0].user, "aud");
@@ -515,9 +568,23 @@ assert.deepEqual((await lead("/api/stores/Client%20A")).data.scans.data, {
   data: [1, 2, 3],
 });
 assert.equal(
+  (await admin("/api/scans", { method: "POST", body: { workspace: "Client A", scanner: "Nessus", findings: [{ title: "Old finding", host: "HOST-0001", severity: "high", cvss: 7.5 }] } })).status,
+  201,
+);
+assert.equal(
   (await admin("/api/workspaces/Client%20A", { method: "DELETE" })).status,
   200,
 );
+/* BUG-P03-06: the delete leaves nothing behind but the audit chain, in every table that has a workspace column */
+{
+  const cols = process.env.DATABASE_URL
+    ? await q("SELECT table_name AS t FROM information_schema.columns WHERE column_name = 'workspace' AND table_name LIKE 'vl\\_%'")
+    : await q("SELECT m.name AS t FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'workspace' AND m.name LIKE 'vl\\_%' ESCAPE '\\'");
+  const tables = cols.map((r) => r.t).filter((t) => t !== "vl_audit");
+  assert.ok(tables.includes("vl_scans") && tables.includes("vl_approvals"), "found the workspace tables: " + tables);
+  for (const t of tables)
+    assert.equal(Number((await q(`SELECT COUNT(*) AS n FROM ${t} WHERE workspace = 'Client A'`))[0].n), 0, t + " kept rows of a deleted workspace");
+}
 assert.equal((await lead("/api/stores/Client%20A")).status, 404);
 assert.ok(
   (await admin("/api/audit/Client%20A/verify")).status === 404,
@@ -528,6 +595,21 @@ assert.ok(
     await q("SELECT COUNT(*) AS n FROM vl_audit WHERE workspace = 'Client A'")
   )[0].n > 0,
   "but its audit rows remain",
+);
+/* BUG-P03-05: a Lead's workspace is private (the auditor is not a member); BUG-P03-06: a deleted name can't be reused */
+assert.equal((await auditor("/api/stores/Client%20A")).status, 404);
+assert.equal(
+  (await lead("/api/workspaces", { method: "POST", body: { name: "Lead Only" } }))
+    .data.restricted,
+  true,
+);
+assert.equal((await auditor("/api/stores/Lead%20Only")).status, 403);
+assert.equal((await lead("/api/stores/Lead%20Only")).status, 200);
+assert.equal(
+  (await admin("/api/workspaces", { method: "POST", body: { name: "Client A" } }))
+    .status,
+  409,
+  "a deleted workspace's name (and audit chain) is not handed to a new owner",
 );
 
 step("workspace membership isolation and member management");
@@ -671,6 +753,8 @@ await gput(
         name: "Log4Shell",
       },
       { key: "low|1", sev: "low", cves: [], name: "Banner disclosure" },
+      { key: "vex|1", sev: "high", cves: ["CVE-1"], name: "lib flaw" },
+      { key: "vex|2", sev: "high", cves: ["CVE-2"], name: "lib flaw 2" },
     ],
   },
   0,
@@ -889,6 +973,39 @@ assert.equal(
   ).status,
   200,
 );
+/* BUG-P05-03: the VEX path needs a stored statement for one of the finding's CVEs */
+assert.equal(
+  (
+    await save(
+      admin,
+      withKey(rem, "vex|1", { state: "fp", by: "VEX", vexId: "CVE-1|lib" }),
+    )
+  ).status,
+  400,
+  "no VEX statement behind it: not a VEX suppression",
+);
+assert.equal(
+  (
+    await gput(
+      admin,
+      "vex",
+      [{ cve: "CVE-1", product: "lib", status: "not_affected" }],
+      await gver("vex"),
+    )
+  ).status,
+  200,
+);
+assert.ok(
+  [400, 403].includes(
+    (
+      await save(
+        admin,
+        withKey(rem, "low|1", Object.assign({}, rem["low|1"], { state: "fp", by: "VEX", vexId: "CVE-1|lib" })),
+      )
+    ).status,
+  ),
+  "a statement for another finding's CVE doesn't count",
+);
 assert.equal(
   (
     await save(
@@ -962,6 +1079,42 @@ assert.equal(
   "critical/KEV needs a second person",
 );
 
+step("the two-person rule also counts KEV entries from the synced CISA feed, not only the bundled list");
+{
+  /* CVE-2022-1388 is in CISA KEV but not in kev-bundled.json; feed it in through a data: URL (no network) */
+  const off = {};
+  for (const k of ["VL_OFFLINE", "OFFLINE", "AIRGAPPED"]) {
+    off[k] = process.env[k];
+    delete process.env[k];
+  }
+  const feed = { catalogVersion: "check", vulnerabilities: [{ cveID: "CVE-2022-1388" }] };
+  const synced = await intel.syncKev("data:application/json," + encodeURIComponent(JSON.stringify(feed)));
+  for (const k in off) if (off[k] !== undefined) process.env[k] = off[k];
+  assert.ok(synced.ok, "test KEV feed loaded");
+}
+const kevScans = await gput(
+  admin,
+  "scans",
+  {
+    v: 2,
+    data: (await gdata("scans")).data.concat([
+      { key: "high|kevsync", sev: "high", cves: ["CVE-2022-1388"] },
+    ]),
+  },
+  await gver("scans"),
+);
+assert.equal(kevScans.status, 200, "the finding is known, so a 403 below comes from the KEV rule");
+assert.equal(
+  (
+    await save(
+      admin,
+      withKey(rem, "high|kevsync", { state: "fp", approvedBy: "root" }),
+    )
+  ).status,
+  403,
+  "a KEV entry newer than the bundle needs a second person",
+);
+
 step(
   "report approval: admins only, not by the last editor, and edits after approval are refused",
 );
@@ -1030,6 +1183,12 @@ assert.equal(
   ).status,
   200,
 );
+/* N-07: taking an approved report back out of Approved is audited as such */
+assert.equal(
+  (await admin("/api/audit/Gov")).data.entries.filter((e) => e.action === "REPORT_WITHDRAWN").length >= 1,
+  true,
+  "REPORT_WITHDRAWN logged",
+);
 /* editing report content after approval withdraws engagement approval & clears approvedBy */
 assert.equal(
   (
@@ -1054,6 +1213,34 @@ const engAfterWithdraw = await gdata("engagement");
 assert.equal(engAfterWithdraw.status, "In review");
 assert.equal(engAfterWithdraw.approvedBy, "");
 assert.equal(engAfterWithdraw.approvedAt, "");
+/* BUG-P05-04: whoever last edited the report (not only the engagement) can't approve it */
+assert.equal(
+  (await gput(admin2, "engagement", { client: "Acme Co", status: "In review" }, await ever()))
+    .status,
+  200,
+);
+assert.equal(
+  (await gput(admin, "report", { summary: "Root's summary" }, await gver("report"))).status,
+  200,
+);
+assert.equal(
+  (
+    await gput(
+      admin,
+      "engagement",
+      { client: "Acme Co", status: "Approved", approvedBy: "root" },
+      await ever(),
+    )
+  ).status,
+  403,
+  "the report's last editor can't approve it",
+);
+/* BUG-P12-03: a remote logo URL would be fetched by every exported HTML report */
+assert.equal(
+  (await gput(admin2, "engagement", { client: "Acme Co", status: "In review", logo: "https://tracker.example/p.png" }, await ever()))
+    .status,
+  400,
+);
 void eput;
 void rem2;
 
@@ -1215,6 +1402,14 @@ const batch = await again("/api/intel/lookup", {
   body: { cves: ["CVE-2020-1938", "CVE-2021-44228", "CVE-2014-3566"] },
 });
 assert.equal(batch.status, 200);
+
+step("BUG-P12-06: intel lookups have a per-user budget (60 a minute)");
+{
+  let codes = [];
+  for (let i = 0; i < 61; i++) codes.push((await again("/api/intel/lookup", { method: "POST", body: { cves: [] } })).status);
+  assert.ok(codes.includes(429), "the budget runs out");
+  assert.ok(codes.indexOf(429) >= 58, "but not early: " + codes.indexOf(429));
+}
 assert.ok(batch.data["CVE-2020-1938"]);
 assert.ok(batch.data["CVE-2021-44228"]);
 assert.ok(batch.data["CVE-2014-3566"]);
@@ -1246,6 +1441,22 @@ assert.equal(
   200,
   "server still up",
 );
+
+if (process.env.DATABASE_URL) {
+  /* Postgres only (SQLite has no pool): with every pooled connection busy the API answers a retryable 503, then recovers (BUG-P01-01) */
+  step("a full connection pool is a 503 'busy', and the server recovers by itself");
+  const hold = Array.from({ length: 10 }, () => q("SELECT pg_sleep(7)"));
+  await new Promise((r) => setTimeout(r, 300));
+  const busy = await fetch(base + "/api/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json", host: "localhost" },
+    body: JSON.stringify({ username: "nobody", password: "x" }),
+  });
+  assert.equal(busy.status, 503);
+  assert.equal(busy.headers.get("retry-after"), "2");
+  await Promise.all(hold);
+  assert.equal((await fetch(base + "/api/health")).status, 200, "pool recovered");
+}
 
 console.log("All API checks passed.");
 process.exit(0);

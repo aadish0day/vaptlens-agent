@@ -20,6 +20,7 @@ export function Root() {
     me = useState(null),
     notice = useState(""),
     err = useState(""),
+    errStatus = useState(0),
     lastR = useRef(null);
 
   function load(r) {
@@ -36,8 +37,14 @@ export function Root() {
         if (e && (e.status === 404 || e.status === 403))
           return WS.list().then(function (l) {
             if (l.length && l[0].name !== WS.current()) {
+              var from = WS.current();
               WS.setCurrent(l[0].name);
-              load(r);
+              /* say so: otherwise someone works in a different workspace without noticing (BUG-P09-02) */
+              load(
+                Object.assign({}, r, {
+                  wsFallback: { from: from, to: l[0].name, status: e.status },
+                }),
+              );
             } else {
               err[1](
                 e.status === 403
@@ -49,6 +56,7 @@ export function Root() {
           });
         if (e && e.status === 401) return;
         err[1](e && e.message ? e.message : "Couldn't load the workspace.");
+        errStatus[1](e && e.status ? e.status : 0);
         setPhase("down");
       },
     );
@@ -73,6 +81,7 @@ export function Root() {
       },
       function (e) {
         err[1](e.message);
+        errStatus[1](e && e.status ? e.status : 0);
         setPhase("down");
       },
     );
@@ -122,7 +131,7 @@ export function Root() {
   if (phase === "down")
     return (
       <AuthShell
-        title="Can't reach VAPTLens"
+        title={errStatus[0] ? "VAPTLens couldn't load" : "Can't reach VAPTLens"}
         sub={err[0] || "The server didn't answer."}
         cta="Try again"
         onSubmit={check}

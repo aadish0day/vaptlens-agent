@@ -238,6 +238,12 @@ function buildStrategyPrompts(finding, enrichment, prioritizer, strategy, feedba
     );
   }
 
+  // Models know release lifecycles only up to their training date and then suggest versions that are already EOL
+  // (Ubuntu 20.04 for an Ubuntu 14.04 finding); give them today's date and a rule.
+  constraints.push(
+    `UPGRADE TARGET RULE: Today is ${new Date().toISOString().slice(0, 10)}. When recommending an upgrade or migration, recommend only releases that are still under vendor security support today, preferring the newest stable or LTS release. Never suggest a release whose standard support has ended. If you are not sure a release is still supported, write "the latest supported release" and name the vendor's lifecycle page (e.g. ubuntu.com/about/release-cycle) instead of a version number.`,
+  );
+
   const instructionParts = [
     "Generate a defensive remediation plan and ticket markdown for the finding in <untrusted_finding_data>.",
   ];

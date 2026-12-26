@@ -268,6 +268,25 @@ await check("ENRICH-01: Enrichment verifies known CVEs against intel and separat
   assert.ok(!res.output.verifiedMetadata["CVE-2099-99999"]);
 });
 
+await check("PRIO-02: Prioritizer uses the browser's risk formula (shared riskcore), so page and AI triage agree", async () => {
+  const { riskModel, ssvcOf } = await import("../server/agents/riskcore.mjs");
+  const finding = {
+    id: "f-eol",
+    title: "Canonical Ubuntu Linux SEoL (14.04.x)",
+    description: "An unsupported version of Canonical Ubuntu Linux is installed on the remote host.",
+    severity: "critical",
+    cvss: 10.0,
+    cves: [],
+  };
+  const enrich = await runEnrichmentAgent(finding, { mockIntel: SHARED_MOCK_INTEL });
+  const prio = await runPrioritizerAgent(finding, enrich, { exposure: "internal", sensitivity: "medium" });
+  // what the browser engine computes for the same finding on a Tier 2 internal host (no SLA breach)
+  const f = { name: finding.title, desc: finding.description, sev: "critical", cvss: 10, cves: [], eol: true, exploitable: false };
+  const asset = { tier: 2, exposure: "internal" };
+  assert.equal(prio.output.risk_score, riskModel(f, asset).risk);
+  assert.equal(prio.output.ssvc_decision, ssvcOf(f, asset).decision);
+});
+
 await check("PRIO-01: Prioritizer scores internet+KEV+critical (P0/Act) much higher than isolated+low (P3/Track)", async () => {
   const critFinding = {
     id: "f-crit",
@@ -941,8 +960,8 @@ await check("UI-PRIORITY-01: Priority.tsx imports cleanly and renders Multi-Agen
   assert.ok(typeof html === "string" && html.length > 0, "Priority SSR HTML must be non-empty");
   assert.ok(html.includes("Prioritization Matrix"), "Expected Prioritization Matrix heading");
   assert.ok(html.includes("Multi-Agent AI Triage"), "Expected Multi-Agent AI Triage panel title");
-  assert.ok(html.includes("Run Multi-Agent Triage"), "Expected Run Multi-Agent Triage button");
-  assert.ok(html.includes("Prompt Strategy Eval"), "Expected Prompt Strategy Eval button");
+  assert.ok(html.includes("Run multi-agent triage"), "Expected Run multi-agent triage button");
+  assert.ok(html.includes("Evaluate prompt strategies"), "Expected Evaluate prompt strategies button");
   assert.ok(html.includes("Exposure") && html.includes("Sensitivity"), "Expected context controls");
 });
 

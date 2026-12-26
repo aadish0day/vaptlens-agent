@@ -20,18 +20,22 @@ import {
   parseTrivy,
 } from "@/lib/parsers";
 
+import {
+  DEFAULT_CVSS,
+  parseVector,
+  vecAutomatable,
+  vecTotalImpact,
+  SSVC_TREE,
+  ssvcOf,
+  riskModel,
+} from "../../server/agents/riskcore.mjs";
+export { DEFAULT_CVSS, parseVector, vecAutomatable, vecTotalImpact, SSVC_TREE, ssvcOf, riskModel };
+
 /* ---------- VAPTLens engine: lifecycle, scoring, SSVC, metrics (all in-browser) ---------- */
 export var AS_OF =
   localDay(); /* the "today" every age and SLA is measured to (local date); set by the app */
 
 /* the "today" every age and SLA is measured to; set by the app */
-export var DEFAULT_CVSS = {
-  critical: 9.5,
-  high: 8,
-  medium: 5.5,
-  low: 3,
-  info: 0,
-};
 
 export var SLA_DEFAULTS = {
   critical: 14,
@@ -52,28 +56,6 @@ export var MTTR_TARGET = {
 /* ===== CVSS vectors ===== */
 
 /* ===== CVSS vectors ===== */
-export function parseVector(v) {
-  if (!v) return null;
-  var s = String(v).trim(),
-    m: any = {},
-    ver = "3.1";
-  s = s.replace(/^\((.*)\)$/, "$1");
-  s = s.replace(/^\(?CVSS2#/i, "").replace(/\)$/, "");
-  var mm = /^CVSS:(\d\.\d)\//.exec(s);
-  if (mm) {
-    ver = mm[1];
-    s = s.slice(mm[0].length);
-  } else if (/AV:[NALP]\/AC:[LHM]\/Au:/.test(s)) ver = "2.0";
-  s.split("/").forEach(function (p) {
-    var kv = p.split(":");
-    if (kv.length === 2) m[kv[0]] = kv[1];
-  });
-  if (!m.AV) return null;
-  return {
-    version: ver,
-    m: m,
-  };
-}
 
 export function roundUp1(x) {
   var i = Math.round(x * 100000);
@@ -475,27 +457,7 @@ export function sevFromScore(x) {
 /* network-reachable, no privileges, no user action */
 
 /* network-reachable, no privileges, no user action */
-export function vecAutomatable(pv) {
-  if (!pv) return null;
-  var m = pv.m;
-  return (
-    m.AV === "N" &&
-    (m.PR === "N" || m.Au === "N") &&
-    (m.UI === "N" || m.UI == null) &&
-    m.AT !== "P" &&
-    m.AC !== "H"
-  );
-}
 
-export function vecTotalImpact(pv) {
-  if (!pv) return null;
-  var m = pv.m;
-  return pv.version === "4.0"
-    ? m.VC === "H" && m.VI === "H"
-    : pv.version === "2.0"
-      ? m.C === "C" && m.I === "C"
-      : m.C === "H" && m.I === "H";
-}
 
 /* ===== asset context ===== */
 
@@ -503,7 +465,8 @@ export function vecTotalImpact(pv) {
 export function isPrivate(host) {
   host = String(host || "").replace(/^\[|\]$/g, "");
   if (/:/.test(host) && !/\./.test(host))
-    return /^(fc|fd|fe8|fe9|fea|feb)|^::1$/i.test(host);
+    /* 2001:db8::/32 is the documentation range: never routed on the internet, so not "internet-facing" */
+    return /^(fc|fd|fe8|fe9|fea|feb)|^::1$|^2001:0?db8(:|$)/i.test(host);
   return (
     /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.)/.test(
       host,
@@ -535,20 +498,6 @@ export function assetOf(host, assets) {
 /* ===== SSVC (CISA decision tree: Exploitation × Automatable × Technical impact × Mission & well-being) ===== */
 
 /* ===== SSVC (CISA decision tree: Exploitation × Automatable × Technical impact × Mission & well-being) ===== */
-export var SSVC_TREE = {
-  "none|no|partial": ["Track", "Track", "Track"],
-  "none|no|total": ["Track", "Track", "Track*"],
-  "none|yes|partial": ["Track", "Track", "Attend"],
-  "none|yes|total": ["Track", "Track", "Attend"],
-  "poc|no|partial": ["Track", "Track", "Track*"],
-  "poc|no|total": ["Track", "Track*", "Attend"],
-  "poc|yes|partial": ["Track", "Track", "Attend"],
-  "poc|yes|total": ["Track", "Track*", "Attend"],
-  "active|no|partial": ["Track", "Track", "Attend"],
-  "active|no|total": ["Track", "Attend", "Act"],
-  "active|yes|partial": ["Attend", "Attend", "Act"],
-  "active|yes|total": ["Attend", "Act", "Act"],
-};
 
 export var SSVC_HELP = {
   Act: "Fix now, out of cycle; brief leadership.",
@@ -564,104 +513,10 @@ export var SSVC_RANK = {
   Track: 1,
 };
 
-export function ssvcOf(f, asset) {
-  var txt = (f.name + " " + (f.desc || "")).toLowerCase(),
-    pv = parseVector(f.vector);
-  /* CISA: active = reliable evidence of exploitation in the wild (KEV); PoC = public exploit or proven in our own test */
-  var exploitation = f.kev
-    ? "active"
-    : f.validation === "confirmed"
-      ? "poc"
-      : f.validation === "not_reproducible"
-        ? "none"
-        : f.exploitable || (f.epss || 0) >= 0.1 || f.zeroday
-          ? "poc"
-          : "none";
-  asset = asset || {};
-  var auto = vecAutomatable(pv);
-  if (auto == null)
-    auto =
-      (asset.exposure === "internet" &&
-        /unauthenticated|remote code|pre-auth|\brce\b|injection|default .*password|null session|eternalblue|smbv1/.test(
-          txt,
-        )) ||
-      /unauthenticated access|default root|eternalblue|smbv1/.test(txt);
-  var total = vecTotalImpact(pv);
-  if (total == null)
-    total =
-      /remote code|\brce\b|arbitrary code|command execution|sql injection|default root|unauthenticated access|takeover|eternalblue|pre-auth/.test(
-        txt,
-      );
-  /* Mission & well-being (CISA): mission prevalence from tier (1 essential, 2 support, 3 minimal) × public well-being impact */
-  var prev =
-      asset.tier === 1 ? "essential" : asset.tier === 2 ? "support" : "minimal",
-    wb = asset.wellbeing || "minimal";
-  var mission =
-    prev === "essential" || wb === "irreversible"
-      ? 2
-      : prev === "support" || wb === "material"
-        ? 1
-        : 0;
-  var k =
-    exploitation +
-    "|" +
-    (auto ? "yes" : "no") +
-    "|" +
-    (total ? "total" : "partial");
-  var treeRow = SSVC_TREE[k] || ["Track", "Attend", "Act"];
-  return {
-    decision: treeRow[mission] || "Track",
-    exploitation: exploitation,
-    automatable: auto ? "yes" : "no",
-    impact: total ? "total" : "partial",
-    mission: ["low", "medium", "high"][mission],
-  };
-}
 
 /* ===== risk model (0–100, documented) ===== */
 
 /* ===== risk model (0–100, documented) ===== */
-export function riskModel(f, asset) {
-  if (f.lifecycle === "Fixed" || (f.sev === "info" && !(f.cvss > 0)))
-    return {
-      risk: 0,
-      parts: null,
-    };
-  var S = ((f.cvss > 0 ? f.cvss : DEFAULT_CVSS[f.sev]) || 0) / 10;
-  var epssVal = typeof f.epss === "number" && isFinite(f.epss) ? f.epss : 0;
-  var L = Math.max(
-    0.05,
-    epssVal,
-    f.kev ? 1 : 0,
-    f.zeroday ? 0.6 : 0,
-    f.exploitable ? 0.35 : 0,
-  );
-  if (f.validation === "confirmed") L = 1;
-  else if (f.validation === "not_reproducible") L = Math.max(0.02, L * 0.4);
-  var A =
-    {
-      1: 1,
-      2: 0.75,
-      3: 0.5,
-    }[asset.tier] || 0.75;
-  if (asset.exposure === "internet") A = Math.min(1, A + 0.15);
-  var base = 100 * S * (0.35 + 0.65 * L) * (0.55 + 0.45 * A);
-  var bonus =
-    (f.ransomware ? 6 : 0) +
-    (f.eol ? 4 : 0) +
-    (f.breached ? 5 : 0) +
-    (f.ageDays > 180 ? 3 : 0);
-  return {
-    risk: Math.min(100, Math.round(base + bonus)),
-    parts: {
-      severity: +S.toFixed(2),
-      likelihood: +L.toFixed(2),
-      asset: +A.toFixed(2),
-      base: Math.round(base),
-      bonus: bonus,
-    },
-  };
-}
 /* Threat index: chance-style union of the top 10 risks, each weighted 0.35 */
 
 /* Threat index: chance-style union of the top 10 risks, each weighted 0.35 */
@@ -892,6 +747,21 @@ export function enrichWith(f, env) {
       f.cvssSrc = "analyst";
     }
   }
+  /* no scanner vector: borrow NVD's (vector only; score and severity stay the scanner's) so SSVC sees the real
+     attack vector, e.g. AV:N/Au:N = no login needed, instead of guessing from the title */
+  if (!f.vector) {
+    var nv = cv
+      .map(function (c) {
+        return intel.nvd && intel.nvd[c];
+      })
+      .filter(function (x) {
+        return x && parseVector(x.vector);
+      })[0];
+    if (nv) {
+      f.vector = nv.vector;
+      f.vectorSrc = "NVD";
+    }
+  }
   var pv = parseVector(f.vector);
   if ((!f.cvss || f.cvss === 0) && pv) {
     var sc = vectorScore(pv);
@@ -899,6 +769,11 @@ export function enrichWith(f, env) {
   }
   f.cvssVer = pv ? pv.version : null;
   f.exploitable = computeExploitable(f);
+  /* a public exploit in Exploit-DB for one of its CVEs is direct evidence (same rule as the server's prioritizer) */
+  f.edbCount = cv.reduce(function (n, c) {
+    return n + ((intel.edb && intel.edb[c]) || 0);
+  }, 0);
+  if (f.edbCount > 0) f.exploitable = true;
   var kevHit = cv
     .map(function (c) {
       return intel.kev && intel.kev[c];
@@ -994,26 +869,27 @@ export function enrich(f) {
    key keeps its governance, and the merged finding lists both tools. Web findings keep their path-based keys, and two
    checks from the SAME scanner stay separate. */
 export function crossSourceAliases(rows) {
+  /* matched per CVE, not per exact CVE list: scanners list different extra CVEs for the same check (one tool's
+     vsftpd backdoor carries CVE-2011-2523 only, another adds CVE-2011-0762), and an exact-list match left the
+     same backdoor as several findings (B-06) */
   var first = {},
     alias = {};
   rows.forEach(function (x) {
     if (!x.cves || !x.cves.length || familyOf(x.tool) === "web") return;
     var k = x.key || fingerprint(x),
       src = sourceOf(x.tool),
-      corr =
-        String(x.host || "").toLowerCase() +
-        "|" +
-        (x.port || "") +
-        "|" +
-        x.cves
-          .map(function (c) {
-            return String(c).toUpperCase();
-          })
-          .sort()
-          .join(",");
-    var g = first[corr];
-    if (!g) first[corr] = { key: k, src: src };
-    else if (g.key !== k && g.src !== src && !alias[k]) alias[k] = g.key;
+      where = String(x.host || "").toLowerCase() + "|" + (x.port || "") + "|";
+    var target = null;
+    x.cves.forEach(function (c) {
+      var g = first[where + String(c).toUpperCase()];
+      if (!target && g && g.src !== src) target = alias[g.key] || g.key;
+    });
+    if (target && target !== k && !alias[k]) alias[k] = target;
+    var own = alias[k] || k;
+    x.cves.forEach(function (c) {
+      var ck = where + String(c).toUpperCase();
+      if (!first[ck]) first[ck] = { key: own, src: src };
+    });
   });
   return alias;
 }
@@ -1147,10 +1023,39 @@ export function runEngine(raw, batches, env?) {
       hist = [],
       cycles = [],
       cur = null,
-      lastB = null;
+      lastB = null,
+      byTool = {};
     order.forEach(function (b) {
       var occ = (byBatch[b.id] || {})[k];
       if (occ) {
+        /* across batches, like inside one: each scanner's latest rating in this open cycle counts and the worst
+           wins (Nessus Critical then Nmap High stays Critical); a re-scan by the same tool replaces its own (BUG-P04-16) */
+        if (!st || st === "fixed") byTool = {};
+        var mine = occ.tools.map(String);
+        mine.forEach(function (t) {
+          byTool[t] = occ;
+        });
+        var others = Object.keys(byTool).filter(function (t) {
+          return mine.indexOf(t) < 0;
+        });
+        if (others.length) {
+          occ = Object.assign({}, occ, {
+            tools: occ.tools.concat(
+              others.map(function (t) {
+                return byTool[t].tools[byTool[t].tools.map(String).indexOf(t)];
+              }),
+            ),
+          });
+          others.forEach(function (t) {
+            var o = byTool[t];
+            if (SEV.indexOf(o.sev) < SEV.indexOf(occ.sev)) occ.sev = o.sev;
+            if ((o.cvss || 0) > (occ.cvss || 0)) {
+              occ.cvss = o.cvss;
+              if (o.vector) occ.vector = o.vector;
+            }
+            occ.cves = uniqA((occ.cves || []).concat(o.cves || []));
+          });
+        }
         proto = occ;
         var lc;
         if (!st) {
@@ -1580,7 +1485,8 @@ export function parseEpssCsv(text) {
     n = 0,
     ci = 0,
     ei = 1,
-    pi = 2;
+    pi = 2,
+    bad = 0;
   for (var i = 0; i < lines.length; i++) {
     var l = lines[i];
     if (!l) continue;
@@ -1597,17 +1503,27 @@ export function parseEpssCsv(text) {
     }
     var c = l.split(",");
     if (!/^CVE-/i.test(c[ci])) continue;
-    out[c[ci].toUpperCase()] = [parseFloat(c[ei]), parseFloat(c[pi])];
+    /* both are probabilities: anything outside 0..1 or not a number is a bad row, not a score (BUG-P04-07) */
+    var es = Number(c[ei]),
+      ps = Number(c[pi]);
+    if (!(c[ei] !== "" && es >= 0 && es <= 1 && c[pi] !== "" && ps >= 0 && ps <= 1)) {
+      bad++;
+      continue;
+    }
+    out[c[ci].toUpperCase()] = [es, ps];
     n++;
   }
   if (!n)
     throw new Error(
-      "no cve,epss,percentile rows found — is this the FIRST EPSS CSV?",
+      bad
+        ? "every EPSS row had a score or percentile outside 0–1, so nothing was loaded"
+        : "no cve,epss,percentile rows found — is this the FIRST EPSS CSV?",
     );
   var sd = /score_date:([0-9-]{10})/.exec(meta);
   return {
     epss: out,
     epssCount: n,
+    epssSkipped: bad,
     epssDate: sd ? sd[1] : "",
     epssModel: (/model_version:([^,]+)/.exec(meta) || [])[1] || "",
   };
@@ -1822,6 +1738,52 @@ export var SELF_TESTS = [
           return x.key === "k" && x.batch === 3 && x.lifecycle === "Reopened";
         })
       );
+    },
+  ],
+  [
+    "SSVC: no vector: unauthenticated RCE is automatable, authenticated RCE is not",
+    function () {
+      var a = { tier: 2, exposure: "internal" };
+      var auto = function (name) {
+        return ssvcOf({ name: name, kev: true }, a).automatable;
+      };
+      return (
+        auto("Unauthenticated user can achieve remote code execution") === "yes" &&
+        auto("RCE that does not require authentication") === "yes" &&
+        auto("Pre-authenticated RCE in VPN gateway") === "yes" &&
+        auto("Authenticated Remote Code Execution in admin panel") === "no" &&
+        auto("Post-auth RCE via file upload") === "no" &&
+        auto("Remote code execution (requires valid credentials)") === "no"
+      );
+    },
+  ],
+  [
+    "Engine: NVD vector fills a missing scanner vector (score stays the scanner's)",
+    function () {
+      var f = enrichWith(
+        { name: "Drupal SQLi", host: "10.0.0.9", port: 80, cves: ["CVE-2014-3704"], sev: "high", cvss: 7.5 },
+        { intel: { nvd: { "CVE-2014-3704": { vector: "AV:N/AC:L/Au:N/C:P/I:P/A:P" } } } },
+      );
+      var g = enrichWith(
+        { name: "X", host: "10.0.0.9", port: 80, cves: ["CVE-2014-3704"], sev: "high", cvss: 7.5, vector: "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H" },
+        { intel: { nvd: { "CVE-2014-3704": { vector: "AV:N/AC:L/Au:N/C:P/I:P/A:P" } } } },
+      );
+      return (
+        f.vectorSrc === "NVD" &&
+        f.cvss === 7.5 &&
+        ssvcOf(f, {}).automatable === "yes" &&
+        g.vectorSrc !== "NVD" &&
+        /AV:L/.test(g.vector)
+      );
+    },
+  ],
+  [
+    "Engine: an Exploit-DB exploit for the finding's CVE makes it exploitable",
+    function () {
+      var base = { name: "Some banner disclosure", host: "10.0.0.9", port: 22, cves: ["CVE-2008-5161"], sev: "low", cvss: 3.7 };
+      var without = enrichWith(Object.assign({}, base), { intel: {} });
+      var withEdb = enrichWith(Object.assign({}, base), { intel: { edb: { "CVE-2008-5161": 2 } } });
+      return !without.exploitable && withEdb.exploitable && withEdb.edbCount === 2;
     },
   ],
   [
@@ -2056,7 +2018,9 @@ SELF_TESTS.push(
         hostOf("fe80::1") === "fe80::1" &&
         hostOf("https://[fe80::1]:8443/x") === "fe80::1" &&
         hostOf("https://app.example.com/login") === "app.example.com" &&
-        isPrivate("[fe80::1]") === true
+        isPrivate("[fe80::1]") === true &&
+        isPrivate("2001:db8::1") === true &&
+        isPrivate("2001:4860::8888") === false
       );
     },
   ],

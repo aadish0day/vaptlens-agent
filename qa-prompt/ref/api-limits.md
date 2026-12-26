@@ -20,7 +20,7 @@
 | `GET` · `POST /api/audit/:ws` · `GET /api/audit/:ws/verify` | member (`_system`: Admin only) | GET `limit` clamped to 1–5000 (default 2000); POST body 256 KB; `detail` ≤ 4000 |
 | `GET /api/intel/status` · `POST /api/intel/sync` · `GET /api/intel/cve/:cve` · `POST /api/intel/lookup` | any · Admin · any (Auditors can't refresh) · any | lookup ≤ 200 CVEs |
 | `POST /api/scans` · `GET /api/scans` · `GET /api/findings` | Admin+Lead · any · any | POST ≤ 5000 findings; scans list capped at 100; findings `limit` 1–500 (default 200) |
-| `POST /api/triage/run` · `GET /api/triage` · `GET /api/triage/:runId` · `POST /api/triage/evaluate-prompts` | Admin+Lead · any · any · Admin+Lead | run ≤ 500; list 50; dataset 1–100 |
+| `POST /api/triage/run` · `GET /api/triage` · `GET /api/triage/finding` · `GET /api/triage/:runId` · `POST /api/triage/evaluate-prompts` | Admin+Lead · any · any (workspace member; `title`+`asset` required → 400) · any · Admin+Lead | run ≤ 500; list 50; dataset 1–100 |
 | `GET /api/assistant/status` · `POST /api/assistant/ask` | any | ≤ 30 messages; ≤ 200 000 chars (413) |
 | `POST /api/approvals/request` · `GET /api/approvals` | Admin+Lead · any | list 100 |
 | `GET /api/approvals/decide` | token in the URL | |
@@ -34,7 +34,7 @@ For every limit, test min−1, min, max, max+1, the wrong type, and empty.
 | Field | Rule | Test values |
 |---|---|---|
 | username | `^[a-z0-9._-]{3,32}$` | `ab`, `abc`, 32 chars, 33 chars, `R5_Lead`, `r5 lead`, `r5_аdmin` (Cyrillic а), `../x`, `""` |
-| password | 12–256 chars; ASCII upper **and** lower; a digit or symbol; must not contain the username | 11 / 12 / 256 / 257 chars; all lowercase; no digit or symbol; contains the username; a unicode passphrase (B-19); 10 KB; 17 KB (expect 413, B-02 got 502) |
+| password | 12–256 chars; ASCII upper **and** lower; a digit or symbol; must not contain the username; must not start with `password`, `passw0rd`, `letmein`, `qwerty` or `12345`, in any case (`passwordIssues`) | 11 / 12 / 256 / 257 chars; all lowercase; no digit or symbol; contains the username; a unicode passphrase (B-19); 10 KB; 17 KB (expect 413, B-02 got 502) |
 | `idleMinutes` | integer, 5–720 | 4, 5, 720, 721, 15.5, `"15"`, null |
 | workspace name | see the route table | 128 / 129 chars, `.`, `..`, `a..b`, spaces only, `a/b`, emoji, `<b>` |
 | store `version` | optimistic integer | stale; current; `1e20` / `2147483648` (B-03 → 500); a string; a negative number |

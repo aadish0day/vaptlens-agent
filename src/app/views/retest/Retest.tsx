@@ -358,7 +358,7 @@ export function Retest(ctx) {
               });
           }}
         >
-          Check Due Retests
+          Check due retests
         </V.Button>
         {rtMsg[0] ? <span className="up-help">{rtMsg[0]}</span> : null}
       </div>

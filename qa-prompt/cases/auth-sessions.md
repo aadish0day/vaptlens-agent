@@ -1,6 +1,6 @@
 # CASES: auth, sessions, users (P03). Derived from `server/server.mjs`; line numbers as of 2026-12-18
 
-Format: `ID | origin/role | steps | expected (source)`. "Expected" is what the code does. When the code's behaviour is itself a bug, the row says **BUG?**: confirm it in neo and file it.
+Format: `ID | origin/role | steps | expected (source)`. "Expected" is what the code does. When the code's behaviour is itself a bug, the row says **BUG?**: confirm it in the browser and file it.
 
 ## Login (`server.mjs:1401-1506`)
 | ID | Who | Steps | Expected |
@@ -38,7 +38,7 @@ Format: `ID | origin/role | steps | expected (source)`. "Expected" is what the c
 | C-SES-13 | TEMP | wrong `current` | 400 `Your current password is wrong.` |
 | C-SES-14 | LOCK (`r5_lock3`), 2 tabs on `a2.localhost:8080` | in the P03 idle window (`idleMinutes=5`): work in tab A without pause; leave tab B in the background for 6 min | each tab keeps its own `lastAct` (`App.tsx:359-377`); B's timer calls `signOut()` → `AUTH.logout()` (`shell/utils.ts:5`), which ends the **shared** server session. **BUG? (Medium: an idle background tab signs out the tab you're working in, and its unsaved edits)**. Expected: activity in any tab counts, or B only locks itself |
 | C-SES-15 | LEAD | no warning before idle sign-out (`App.tsx:374-377` signs out at once) | WCAG 2.2.1 (Timing Adjustable, level A): the user must be warned and able to extend. **BUG? (Medium, WCAG A)** |
-| C-SES-16 | LEAD | `signOut` waits for `P.idle()` with no `catch` (`shell/utils.ts:5-15`). Click Sign out (a) while a store save is retrying (`__qaFault('/api/stores',{status:503})`), (b) while a store is blocked by a 409, (c) with `POST /api/auth/logout` failing (`[neo-fault]` 500 / network) | Sign out always completes, or says why it can't (unsaved work) and offers a choice. A button that does nothing, or a session left alive server-side after the UI says "Signed out", is a FAIL |
+| C-SES-16 | LEAD | `signOut` waits for `P.idle()` with no `catch` (`shell/utils.ts:5-15`). Click Sign out (a) while a store save is retrying (`__qaFault('/api/stores',{status:503})`), (b) while a store is blocked by a 409, (c) with `POST /api/auth/logout` failing (`[fault]` 500 / network) | Sign out always completes, or says why it can't (unsaved work) and offers a choice. A button that does nothing, or a session left alive server-side after the UI says "Signed out", is a FAIL |
 
 ## Passwords (`passwordIssues`, `:621`)
 | ID | Steps | Expected |
@@ -47,7 +47,7 @@ Format: `ID | origin/role | steps | expected (source)`. "Expected" is what the c
 | C-PW-02 | `alllowercase123` | `upper and lower case` |
 | C-PW-03 | `NoDigitsOrSymbols` | `a number or symbol` |
 | C-PW-04 | password contains the username, in any case | refused (case-insensitive `includes`) |
-| C-PW-05 | `Pässwörd ünïcödé phrase` | refused: `/[a-z]/` and `/[A-Z]/` are ASCII-only (B-19). A long unicode passphrase can't be set. **BUG?** (UX) |
+| C-PW-05 | a passphrase with no ASCII letters, e.g. `пароль пароль пароль` (`Pässwörd ünïcödé phrase` still has ASCII letters and passes) | refused: `/[a-z]/` and `/[A-Z]/` are ASCII-only (B-19). A long unicode passphrase can't be set. **BUG?** (UX) |
 | C-PW-06 | `PwMeter.tsx` vs server | the meter must never say "strong" for a value the server refuses |
 
 ## Users (`:1559-1728`)
@@ -88,7 +88,7 @@ Access rule (`requireWorkspace`):
 | C-WS-04 | ADMIN | add an existing member | 409 `User is already a member of this workspace.` |
 | C-WS-05 | ADMIN | member `userId` containing `'` or `;` | 400 `Invalid characters in userId.` |
 | C-WS-06 | LEAD | create a workspace with a duplicate name | 409 `A workspace with that name already exists.` |
-| C-WS-07 | LEAD | create a workspace in DataDrawer → Workspaces, then `GET /api/stores/<it>` from EVIL | the client sends only `{name}` (`store.ts:348`), so `is_restricted=0` and there are no members. **Every user, including EVIL, can read and write it** until an admin adds a member through the API, and there is no members UI to do that. **BUG (High: new workspaces are exposed by default)**. Confirm in neo |
+| C-WS-07 | LEAD | create a workspace in DataDrawer → Workspaces, then `GET /api/stores/<it>` from EVIL | the client sends only `{name}` (`store.ts:348`), so `is_restricted=0` and there are no members. **Every user, including EVIL, can read and write it** until an admin adds a member through the API, and there is no members UI to do that. **BUG (High: new workspaces are exposed by default)**. Confirm in the browser |
 | C-WS-08 | ADMIN | add a member, then remove the last member | the workspace stays restricted (`is_restricted=1`), so only admins can open it. Expected; check the UI explains this |
 | C-WS-09 | LEAD | `GET /api/workspaces` | lists only workspaces the Lead can open (`:1758`: open ones plus memberships); never names restricted workspaces they can't open |
 

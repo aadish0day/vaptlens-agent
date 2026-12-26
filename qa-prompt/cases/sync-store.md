@@ -7,7 +7,7 @@ How it works:
 - When a save fails, the outcome depends on the status code (rows below).
 
 Notes:
-- `[neo-fault]` rows use `__qaFault`. Run the real-server variant too wherever possible.
+- `[fault]` rows use `__qaFault`. Run the real-server variant too wherever possible.
 - Nothing in `src/` registers `beforeunload`.
 
 ## Outcomes per status (`store.ts:243-270`)

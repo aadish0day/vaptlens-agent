@@ -511,7 +511,7 @@ export function Sla(ctx) {
                 );
               }}
             >
-              CSV
+              Export CSV
             </V.Button>,
             <V.Button
               key="v"

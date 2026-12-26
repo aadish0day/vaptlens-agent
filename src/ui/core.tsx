@@ -111,6 +111,8 @@ export function useDialog(onClose) {
       el = ref.current,
       token = {};
     LAYERS.push(token);
+    /* the page behind an open dialog or drawer doesn't scroll (BUG-P09-06); the last one to close unlocks it */
+    if (LAYERS.length === 1) document.documentElement.style.overflow = "hidden";
     function focusables() {
       return el
         ? Array.prototype.filter.call(
@@ -181,6 +183,7 @@ export function useDialog(onClose) {
     return function () {
       var i = LAYERS.indexOf(token);
       if (i >= 0) LAYERS.splice(i, 1);
+      if (!LAYERS.length) document.documentElement.style.overflow = "";
       document.removeEventListener("keydown", onKey, true);
       if (prev && prev.focus)
         try {

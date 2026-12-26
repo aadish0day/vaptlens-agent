@@ -1,4 +1,5 @@
 {
+  "id": "NnbqwORH4V5ty3Po",
   "name": "VAPTLens Critical Finding Approval",
   "description": "Receives critical finding approval requests from VAPTLens, validates the payload, emails the reporting manager with approve/reject links and AI reasoning, and confirms dispatch back to VAPTLens.",
   "nodes": [
@@ -30,7 +31,7 @@
     },
     {
       "parameters": {
-        "content": "### Structured Error Responses\nReturns HTTP 400 on schema validation failures and sanitized HTTP 502 on SMTP or VAPTLens callback errors.",
+        "content": "### Replies and failures\nValid requests get **202 Accepted** right away, before email and callback, so VAPTLens never times out and re-sends. Repeats of the same approval within 24 h get **200 duplicate_ignored**. Invalid payloads get **400**. If the email or the API callback still fails after retries, the failure is reported back to VAPTLens (event `approval_email_failed`, shown as failed in its workflow trail) and **Fail: Approval Dispatch** stops the run and the *VAPTLens Error Alerts* workflow emails on-call.",
         "height": 304,
         "width": 768,
         "color": 3
@@ -125,13 +126,13 @@
         "subject": "={{ '[VAPTLens] ' + $json.body.severity + ' Finding Approval Required: ' + $json.body.title }}",
         "emailFormat": "html",
         "html": "={{ (() => {\n  const b = $json.body || {};\n  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n  return [\n    '<h2>VAPTLens Critical Finding Approval Required</h2>',\n    '<p><strong>Finding:</strong> ' + esc(b.title) + ' (<code>' + esc(b.findingId) + '</code>)</p>',\n    '<p><strong>Severity:</strong> ' + esc(b.severity) + ' &nbsp;|&nbsp; <strong>Risk Score:</strong> ' + esc(b.riskScore) + '/100</p>',\n    b.asset ? '<p><strong>Asset:</strong> ' + esc(b.asset) + '</p>' : '',\n    '<p><strong>AI Triage Reasoning:</strong><br>' + esc(b.aiReasoning) + '</p>',\n    '<p style=\"margin-top:20px;\">',\n    '<a href=\"' + esc(b.approveUrl) + '\" style=\"display:inline-block;padding:10px 18px;background:#16a34a;color:#ffffff;text-decoration:none;border-radius:6px;margin-right:12px;\">Approve</a>',\n    '<a href=\"' + esc(b.rejectUrl) + '\" style=\"display:inline-block;padding:10px 18px;background:#dc2626;color:#ffffff;text-decoration:none;border-radius:6px;\">Reject</a>',\n    '</p>',\n    '<p style=\"color:#6b7280;font-size:12px;\">Decision links are single-use and time-limited.</p>'\n  ].join('\\n');\n})() }}",
-        "options": {}
+        "options": {"appendAttribution": false}
       },
       "id": "a1b2c3d4-0001-4000-8000-000000000013",
       "name": "Send Approval Email to Manager",
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
-      "position": [1104, 176],
+      "position": [1776, 288],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000,
@@ -161,7 +162,7 @@
       "name": "Callback VAPTLens Approval API",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1392, 176],
+      "position": [2016, 288],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000,
@@ -173,28 +174,6 @@
           "name": "VAPTLens API Header Auth"
         }
       }
-    },
-    {
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({\n  status: 'dispatched',\n  findingId: $('Validate Schema').item.json.body.findingId,\n  approvalId: $('Validate Schema').item.json.body.approvalId || null,\n  notifiedAt: $now.toISO()\n}) }}",
-        "options": {
-          "responseCode": 200,
-          "responseHeaders": {
-            "entries": [
-              {
-                "name": "Content-Type",
-                "value": "application/json"
-              }
-            ]
-          }
-        }
-      },
-      "id": "a1b2c3d4-0001-4000-8000-000000000015",
-      "name": "Respond 200 Approval Dispatched",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
-      "position": [1680, 176]
     },
     {
       "parameters": {
@@ -220,10 +199,53 @@
     },
     {
       "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Drop repeats of the same approval request for 24 h (e.g. the API retried after a slow reply).\n// Workflow static data persists across production executions of this active workflow.\n// ponytail: static data is saved when an execution finishes, so two identical requests in flight\n// at once both pass; the early 202 removes the API retries that caused that. Shared store (DB) if it matters.\nconst sd = $getWorkflowStaticData('global');\nconst now = Date.now();\nconst DAY = 24 * 60 * 60 * 1000;\nsd.seen = Object.fromEntries(Object.entries(sd.seen || {}).filter(([, t]) => now - t < DAY));\nreturn $input.all().map((item) => {\n  const b = item.json.body || {};\n  const key = String(b.approvalId || b.findingId) + '|' + String(b.managerEmail || '');\n  const duplicate = Boolean(sd.seen[key]);\n  if (!duplicate) sd.seen[key] = now;\n  return { json: { ...item.json, duplicate } };\n});"
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000020",
+      "name": "Check Duplicate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1056, 176],
+      "notes": "Idempotency: same approvalId (or findingId) + manager within 24 h is answered but not emailed again."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "approval-duplicate-check",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000021",
+      "name": "If Duplicate",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1296, 176]
+    },
+    {
+      "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({\n  error: 'upstream_error',\n  message: 'Failed to dispatch approval email or confirm with VAPTLens API'\n}) }}",
+        "responseBody": "={{ JSON.stringify({\n  status: 'duplicate_ignored',\n  findingId: $json.body.findingId,\n  approvalId: $json.body.approvalId || null\n}) }}",
         "options": {
-          "responseCode": 502,
+          "responseCode": 200,
           "responseHeaders": {
             "entries": [
               {
@@ -234,12 +256,83 @@
           }
         }
       },
-      "id": "a1b2c3d4-0001-4000-8000-000000000017",
-      "name": "Respond 502 Upstream Error",
+      "id": "a1b2c3d4-0001-4000-8000-000000000022",
+      "name": "Respond 200 Duplicate Ignored",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [1680, 416],
-      "notes": "Sanitized 502 error response; avoids leaking SMTP credentials, headers, or internal stack traces."
+      "position": [1536, 64]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  status: 'accepted',\n  executionId: $execution.id,\n  findingId: $json.body.findingId,\n  approvalId: $json.body.approvalId || null,\n  acceptedAt: $now.toISO()\n}) }}",
+        "options": {
+          "responseCode": 202,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000023",
+      "name": "Respond 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1536, 288],
+      "notes": "Answers VAPTLens before the slow SMTP and callback steps so the API never times out and re-sends."
+    },
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-0001-4000-8000-000000000024",
+      "name": "Approval Dispatch Complete",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [2256, 288]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'Approval dispatch failed for finding ' + $('Check Duplicate Request').item.json.body.findingId }}"
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000025",
+      "name": "Fail: Approval Dispatch",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [2256, 496],
+      "notes": "Fails the execution on purpose so the VAPTLens Error Alerts workflow emails the on-call address."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://sync:8787/api/approvals/webhook",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  event: 'approval_email_failed',\n  findingId: $('Check Duplicate Request').item.json.body.findingId,\n  approvalId: $('Check Duplicate Request').item.json.body.approvalId || null,\n  failedStep: 'Send Approval Email to Manager',\n  error: typeof $json.error === 'string' ? $json.error : (($json.error && $json.error.message) || 'unknown error'),\n  executionId: $execution.id,\n  failedAt: $now.toISO()\n}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000026",
+      "name": "Report Failure to VAPTLens",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2016, 496],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "notes": "VAPTLens already got 202, so this is how its approval trail learns the email never went out (shown as failed, audit APPROVAL_DISPATCH_FAILED).",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_VAPTLENS_API_HEADER_AUTH_ID",
+          "name": "VAPTLens API Header Auth"
+        }
+      }
     }
   ],
   "connections": {
@@ -269,7 +362,7 @@
       "main": [
         [
           {
-            "node": "Send Approval Email to Manager",
+            "node": "Check Duplicate Request",
             "type": "main",
             "index": 0
           }
@@ -277,6 +370,46 @@
         [
           {
             "node": "Respond 400 Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Duplicate Request": {
+      "main": [
+        [
+          {
+            "node": "If Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Duplicate": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Duplicate Ignored",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 202 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 202 Accepted": {
+      "main": [
+        [
+          {
+            "node": "Send Approval Email to Manager",
             "type": "main",
             "index": 0
           }
@@ -294,7 +427,7 @@
         ],
         [
           {
-            "node": "Respond 502 Upstream Error",
+            "node": "Report Failure to VAPTLens",
             "type": "main",
             "index": 0
           }
@@ -305,14 +438,32 @@
       "main": [
         [
           {
-            "node": "Respond 200 Approval Dispatched",
+            "node": "Approval Dispatch Complete",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Respond 502 Upstream Error",
+            "node": "Fail: Approval Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report Failure to VAPTLens": {
+      "main": [
+        [
+          {
+            "node": "Fail: Approval Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail: Approval Dispatch",
             "type": "main",
             "index": 0
           }
@@ -323,7 +474,8 @@
   "pinData": {},
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "errorWorkflow": "vlErrorAlerts001"
   },
   "meta": {
     "templateCredsSetupCompleted": false,

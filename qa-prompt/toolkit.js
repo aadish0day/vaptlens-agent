@@ -1,4 +1,4 @@
-// VAPTLens QA in-page toolkit. Paste the whole IIFE into neo evaluate_in_page after EVERY page load / reload.
+// VAPTLens QA in-page toolkit. Installed on every page load / reload by Playwright's context.addInitScript({ path }).
 // store.ts calls the global fetch, so the wrapper sees all app traffic. Pre-install requests: performance.getEntriesByType('resource').
 // API: __qaLog · __qaFault(match,{method,status|'network',delayMs,times}) · __qaFaultClear() · __qaControls() · __qaMark() · __qaEffect(pre)
 //      __qaContrast() · __qaOverflow() · __qaPerf() (lcp, cls, inpMax, long tasks, heap) · __qaBlobs (exported Blobs: await __qaBlobs.at(-1).text())

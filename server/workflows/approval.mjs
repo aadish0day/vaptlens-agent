@@ -10,6 +10,10 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
+/* any of the documented offline switches keeps AI and webhook traffic on the local network (same rule as intel.mjs) */
+const offlineMode = () =>
+  ["VL_OFFLINE", "OFFLINE", "AIRGAPPED"].some((k) => process.env[k] === "1");
+
 /** Process-wide fallback secret generated once at module load when env is unset. */
 const PROCESS_DEFAULT_SECRET = randomBytes(32).toString("hex");
 
@@ -27,8 +31,10 @@ export const DEFAULT_SLA_DAYS = Object.freeze({
   info: 360,
 });
 
+/* "escalated": still waiting for a decision, after the SLA escalation re-sent it (BUG-P07-16) */
 export const APPROVAL_STATUSES = Object.freeze([
   "pending",
+  "escalated",
   "approved",
   "rejected",
   "expired",
@@ -47,6 +53,7 @@ export const TICKET_STATUSES = Object.freeze([
 
 export const RETEST_STATUSES = Object.freeze([
   "requested",
+  "due",
   "scheduled",
   "running",
   "fixed",
@@ -56,7 +63,8 @@ export const RETEST_STATUSES = Object.freeze([
 ]);
 
 const APPROVAL_TRANSITIONS = Object.freeze({
-  pending: new Set(["approved", "rejected", "expired", "cancelled"]),
+  pending: new Set(["escalated", "approved", "rejected", "expired", "cancelled"]),
+  escalated: new Set(["approved", "rejected", "expired", "cancelled"]),
   approved: new Set(["cancelled"]),
   rejected: new Set(["pending"]),
   expired: new Set(["pending", "cancelled"]),
@@ -74,7 +82,8 @@ const TICKET_TRANSITIONS = Object.freeze({
 });
 
 const RETEST_TRANSITIONS = Object.freeze({
-  requested: new Set(["scheduled", "running", "fixed", "still_open", "failed", "cancelled"]),
+  requested: new Set(["due", "scheduled", "running", "fixed", "still_open", "failed", "cancelled"]),
+  due: new Set(["scheduled", "running", "fixed", "still_open", "failed", "cancelled"]),
   scheduled: new Set(["running", "fixed", "still_open", "failed", "cancelled"]),
   running: new Set(["fixed", "still_open", "failed", "cancelled"]),
   still_open: new Set(["requested", "scheduled", "running", "fixed", "cancelled"]),
@@ -259,6 +268,8 @@ export function verifyWebhookSignature(rawBody, signatureHeader, timestampHeader
     timestampHeader !== null &&
     String(timestampHeader).trim() !== "";
 
+  /* a signature always covers a timestamp: without one, a captured request could be replayed forever (BUG-P07-12) */
+  if (!hasTimestamp) return false;
   let signedMessage = bodyStr;
   if (hasTimestamp) {
     const tsStr = String(timestampHeader).trim();
@@ -284,6 +295,18 @@ export function verifyWebhookSignature(rawBody, signatureHeader, timestampHeader
   }
 
   return timingSafeEqual(providedBuf, expectedBuf);
+}
+
+/* Signatures already accepted, until their timestamp leaves the freshness window: a replay inside the window is
+   refused too (BUG-P07-12). In memory; a restart forgets them, and the window bounds what that allows. */
+const seenSignatures = new Map();
+export function isReplayedSignature(signatureHeader) {
+  const nowMs = Date.now();
+  for (const [k, exp] of seenSignatures) if (exp <= nowMs) seenSignatures.delete(k);
+  const key = String(signatureHeader || "");
+  if (seenSignatures.has(key)) return true;
+  seenSignatures.set(key, nowMs + 2 * WEBHOOK_MAX_CLOCK_SKEW_SEC * 1000);
+  return false;
 }
 
 /**
@@ -368,7 +391,7 @@ export async function dispatchToN8n({
     };
   }
 
-  if (process.env.VL_OFFLINE === "1" && !mockFetch && !isLocalWebhookUrl(parsedUrl)) {
+  if (offlineMode() && !mockFetch && !isLocalWebhookUrl(parsedUrl)) {
     return {
       status: "dry_run",
       executionId: "dry-" + randomBytes(6).toString("hex"),

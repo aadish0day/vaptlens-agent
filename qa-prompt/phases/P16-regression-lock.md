@@ -15,7 +15,7 @@ Goal: every **confirmed** server-side bug gets an automated check, so a fix can'
   ```
   Once a bug is fixed, unwrap its check so it becomes a normal assertion.
 - Each check uses `check.mjs`'s own `client()` cookie jar and temp SQLite. Create users and workspaces inside the check, with unique names.
-- `npm test` chains 10 suites and stops at the first failure. Add checks to `server/check.mjs` only (it owns the server client). Run `node server/check.mjs` directly while iterating.
+- `npm test` chains every suite in `package.json` `test` and stops at the first failure. Add checks to `server/check.mjs` only (it owns the server client). Run `node server/check.mjs` directly while iterating.
 - After adding checks, run `npm test` and `VL_KNOWN_BUGS=1 npm test`. The first must pass; the second must fail **only** on the open IDs. Paste both outputs into `phase-16-regression.md`.
 
 ## Checks to write (only for bugs P15 confirmed; the request sequence is in the case row)

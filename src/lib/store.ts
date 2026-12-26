@@ -49,14 +49,36 @@ export function api(
     function (res) {
       clearTimeout(timer);
       return res
-        .json()
+        .text()
         .catch(function () {
-          return null;
+          return "";
         })
-        .then(function (data) {
+        .then(function (text) {
+          var data = null,
+            unreadable = false;
+          if (text)
+            try {
+              data = JSON.parse(text);
+            } catch (e) {
+              unreadable = true;
+            }
+          /* a 200 we can't read is not an empty answer: treating it as one shows an empty workspace and saves
+             defaults over it (BUG-P09-01) */
+          if (res.ok && unreadable) {
+            var bad = new Error(
+              "The server sent an answer VAPTLens couldn't read. Nothing was changed; try again.",
+            ) as ApiError;
+            bad.status = 502;
+            throw bad;
+          }
           if (res.ok) return data;
           var err = new Error(
-            (data && data.error) || "Request failed (" + res.status + ")",
+            (data && data.error) ||
+              (res.status === 413
+                ? "That's too large to send to the server."
+                : res.status >= 502 && res.status <= 504
+                  ? "The VAPTLens server isn't answering right now (" + res.status + "). Try again in a moment."
+                  : "Request failed (" + res.status + ")"),
           ) as ApiError;
           err.status = res.status;
           if (data) {
@@ -88,7 +110,7 @@ const enc = encodeURIComponent;
 
 /* ---------- events: save status, conflicts, refusals, lost session ---------- */
 export type StoreEvent =
-  | { type: "status"; state: "saved" | "saving" | "offline" }
+  | { type: "status"; state: "saved" | "saving" | "offline" | "busy" }
   | { type: "conflict"; store: string; by?: string }
   | { type: "refused"; store: string; message: string }
   | { type: "auth"; message: string };
@@ -125,6 +147,11 @@ export var P: any = {
   readOnly: false,
   isAdmin: false,
 
+  /* the session ended without a 401 reaching us (e.g. the activity ping saw no user): back to sign-in */
+  authLost: function (message?: string) {
+    emit({ type: "auth", message: message || "" });
+  },
+
   on: function (fn: (e: StoreEvent) => void) {
     listeners.push(fn);
     return function () {
@@ -156,16 +183,36 @@ export var P: any = {
     ]).then(function (r) {
       var remote = r[0] || {},
         out: Record<string, any> = {};
+      /* edits that never reached the server (signed out mid-save, offline) survive a reload of the same
+         workspace: re-sent if nobody saved that store since, otherwise reported as a conflict */
+      var keep = ws === cacheWs ? P._pending : {},
+        baseVer: Record<string, number> = {};
+      Object.keys(keep).forEach(function (n) {
+        baseVer[n] = cache[n] ? cache[n].version : 0;
+      });
       cache = {};
       evCache = {};
       cacheWs = ws;
       P._blocked = {};
       P._pending = {};
       P._chain = {};
+      var resend: string[] = [];
       STORE_NAMES.forEach(function (n) {
         var x = remote[n];
         cache[n] = entryOf(x ? x.data : null, x ? x.version : 0);
         out[n] = cache[n].data;
+        if (!(n in keep)) return;
+        if (cache[n].version === baseVer[n]) {
+          P._pending[n] = keep[n];
+          out[n] = keep[n];
+          resend.push(n);
+        } else {
+          P._blocked[n] = "conflict";
+          emit({ type: "conflict", store: n, by: x && x.by });
+        }
+      });
+      resend.forEach(function (n) {
+        P._enqueue(n);
       });
       out.audit = r[1].entries;
       out.auditTotal = r[1].total;
@@ -202,6 +249,9 @@ export var P: any = {
 
   _enqueue: function (name: string) {
     var prev = P._chain[name] || Promise.resolve();
+    /* the server accepts a VEX false positive only when the vex store already holds the statement */
+    if (name === "remediation" && P._chain.vex)
+      prev = Promise.all([prev, P._chain.vex]);
     var run = prev.then(function () {
       return P._flush(name);
     });
@@ -242,28 +292,37 @@ export var P: any = {
       },
       function (e: ApiError) {
         if (e.status === 409) {
+          /* our own earlier attempt landed (the reply was lost or timed out): the stored value is exactly what we
+             sent, so it's saved, not someone else's change (BUG-P04-13) */
+          if (e.data && e.data.data !== undefined && ws === cacheWs && JSON.stringify(e.data.data) === json) {
+            cache[name] = { data: obj, version: e.data.version, json: json };
+            if (P._pending[name] === obj) delete P._pending[name];
+            if (!P.hasUnsaved()) emit({ type: "status", state: "saved" });
+            return true;
+          }
           /* someone else saved first: keep their version, stop writing this store until the user reloads */
           P._blocked[name] = "conflict";
           delete P._pending[name];
           emit({ type: "conflict", store: name, by: e.data && e.data.by });
+          /* nothing is being saved for it any more: don't leave the header on SAVING… (BUG-P04-14) */
+          if (!P.hasUnsaved()) emit({ type: "status", state: "saved" });
           return false;
         }
-        if (
-          e.status === 403 ||
-          e.status === 404 ||
-          e.status === 400 ||
-          e.status === 413
-        ) {
+        /* any other "no" from the server (400, 403, 404, 413, 415, 421 wrong host, 423 locked…) won't change on a
+           retry; only 408 and 429 (and 5xx / no answer, below) are worth sending again (BUG-P13-03) */
+        if (e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) {
           /* the server said no (role, separation of duties, size…): what's on screen no longer matches what's
              stored, so stop writing this store until the user reloads instead of re-sending it with every edit */
           P._blocked[name] = "refused";
           delete P._pending[name];
           emit({ type: "refused", store: name, message: e.message });
+          if (!P.hasUnsaved()) emit({ type: "status", state: "saved" });
           return false;
         }
         if (e.status === 401) return false;
-        /* network or server trouble: keep the value and retry with backoff */
-        emit({ type: "status", state: "offline" });
+        /* network or server trouble: keep the value and retry with backoff. 429/408 mean the server is up
+           but asked us to slow down: say that, not "unreachable" (C-SYNC-04) */
+        emit({ type: "status", state: e.status === 429 || e.status === 408 || e.status === 503 ? "busy" : "offline" });
         P._scheduleRetry();
         return false;
       },
@@ -340,7 +399,7 @@ export var WS = {
     } catch (e) {}
   },
   list: function (): Promise<
-    { name: string; createdAt: string; createdBy: string }[]
+    { name: string; createdAt: string; createdBy: string; restricted?: boolean }[]
   > {
     return api("/api/workspaces");
   },
@@ -382,6 +441,9 @@ export var WS = {
       body: user,
     });
   },
+  openToAll: function (ws: string) {
+    return api("/api/workspaces/" + enc(ws) + "/open", { method: "POST", body: {} });
+  },
   removeMember: function (ws: string, userIdOrName: string) {
     return api("/api/workspaces/" + enc(ws) + "/members/" + enc(userIdOrName), {
       method: "DELETE",
@@ -391,10 +453,10 @@ export var WS = {
 
 /* ---------- audit log: appended and hash-chained by the server, stamped with the signed-in user ---------- */
 export var AUDIT = {
-  append: function (action: string, detail: string, ref?: any) {
+  append: function (action: string, detail: string, ref?: any, ws?: string) {
     var body: any = { action: action, detail: detail };
     if (ref) body.ref = ref;
-    return api("/api/audit/" + enc(WS.current()), {
+    return api("/api/audit/" + enc(ws || WS.current()), {
       method: "POST",
       body: body,
     });
@@ -619,6 +681,14 @@ export var TRIAGE = {
   get: function (runId: string): Promise<TriageRunResponse> {
     return api("/api/triage/" + enc(runId));
   },
+  /* latest saved result for one finding, matched on its redacted title, host alias and port */
+  forFinding: function (q: { title: string; asset: string; port?: any }, ws?: string): Promise<TriageRunResponse> {
+    return api(
+      "/api/triage/finding?workspace=" + enc(ws || WS.current()) +
+        "&title=" + enc(q.title) + "&asset=" + enc(q.asset) +
+        (q.port != null && q.port !== "" ? "&port=" + enc(String(q.port)) : ""),
+    );
+  },
   evaluatePrompts: function (payload: {
     dataset: any[];
     strategies?: string[];
@@ -660,13 +730,23 @@ export var APPROVALS = {
     ok: boolean;
     approvalId: string;
     status: string;
-    approveUrl: string;
-    rejectUrl: string;
     dispatchStatus: string;
   }> {
     return api("/api/approvals/request", {
       method: "POST",
       body: Object.assign({ workspace: WS.current() }, payload),
+    });
+  },
+  resend: function (id: string): Promise<{ ok: boolean; dispatchStatus: string; expiresAt: string }> {
+    return api("/api/approvals/" + encodeURIComponent(id) + "/resend", {
+      method: "POST",
+      body: {},
+    });
+  },
+  cancel: function (id: string, reason?: string): Promise<{ ok: boolean; status: string }> {
+    return api("/api/approvals/" + encodeURIComponent(id) + "/cancel", {
+      method: "POST",
+      body: { reason: reason || "" },
     });
   },
   escalate: function (payload?: {

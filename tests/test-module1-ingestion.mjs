@@ -326,7 +326,7 @@ await check("PARSE-04: CycloneDX (test-data/synthetic-cyclonedx.json) auto-detec
 await check("PARSE-05: Nuclei JSONL (test-data/synthetic-nuclei.jsonl) auto-detects & normalizes", async () => {
   const raw = readFileSync("test-data/synthetic-nuclei.jsonl", "utf8");
   const res = core.parseScanText("synthetic-nuclei.jsonl", raw);
-  assert.equal(res.format, "Nuclei JSON");
+  assert.equal(res.format, "Nuclei JSON · 1 unreadable line skipped"); // B-12
   assert.equal(res.tool, "Nuclei");
   assertCommonSchema(res.rows, "Nuclei");
 });

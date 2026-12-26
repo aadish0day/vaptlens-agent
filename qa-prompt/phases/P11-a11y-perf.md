@@ -1,5 +1,5 @@
 # P11: Accessibility (WCAG 2.2 AA) & performance (T1; CARRY P11 items)
-Load: `core.md`. **Cases:** `cases/auth-sessions.md` (C-SES-14/15), `cases/prod-readiness.md` (C-LOAD-04/05), `cases/spec-and-changes.md` §B (C-SPEC-03…08: all 17 themes for contrast, `hc` 7:1, `cvd` + greyscale, focus, 44 px coarse targets, reduced motion), C-CHG-10/13
+Load: `core.md`. **Cases:** `cases/cli-neo.md` (C-NEO-02/03, C-BRW-07, C-BRW-09), `cases/auth-sessions.md` (C-SES-14/15), `cases/prod-readiness.md` (C-LOAD-04/05), `cases/spec-and-changes.md` §B (C-SPEC-03…08: all 17 themes for contrast, `hc` 7:1, `cvd` + greyscale, focus, 44 px coarse targets, reduced motion), C-CHG-10/13
 
 axe-core can't be injected: CSP blocks it, and it isn't installed. **Don't add dependencies.** Use the toolkit and the accessibility tree instead.
 
@@ -50,6 +50,6 @@ Screen reader: `NOT TESTED` (no screen reader on the host). The accessibility tr
 - **Scrolling:** `VirtualList` with 100k rows.
 - **WebGL:** CPU use on `/`.
 - **Slow network:** `__qaFault('/', {delayMs: 2000})`.
-- **Lighthouse:** `NEO-LIMIT`, unless neo can run it.
+- **Lighthouse:** `PW-LIMIT`, unless `lighthouse` is installed; then point it at the Chromium Playwright installed (`CHROME_PATH`).
 
 **Exit:** WCAG SC table and perf table written to `phase-11-a11y-perf.md`.

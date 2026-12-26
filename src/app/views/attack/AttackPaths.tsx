@@ -197,7 +197,7 @@ export function AttackPaths(ctx) {
           }
         />
         <V.KpiCard
-          label="Crown jewels reachable"
+          label="Crown Jewels reachable"
           value={g.reached.length + " / " + g.jewels.length}
           sub={
             "Tier 1 assets on at least one path" +
@@ -246,7 +246,7 @@ export function AttackPaths(ctx) {
                 role="group"
                 aria-label="Attack graph from the internet to crown jewels"
               >
-                {["Internet", "Entry points", "Pivots", "Crown jewels"].map(
+                {["Internet", "Entry points", "Pivots", "Crown Jewels"].map(
                   function (t, i) {
                     return (
                       <text
@@ -330,8 +330,8 @@ export function AttackPaths(ctx) {
                     reach = g.reached.indexOf(hh) >= 0,
                     roleLabel = jew
                       ? reach
-                        ? "Crown jewel (reachable)"
-                        : "Crown jewel"
+                        ? "Crown Jewel (reachable)"
+                        : "Crown Jewel"
                       : col[hh] === 1
                         ? "Entry point"
                         : "Pivot host",

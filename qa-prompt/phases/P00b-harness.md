@@ -45,7 +45,7 @@ Plus fixtures for the other phases:
 - **Evidence:** PNG/JPEG/WebP/GIF/SVG/HTML/BMP; a 3.2 MB PNG (C-EV-04)
 - **Logos:** a PNG, a script SVG, a 20 MB image (V-REP-02)
 
-## H2: Independent oracle (`harness/oracle.mjs` → `oracle/*.json`)
+## H2: Independent oracle (`harness/oracle.py` → `oracle/*.json`; Python, so it can't import the app's engine)
 **Rules:**
 - **Do not import** anything from `src/` or `server/`. Write small independent readers for the 7 `test-data` files (`dataset/` holds only a README on 2026-12-16; PRODUCT.md says otherwise: C-SPEC-12). For XML, plain regex extraction of `ReportHost`/`ReportItem` is enough.
 - Output per file and combined:
@@ -54,7 +54,7 @@ Plus fixtures for the other phases:
   - unique hosts and CVEs
   - per host and total: ALE (C-ENG-60…64)
   - dashboard measures for the default widgets (C-ENG-70…75)
-  - per finding: CVSS, KEV (from `server/kev-bundled.json` is allowed: it's data, not code), SLA `daysLeft` for a given `AS_OF`, risk per C-ENG-20 formula, SSVC per C-ENG-30 tree, ALE
+  - per finding: CVSS, KEV (from `server/kev-bundled.json` is allowed: it's data, not code), SLA `daysLeft` for a given `AS_OF`, risk per C-ENG-20 formula (with the EOL floor, C-ENG-24), SSVC per C-ENG-30 tree, ALE. The app now scores with live EPSS/KEV from `/api/intel/lookup` (C-CHG-30): compare against an app started with `VL_OFFLINE=1`, or feed the harness the EPSS values that lookup returned
 - Add `--as-of YYYY-MM-DD` and `--tier host=1,...` options, so P05 and P13 can recompute after changes.
 - Self-check: the oracle reproduces the worked examples C-ENG-01/02/20/21/22 exactly.
 

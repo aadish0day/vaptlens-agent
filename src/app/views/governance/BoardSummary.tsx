@@ -73,7 +73,7 @@ export function BoardSummary(p) {
       (m.slaCompliance == null ? "n/a" : m.slaCompliance + "%") +
       " · MTTR " +
       (m.mttrAll == null ? "n/a" : m.mttrAll + " days") +
-      " · known-exploited past due: " +
+      " · known-exploited past CISA's KEV due date: " +
       m.kevOverdue,
     "Top risks: " +
       top

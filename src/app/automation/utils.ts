@@ -66,11 +66,9 @@ export function digestMd(ctx) {
   var L = [
     "# VAPTLens digest · " + AS_OF,
     "",
-    "Scan **" +
-      last.label +
-      "** (" +
-      last.date +
-      ") · " +
+    /* an empty workspace has no scan yet (BUG-P04-17) */
+    (last ? "Scan **" + last.label + "** (" + last.date + ")" : "No scans yet") +
+      " · " +
       a.length +
       " active findings · threat index " +
       threatIndex(a) +

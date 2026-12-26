@@ -26,7 +26,8 @@ export default defineConfig({
       output: {
         manualChunks: {
           react: ["react", "react-dom", "react-grid-layout"],
-          export: ["jspdf", "html2canvas"],
+          /* no manual chunk for jspdf/html2canvas: they load on demand (export.ts), and a manual chunk took Vite's
+             preload helper with it, so every page preloaded 600 KB of PDF code (BUG-P04-18 / P11-08) */
           csv: ["papaparse"],
         },
       },

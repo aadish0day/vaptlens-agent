@@ -40,7 +40,7 @@ Source: `parseScanTextRaw` (`src/lib/parsers.ts:1389`). Detection runs in this o
 | C-PAR-12 | a CSV with a `;` / tab delimiter, CRLF, lowercase or reordered headers, a missing `Host` | detected, or the column-mapping UI appears (`Map required columns`) |
 | C-PAR-13 | a Nessus CSV with severity 0–4 vs a generic CSV with words | Nessus is mapped through the 0-4 scale; generic word severities such as `Negligible`, `Trivial` and `Banana` → info or rejected. Record each |
 | C-PAR-14 | a JSON object matching two formats (e.g. has both `runs` and `Results`) | the first match in the order above wins. Record it |
-| C-PAR-15 | the "Import as" override with the wrong scanner | refused with a clear message, or 0 findings with a warning; never silently wrong data |
+| C-PAR-15 | the "Import as" override with the wrong scanner (Upload has no such override today: record N/A, and **BUG?** only if the spec promises one) | refused with a clear message, or 0 findings with a warning; never silently wrong data |
 | C-PAR-16 | scan dates | `scanDate` = the latest of the row dates and the document date; check it shows in the Data drawer → Scans |
 | C-PAR-17 | 5001 findings via `POST /api/scans` | 400 `Maximum 5000 findings per scan upload`. What does the UI do for a 66k / 100k file? (**N-29** freeze) |
 | C-PAR-18 | `POST /api/scans` with a finding missing `title`, or a non-object | 400 `Missing title at index N` / `Invalid finding at index N` |

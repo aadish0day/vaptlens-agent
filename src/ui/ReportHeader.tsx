@@ -12,9 +12,9 @@ export function ReportHeader(props) {
         </span>
       </div>
       <div className="vl-report-body">
-        <h1 className="vl-report-title">
+        <h2 className="vl-report-title">
           {props.title || "Executive Summary"}
-        </h1>
+        </h2>
         <p className="vl-report-meta">{props.meta}</p>
       </div>
     </header>

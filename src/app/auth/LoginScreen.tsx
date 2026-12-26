@@ -13,7 +13,12 @@ export function LoginScreen(p) {
     }),
     pw = useState(""),
     busy = useState(false),
-    err = useState(p.notice || "");
+    err = useState(
+      p.notice ||
+        (navigator.cookieEnabled === false
+          ? "This browser blocks cookies. VAPTLens needs them to keep you signed in: allow cookies for this site."
+          : ""),
+    );
   return (
     <AuthShell
       title="Sign in"
@@ -26,7 +31,18 @@ export function LoginScreen(p) {
       onSubmit={function () {
         busy[1](true);
         err[1]("");
-        AUTH.login(u[0], pw[0]).then(
+        AUTH.login(u[0], pw[0])
+          .then(function (r) {
+            /* the session lives in a cookie: if the browser dropped it, say that instead of "signed out" (BUG-P02-02) */
+            return AUTH.state().then(function (st) {
+              if (!st || !st.user)
+                throw new Error(
+                  "Your password was right, but this browser didn't keep the sign-in cookie. Allow cookies for this site and try again.",
+                );
+              return r;
+            });
+          })
+          .then(
           function (r) {
             try {
               localStorage.setItem("vaptlens.lastUser", r.user.username);

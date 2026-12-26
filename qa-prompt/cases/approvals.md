@@ -26,7 +26,7 @@ Source: `server.mjs`:
 | C-APR-16 | any | flip one char of the token / of the HMAC | 400 `Approval link is <reason>` |
 | C-APR-17 | any | approve token of approval A with approval B's id (cross-approval) | 400 `Invalid token for decision` (hash mismatch) |
 | C-APR-18 | any | reuse an approve link | 409 `Approval already decided (approved)` |
-| C-APR-19 | any | `Promise.all` two approve requests on the same token, and approve + reject at once | `applyApprovalDecision` checks status, then `UPDATE … WHERE id` with **no status guard or row lock** (`:3095-3111`). Expect exactly one winner; if two tickets/retests or two audit rows appear → **BUG (race)** |
+| C-APR-19 | any | `Promise.all` two approve requests on the same token, and approve + reject at once | `applyApprovalDecision` checks the status first (`:3095`), then runs `UPDATE … WHERE id = $6` **with no status condition in the UPDATE and no row lock** (`:3111`), so two requests can both pass the check. Expect exactly one winner; if two tickets/retests or two audit rows appear → **BUG (race)** |
 | C-APR-20 | any | `retestDays`: −5, 0, 1e9, `abc` | `max(1, Number \|\| 7)`: −5 → 1 day; 0 → 7; `abc` → 7; **1e9 → `Invalid Date` → `toISOString` throws → 500 inside the transaction**. **BUG?** |
 | C-APR-21 | any | `disposition`: `false_positive`, `<script>`, empty, on a reject link | only `false_positive` is kept; anything else → `accepted_risk` |
 | C-APR-22 | any | a 10 KB `reason` | `reason` is sliced to 1000, but a 10 KB URL → nginx **414** (**N-15**). Expect a clear error page |

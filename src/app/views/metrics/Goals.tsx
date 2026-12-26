@@ -291,7 +291,9 @@ export function Goals(p) {
               (targetRaw[0].trim() === "" ? "—" : g.target) +
               (g.type === "time"
                 ? g.due
-                  ? " by " + g.due
+                  ? g.due < AS_OF
+                    ? " · that deadline has passed, pick a later one"
+                    : " by " + g.due
                   : " (pick deadline)"
                 : " (continuous)")}
           </p>
@@ -307,7 +309,10 @@ export function Goals(p) {
             <V.Button
               size="sm"
               variant="primary"
-              disabled={!g.name.trim() || (g.type === "time" && !g.due)}
+              disabled={
+                !g.name.trim() ||
+                (g.type === "time" && (!g.due || g.due < AS_OF)) /* a typed past date would be MISSED at once (BUG-P05-15) */
+              }
               onClick={function () {
                 save(g);
               }}

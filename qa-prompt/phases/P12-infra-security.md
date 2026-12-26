@@ -1,5 +1,5 @@
 # P12: System security & infra (T2; CARRY clickjacking, SSRF, X-Forwarded-Host)
-Load: `core.md`. **Cases:** `cases/api-guards.md` (nginx rows), `cases/spec-and-changes.md` (C-CHG-23/24 config and doc parity, C-SPEC-14 no-2FA claim), `cases/prod-readiness.md` §A, §B, §F (C-CFG-*, C-SUP-*, C-PROD-*). Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in neo
+Load: `core.md`. **Cases:** `cases/cli-neo.md` (C-CLI-04), `cases/api-guards.md` (nginx rows), `cases/spec-and-changes.md` (C-CHG-23/24 config and doc parity, C-SPEC-14 no-2FA claim), `cases/release-roles.md` (C-REL-08 data-source terms, C-REL-09 security tooling, C-REL-19 variables compose never passes to `sync`), `cases/prod-readiness.md` §A, §B, §F (C-CFG-*, C-SUP-*, C-PROD-*), and `ref/attack-matrix.md` (the web-attack checklist; run its C-SEC-04 row and tick each covered/N/A class against the rows it names). Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in the browser
 
 ## Headers
 Check every location:

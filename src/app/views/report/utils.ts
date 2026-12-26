@@ -417,18 +417,7 @@ export function buildDocx(ctx, R) {
               cm.nist.join(", "),
           ),
         );
-        var notes = ctx.g(x).notes;
-        if (notes.length)
-          kids.push(
-            para(
-              "Analyst notes: " +
-                notes
-                  .map(function (n) {
-                    return n.text;
-                  })
-                  .join(" / "),
-            ),
-          );
+        /* analyst notes are internal triage: like the on-screen and HTML report, the client document leaves them out */
       });
     }
     if (R.show(10)) {
@@ -511,6 +500,12 @@ export function buildDocx(ctx, R) {
         ),
       );
     }
+    if (R.show(14)) {
+      kids.push(head("Glossary of terms"));
+      GLOSSARY.forEach(function (g) {
+        kids.push(para(g[0] + ": " + g[1]));
+      });
+    }
     var doc = new D.Document({
       creator: "VAPTLens",
       title: R.title,
@@ -547,3 +542,18 @@ export function buildDocx(ctx, R) {
     return D.Packer.toBlob(doc);
   });
 }
+
+/* plain-language meanings of the report's terms, for readers outside security (BUG-P09-11) */
+export var GLOSSARY = [
+  ["CVSS", "Common Vulnerability Scoring System: a 0–10 rating of how severe a weakness is on its own."],
+  ["EPSS", "Exploit Prediction Scoring System: the chance (0–100%) that a weakness is exploited in the next 30 days."],
+  ["CISA KEV", "the US agency CISA's list of weaknesses known to be exploited by attackers right now."],
+  ["SSVC", "Stakeholder-Specific Vulnerability Categorization: a decision (Act, Attend, Track*, Track) on how urgently to respond."],
+  ["SLA", "the agreed number of days to fix a finding of each severity."],
+  ["RACI", "who is Responsible, Accountable, Consulted and Informed for fixing each kind of finding."],
+  ["VEX", "Vulnerability Exploitability eXchange: a vendor's statement that a product is or isn't affected by a weakness."],
+  ["CMDB", "configuration management database: the inventory of the organisation's systems and their owners."],
+  ["Crown Jewel", "a Tier 1 system whose compromise would hurt the business most."],
+  ["Choke point", "one finding that many attack paths pass through, so fixing it blocks all of them."],
+  ["Exception / accepted risk", "a finding the organisation has decided, with approval, not to fix until a set date."],
+];

@@ -26,7 +26,7 @@ Sources: `src/app/views/<view>/*.tsx` plus `ref/controls/<area>.md`. Quoted stri
 | V-AST-01 | **Import assets CSV** (CMDB): valid file with host, owner, BU, tier, exposure | `"N assets imported (owner, business unit, tier, exposure)"` + `"Risk, SSVC and attack paths recalculated."`; Risk/SSVC changes match C-ENG-20..34 |
 | V-AST-02 | the same import with: an empty file / no host column / only invalid rows / formula cells / 10k rows / `tier=9`, `exposure=banana` | `"Empty CSV file"` / `"No assets found in CSV"` ("Check that the file has a host column…") / invalid values rejected or defaulted (record which) / `"Couldn't import assets"` stays readable |
 | V-AST-03 | Alias a host to itself | `"A host cannot be aliased to itself"` |
-| V-AST-04 | Alias A→B, then B→A | `"That name already points here the other way"` with the "Remove the alias on …" hint |
+| V-AST-04 | Alias A→B, then B→A (needs two hosts that stay separate: build them in a scratch workspace, since a chain run after V-AST-03 merges the second host away) | `"That name already points here the other way"` with the "Remove the alias on …" hint |
 | V-AST-05 | Alias a host that other aliases already point to | `"Other aliases already point to …"`; no alias chains or cycles |
 | V-AST-06 | After aliasing | merged host in leaderboard, Network, HostDrawer, Findings and exports; counts = oracle with aliases applied |
 | V-AST-07 | Tier / BU / Exposure / CMDB filters + Reset; 3 CSV exports | exports respect the filters; formula-safe |

@@ -1,4 +1,4 @@
-# Static control seed (468 controls)
+# Static control seed (467 controls)
 
 | area | controls |
 |---|---|
@@ -9,7 +9,7 @@
 | governance | 26 |
 | metrics | 20 |
 | network | 10 |
-| priority | 16 |
+| priority | 15 |
 | remediation | 21 |
 | report | 19 |
 | retest | 10 |

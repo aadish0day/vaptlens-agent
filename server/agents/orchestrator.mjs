@@ -16,8 +16,11 @@ import {
   runRemediationAgent,
 } from "./remediation.mjs";
 import { runEvaluatorAgent } from "./evaluator.mjs";
+import { scrubPii } from "./providers/adapter.mjs";
 
 const CVE_RE = /CVE-\d{4}-\d{4,}/gi;
+
+export { scrubPii };
 
 async function emitCallback(fn, payload) {
   if (typeof fn === "function") {
@@ -59,7 +62,8 @@ function buildSafeAbstentionRemediation(finding, enrichmentOutput, reasons = [])
 /**
  * Runs the 4-agent triage pipeline with bounded evaluator-feedback retries on a single finding.
  */
-export async function triageFinding(finding, options = {}) {
+export async function triageFinding(rawFinding, options = {}) {
+  const finding = scrubPii(rawFinding);
   const {
     intel,
     mockIntel,
@@ -204,7 +208,7 @@ export async function triageFinding(finding, options = {}) {
 export async function runTriageBatch(findings = [], options = {}) {
   const items = Array.isArray(findings) ? findings : [];
   const runId = options.runId || randomUUID();
-  const concurrency = Math.max(1, Number(options.concurrency) || 4);
+  const concurrency = Math.max(1, Number(options.concurrency) || Number(process.env.VL_AI_CONCURRENCY) || 1);
   const { onTrace, onResult } = resolveCallbacks(options);
 
   const results = new Array(items.length);

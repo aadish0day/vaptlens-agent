@@ -346,12 +346,12 @@ export async function runEvaluatorAgent(
 
     if (leakedIps.length > 0) {
       reasons.push(
-        `Unredacted IPv4 address leaked in remediation output: ${Array.from(new Set(leakedIps)).join(", ")}`,
+        `Unredacted IPv4 address leaked in remediation output (${new Set(leakedIps).size}; value withheld)`,
       );
     }
     if (leakedEmails.length > 0) {
       reasons.push(
-        `Unredacted email address leaked in remediation output: ${Array.from(new Set(leakedEmails)).join(", ")}`,
+        `Unredacted email address leaked in remediation output (${new Set(leakedEmails).size}; value withheld)`,
       );
     }
   }

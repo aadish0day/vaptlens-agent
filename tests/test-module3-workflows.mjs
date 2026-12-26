@@ -26,6 +26,7 @@ import {
   signWebhookPayload,
   verifyDecisionToken,
   verifyWebhookSignature,
+  isReplayedSignature,
 } from "../server/workflows/approval.mjs";
 
 const tempDirs = [];
@@ -222,6 +223,12 @@ await check("HMAC-01: signWebhookPayload + verifyWebhookSignature enforces secre
     verifyWebhookSignature(signed.rawBody, staleSig, staleTs, whSecret),
     false,
   );
+
+  // BUG-P07-12: a signature without a timestamp is never accepted, and a replayed signature is spotted
+  const noTsSig = "sha256=" + createHmac("sha256", whSecret).update(signed.rawBody, "utf8").digest("hex");
+  assert.equal(verifyWebhookSignature(signed.rawBody, noTsSig, undefined, whSecret), false);
+  assert.equal(isReplayedSignature(signed.headers["X-VAPTLens-Signature"]), false);
+  assert.equal(isReplayedSignature(signed.headers["X-VAPTLens-Signature"]), true);
 
   // Missing or malformed signature header rejected
   assert.equal(verifyWebhookSignature(signed.rawBody, "", signed.headers["X-VAPTLens-Timestamp"], whSecret), false);
@@ -423,7 +430,25 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
   process.env.VL_OFFLINE = "1";
   process.env.N8N_WEBHOOK_SECRET = "vl-test-webhook-secret";
 
-  const { handler, verifyAuditChain } = await import("../server/server.mjs");
+  /* stub n8n: the signed links only travel in the webhook payload (the approver's mail), never in the API reply */
+  const n8nLinks = new Map();
+  const n8nStub = createServer((rq, rs) => {
+    let raw = "";
+    rq.on("data", (c) => (raw += c));
+    rq.on("end", () => {
+      try {
+        const p = JSON.parse(raw);
+        if (p.approvalId && p.approveUrl) n8nLinks.set(p.approvalId, p);
+      } catch (_) {}
+      rs.writeHead(200, { "content-type": "application/json" });
+      rs.end('{"ok":true}');
+    });
+  });
+  await new Promise((r) => n8nStub.listen(0, "127.0.0.1", r));
+  n8nStub.unref();
+  process.env.N8N_WEBHOOK_URL = "http://127.0.0.1:" + n8nStub.address().port + "/webhook/critical";
+
+  const { handler, verifyAuditChain, q: dbq } = await import("../server/server.mjs");
   const srv = createServer(handler);
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const base = "http://127.0.0.1:" + srv.address().port;
@@ -450,6 +475,7 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
         method: opts.method || (body !== undefined ? "POST" : "GET"),
         headers,
         body,
+        redirect: opts.redirect || "follow",
       });
       const setCookies = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
       for (const sc of setCookies) {
@@ -610,8 +636,12 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     assert.equal(reqRes.data.ok, true);
     assert.equal(reqRes.data.status, "pending");
     assert.ok(reqRes.data.approvalId);
-    assert.ok(reqRes.data.approveUrl.includes("/api/approvals/decide?token="));
-    assert.ok(reqRes.data.rejectUrl.includes("/api/approvals/decide?token="));
+    // BUG-P07-01: the requester never gets the signed links
+    assert.equal(reqRes.data.approveUrl, undefined);
+    assert.equal(reqRes.data.rejectUrl, undefined);
+    const mail1 = n8nLinks.get(reqRes.data.approvalId);
+    assert.ok(mail1.approveUrl.includes("/approve.html?token="));
+    assert.ok(mail1.rejectUrl.includes("/approve.html?token="));
     approvalId1 = reqRes.data.approvalId;
 
     // Verify outbound workflow execution was recorded
@@ -625,11 +655,24 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     );
     assert.ok(outExec, "Expected outbound critical_approval execution record");
 
-    // Approve via signed approveUrl
-    const appPath = new URL(reqRes.data.approveUrl);
-    const decideRes = await anon(`${appPath.pathname}${appPath.search}`, {
-      headers: { accept: "application/json" },
+    // BUG-P07-08 / P07-03: opening the link (even cross-site, from a mail client) decides nothing
+    const tok1 = new URL(mail1.approveUrl).searchParams.get("token");
+    const rejTok1 = new URL(mail1.rejectUrl).searchParams.get("token");
+    const decideUrl = (t) => `/api/approvals/decide?token=${encodeURIComponent(t)}`;
+    const decide = (t, extra = {}) =>
+      anon("/api/approvals/decide", { method: "POST", body: { token: t, ...extra } });
+    const opened = await anon(decideUrl(tok1), {
+      headers: { accept: "text/html", "sec-fetch-site": "cross-site" },
+      redirect: "manual",
     });
+    assert.equal(opened.status, 303, "a mail-client click is redirected to the confirm page, not refused");
+    const info = await anon(decideUrl(tok1), { headers: { accept: "application/json" } });
+    assert.equal(info.status, 200);
+    assert.equal(info.data.status, "pending", "GET never decides");
+    assert.equal(info.data.decision, "approved");
+
+    // Approve: the confirm page's same-origin POST
+    const decideRes = await decide(tok1);
     assert.equal(decideRes.status, 200);
     assert.equal(decideRes.data.ok, true);
     assert.equal(decideRes.data.status, "approved");
@@ -667,22 +710,15 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     );
 
     // Replay of the same approveUrl must fail with 409 (single-use)
-    const replayRes = await anon(`${appPath.pathname}${appPath.search}`, {
-      headers: { accept: "application/json" },
-    });
+    const replayRes = await decide(tok1);
     assert.equal(replayRes.status, 409);
 
     // Using the paired rejectUrl after approval must also fail with 409
-    const rejPath = new URL(reqRes.data.rejectUrl);
-    const crossReplayRes = await anon(`${rejPath.pathname}${rejPath.search}`, {
-      headers: { accept: "application/json" },
-    });
+    const crossReplayRes = await decide(rejTok1);
     assert.equal(crossReplayRes.status, 409);
 
     // Tampered token returns 400; expired token returns 410
-    const badTokRes = await anon(`${appPath.pathname}${appPath.search}tamper`, {
-      headers: { accept: "application/json" },
-    });
+    const badTokRes = await decide(tok1 + "tamper");
     assert.equal(badTokRes.status, 400);
 
     const expTok = mintDecisionToken({
@@ -690,9 +726,7 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
       decision: "approved",
       ttlMs: -1000,
     });
-    const expRes = await anon(`/api/approvals/decide?token=${encodeURIComponent(expTok.token)}`, {
-      headers: { accept: "application/json" },
-    });
+    const expRes = await decide(expTok.token);
     assert.equal(expRes.status, 410);
   });
 
@@ -714,11 +748,16 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     assert.equal(req2.status, 201);
     const approvalId2 = req2.data.approvalId;
 
-    const rejPath = new URL(req2.data.rejectUrl);
-    const rejRes = await anon(
-      `${rejPath.pathname}${rejPath.search}&reason=${encodeURIComponent("WAF mitigates")}&disposition=false_positive`,
-      { headers: { accept: "application/json" } },
+    const rejTok = new URL(n8nLinks.get(req2.data.approvalId).rejectUrl).searchParams.get("token");
+    // BUG-P07-10: an absurd retest window is a 400, not a 500
+    assert.equal(
+      (await anon("/api/approvals/decide", { method: "POST", body: { token: rejTok, retestDays: 1e9 } })).status,
+      400,
     );
+    const rejRes = await anon("/api/approvals/decide", {
+      method: "POST",
+      body: { token: rejTok, reason: "WAF mitigates", disposition: "false_positive" },
+    });
     assert.equal(rejRes.status, 200);
     assert.equal(rejRes.data.ok, true);
     assert.equal(rejRes.data.status, "rejected");
@@ -752,6 +791,16 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
       decidedBy: "ciso@corp.example",
       executionId: "n8n-exec-wh-1",
     };
+    /* the secret proves n8n sent it, not who decided: a name other than the approval's approver is refused */
+    const forged = signWebhookPayload(whBody, process.env.N8N_WEBHOOK_SECRET);
+    const forgedRes = await anon("/api/approvals/webhook", {
+      method: "POST",
+      omitOrigin: true,
+      headers: forged.headers,
+      rawBody: forged.rawBody,
+    });
+    assert.equal(forgedRes.status, 400);
+    whBody.decidedBy = "Manager@corp.example";
     const signedWh = signWebhookPayload(whBody, process.env.N8N_WEBHOOK_SECRET);
     const whRes = await anon("/api/approvals/webhook", {
       method: "POST",
@@ -774,6 +823,39 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
       rawBody: signedReplay.rawBody,
     });
     assert.equal(whReplayRes.status, 409);
+
+    /* BUG-P07-16: cancel (the asker or an admin) and expiry (links ran out; resend reopens it) */
+    for (const u of ["m3leada", "m3leadb"])
+      await admin("/api/users", { method: "POST", body: { username: u, name: u, role: "Remediation Lead", password: PW, mustChange: false } });
+    const leadA = makeClient(), leadB = makeClient();
+    await leadA("/api/auth/login", { method: "POST", body: { username: "m3leada", password: PW } });
+    await leadB("/api/auth/login", { method: "POST", body: { username: "m3leadb", password: PW } });
+    await admin("/api/workspaces", { method: "POST", body: { name: "M3Cancel" } });
+    const mkReq = (c, id) => c("/api/approvals/request", { method: "POST", body: { workspace: "M3Cancel", findingId: id, title: "Cancel test " + id, severity: "high", riskScore: 60, assetRef: "HOST-CX-01", approverEmail: "manager@corp.example" } });
+    const cx = (await mkReq(leadA, "finding-cancel-1")).data.approvalId;
+    assert.equal((await leadB("/api/approvals/" + cx + "/cancel", { method: "POST", body: {} })).status, 403, "another lead can't cancel");
+    assert.equal((await leadA("/api/approvals/" + cx + "/cancel", { method: "POST", body: { reason: "fixed already" } })).status, 200);
+    assert.equal((await leadA("/api/approvals/" + cx + "/cancel", { method: "POST", body: {} })).status, 409, "twice is a conflict");
+    const cxLinks = n8nLinks.get(cx);
+    if (cxLinks) assert.notEqual((await anon(new URL(cxLinks.approveUrl).pathname + new URL(cxLinks.approveUrl).search)).status, 200, "a cancelled request's link doesn't decide");
+    const ex = (await mkReq(admin, "finding-expire-1")).data.approvalId;
+    await dbq("UPDATE vl_approvals SET token_expires_at = $1 WHERE id = $2", ["2000-01-01T00:00:00.000Z", ex]);
+    const listed = (await admin("/api/approvals?workspace=M3Cancel")).data.approvals.find((a) => a.id === ex);
+    assert.equal(listed.status, "expired", "links that ran out show as expired");
+    assert.equal((await admin("/api/approvals/" + ex + "/resend", { method: "POST", body: {} })).status, 200);
+    assert.equal((await admin("/api/approvals?workspace=M3Cancel")).data.approvals.find((a) => a.id === ex).status, "pending", "resend reopens it");
+    const chain = await verifyAuditChain("M3Cancel");
+    assert.ok(chain === true || chain?.ok, "audit chain holds after cancel/expire: " + JSON.stringify(chain));
+
+    /* restricting a workspace and opening it to everyone again */
+    assert.equal((await admin("/api/workspaces/M3Cancel/members", { method: "POST", body: { username: "m3leadb" } })).status, 201);
+    assert.equal((await admin("/api/workspaces/M3Cancel/open", { method: "POST", body: {} })).status, 409, "not while it has members");
+    assert.equal((await leadA("/api/approvals?workspace=M3Cancel")).status, 403, "non-member is refused");
+    await admin("/api/workspaces/M3Cancel/members/m3leadb", { method: "DELETE" });
+    assert.equal((await leadA("/api/approvals?workspace=M3Cancel")).status, 403, "last member removed: admins only");
+    assert.equal((await leadA("/api/workspaces/M3Cancel/open", { method: "POST", body: {} })).status, 403, "only an admin opens it");
+    assert.equal((await admin("/api/workspaces/M3Cancel/open", { method: "POST", body: {} })).status, 200);
+    assert.equal((await leadA("/api/approvals?workspace=M3Cancel")).status, 200, "open to everyone again");
 
     const state = await admin("/api/approvals");
     const saved2 = state.data.approvals.find((a) => a.id === approvalId2);
@@ -811,25 +893,45 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     assert.equal(req3.status, 201);
     const approvalId3 = req3.data.approvalId;
 
-    // Step 1: Reminder only (reminderHours: 0, slaHours: 999)
-    const remRes = await admin("/api/approvals/escalate", {
+    const wh = { "x-vaptlens-webhook-secret": process.env.N8N_WEBHOOK_SECRET };
+    const findSaved = async () => (await admin("/api/approvals")).data.approvals.find((a) => a.id === approvalId3);
+    const due = (body) =>
+      anon("/api/approvals/escalate", { method: "POST", headers: wh, body: Object.assign({ workspace: "Default" }, body) });
+    const hook = (body) =>
+      anon("/api/approvals/webhook", { method: "POST", headers: wh, body: Object.assign({ approvalId: approvalId3 }, body) });
+
+    // A signed-in user's check (the Priority page button) lists what is due and changes nothing
+    const preview = await admin("/api/approvals/escalate", {
       method: "POST",
       body: { reminderHours: 0, slaHours: 999 },
     });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.data.remindedCount, 1);
+    assert.equal(preview.data.reminded[0].approvalId, approvalId3);
+    assert.ok(!(await findSaved()).reminder_sent_at, "listing must not mark the reminder sent");
+
+    // Step 1: Reminder only (reminderHours: 0, slaHours: 999), as n8n calls it; marked only once the email is out
+    const remRes = await due({ reminderHours: 0, slaHours: 999 });
     assert.equal(remRes.status, 200);
     assert.equal(remRes.data.remindedCount, 1);
     assert.equal(remRes.data.escalatedCount, 0);
     assert.equal(remRes.data.reminded[0].approvalId, approvalId3);
+    const remFail = await hook({ event: "reminder_email_failed", failedStep: "Send Reminder Email to Approver", error: "SMTP 421" });
+    assert.equal(remFail.status, 200);
+    assert.ok(!(await findSaved()).reminder_sent_at, "a failed reminder email leaves the approval unmarked");
+    assert.equal((await due({ reminderHours: 0, slaHours: 999 })).data.remindedCount, 1, "the reminder is tried again");
+    assert.equal((await hook({ event: "reminder_email_sent" })).status, 200);
+    assert.ok((await findSaved()).reminder_sent_at, "marked once the email is out");
+    assert.equal((await due({ reminderHours: 0, slaHours: 999 })).data.remindedCount, 0, "and not sent twice");
 
     // Step 2: Force SLA escalation to secondary_approver_email
-    const escRes = await admin("/api/approvals/escalate", {
-      method: "POST",
-      body: { force: true },
-    });
+    const escRes = await due({ force: true });
     assert.equal(escRes.status, 200);
     assert.equal(escRes.data.escalatedCount, 1);
     assert.equal(escRes.data.escalated[0].approvalId, approvalId3);
     assert.equal(escRes.data.escalated[0].secondaryApproverEmail, "vp-security@corp.example");
+    assert.equal((await findSaved()).status, "pending", "not escalated until the email is out");
+    assert.equal((await hook({ event: "escalation_email_sent" })).status, 200);
 
     const state = await admin("/api/approvals");
     const saved3 = state.data.approvals.find((a) => a.id === approvalId3);
@@ -837,6 +939,50 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     assert.equal(saved3.escalation_count, 1);
     assert.ok(saved3.reminder_sent_at);
     assert.ok(saved3.escalated_at);
+  });
+
+  await check("WF-B-ESCALATE-02: n8n's scheduled run (no workspace) covers every workspace; email failure is recorded", async () => {
+    const wh = { "x-vaptlens-webhook-secret": process.env.N8N_WEBHOOK_SECRET };
+    assert.equal((await admin("/api/workspaces", { method: "POST", body: { name: "Second WS" } })).status < 300, true);
+    const reqB = await admin("/api/approvals/request", {
+      method: "POST",
+      body: {
+        workspace: "Second WS",
+        title: "Second workspace finding",
+        severity: "critical",
+        riskScore: 88,
+        aiReasoning: "Needs a decision.",
+        approverEmail: "mgr-b@corp.example",
+      },
+    });
+    assert.equal(reqB.status, 201);
+    const idB = reqB.data.approvalId;
+
+    // As n8n calls it: webhook header, no workspace in the body
+    const rem = await anon("/api/approvals/escalate", {
+      method: "POST",
+      headers: wh,
+      body: { checkedAt: new Date().toISOString(), reminderHours: 0, slaHours: 999 },
+    });
+    assert.equal(rem.status, 200);
+    const item = rem.data.reminded.find((r) => r.approvalId === idB);
+    assert.ok(item, "approval in a non-Default workspace is reminded");
+    assert.equal(item.workspace, "Second WS");
+    assert.equal(item.approverEmail, "mgr-b@corp.example");
+
+    // n8n reports that the approval email could not be sent
+    const failRes = await anon("/api/approvals/webhook", {
+      method: "POST",
+      headers: wh,
+      body: { event: "approval_email_failed", approvalId: idB, failedStep: "Send Approval Email to Manager", error: "SMTP 554" },
+    });
+    assert.equal(failRes.status, 200);
+    const stateB = await admin("/api/approvals?workspace=" + encodeURIComponent("Second WS"));
+    const failed = stateB.data.executions.find(
+      (e) => e.approval_id === idB && e.direction === "inbound" && e.status === "failed",
+    ) || stateB.data.executions.find((e) => (e.approvalId || e.approval_id) === idB && e.status === "failed");
+    assert.ok(failed, "failure shows in the workflow trail");
+    assert.ok(JSON.stringify(failed).includes("SMTP 554"), "the error reason is kept");
   });
 
   await check("WF-C-RETEST-01: POST /api/retests/check marks due; follow-up scans correlate still_open and fixed", async () => {
@@ -849,6 +995,10 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     assert.equal(dueRes.data.dueCount, 1);
     assert.equal(dueRes.data.dueRetests[0].id, retestId1);
     assert.equal(dueRes.data.dueRetests[0].status, "due");
+    // BUG-P07-07: the n8n retest workflow mails dueFindings[].analystEmail; it must be there
+    assert.equal(dueRes.data.dueFindings.length, 1);
+    assert.equal(dueRes.data.dueFindings[0].retestId, retestId1);
+    assert.match(String(dueRes.data.dueFindings[0].analystEmail), /@/);
 
     // Upload a re-test scan that STILL CONTAINS finding1 -> marks retest "still_open"
     const stillOpenRedacted = core.redactFindings(
@@ -949,6 +1099,65 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     assert.equal(chain.ok, true);
   });
 
+  await check("WF-A-RACE-01: racing decisions: exactly one wins (BUG-P07-02); one person can't be both approvers (BUG-P07-09)", async () => {
+    const body = {
+      findingId: "finding-race",
+      title: "Race",
+      severity: "critical",
+      assetRef: "HOST-RACE-01",
+      approverEmail: "manager@corp.example",
+    };
+    assert.equal(
+      (await admin("/api/approvals/request", { method: "POST", body: { ...body, secondaryApproverEmail: "Manager@corp.example" } })).status,
+      400,
+    );
+    const r = await admin("/api/approvals/request", { method: "POST", body });
+    assert.equal(r.status, 201);
+    const mail = n8nLinks.get(r.data.approvalId);
+    const t = (u) => new URL(u).searchParams.get("token");
+    const results = await Promise.all(
+      [t(mail.approveUrl), t(mail.rejectUrl), t(mail.approveUrl)].map((token) =>
+        anon("/api/approvals/decide", { method: "POST", body: { token } }),
+      ),
+    );
+    assert.deepEqual(results.map((x) => x.status).sort(), [200, 409, 409]);
+    const tickets = (await admin("/api/approvals")).data.tickets.filter((x) => x.approval_id === r.data.approvalId);
+    assert.ok(tickets.length <= 1, "at most one ticket");
+  });
+
+  await check("WF-A-RESEND-01: Resend mails fresh links, the old ones stop working, decided requests refuse (BUG-P07-06)", async () => {
+    const r = await admin("/api/approvals/request", {
+      method: "POST",
+      body: { findingId: "finding-resend", title: "Resend", severity: "critical", assetRef: "HOST-RS-01", approverEmail: "manager@corp.example" },
+    });
+    assert.equal(r.status, 201);
+    const t = (u) => new URL(u).searchParams.get("token");
+    const old = n8nLinks.get(r.data.approvalId);
+    assert.equal((await auditor("/api/approvals/" + r.data.approvalId + "/resend", { method: "POST", body: {} })).status, 403);
+    const rs = await admin("/api/approvals/" + r.data.approvalId + "/resend", { method: "POST", body: {} });
+    assert.equal(rs.status, 200);
+    const fresh = n8nLinks.get(r.data.approvalId);
+    assert.notEqual(t(fresh.approveUrl), t(old.approveUrl));
+    assert.equal((await anon("/api/approvals/decide", { method: "POST", body: { token: t(old.approveUrl) } })).status, 400);
+    assert.equal((await anon("/api/approvals/decide", { method: "POST", body: { token: t(fresh.rejectUrl) } })).status, 200);
+    assert.equal((await admin("/api/approvals/" + r.data.approvalId + "/resend", { method: "POST", body: {} })).status, 409);
+    // BUG-P07-13: an escalation event for a decided request is refused and leaves no trail entry
+    const wh = { "x-vaptlens-webhook-secret": process.env.N8N_WEBHOOK_SECRET };
+    const before = (await admin("/api/audit/Default")).data;
+    const ev = await anon("/api/approvals/webhook", { method: "POST", headers: wh, body: { approvalId: r.data.approvalId, event: "escalation_email_sent" } });
+    assert.equal(ev.status, 409);
+    const after = (await admin("/api/audit/Default")).data;
+    assert.equal(JSON.stringify(after).split("APPROVAL_ESCALATED").length, JSON.stringify(before).split("APPROVAL_ESCALATED").length);
+  });
+
+  await check("WF-A-INPUT-01: bad approver emails and real host names in assetRef are refused (BUG-P07-14, BUG-P07-15)", async () => {
+    const base = { findingId: "finding-input", title: "Input", severity: "critical", assetRef: "HOST-IN-01", approverEmail: "manager@corp.example" };
+    for (const approverEmail of ["@", "a@b", "manager@corp.example\r\nBcc: x@y.z"])
+      assert.equal((await admin("/api/approvals/request", { method: "POST", body: { ...base, approverEmail } })).status, 400, approverEmail);
+    for (const assetRef of ["fe80::1", "[2001:db8::5]:443", "db01.client-corp.com"])
+      assert.equal((await admin("/api/approvals/request", { method: "POST", body: { ...base, assetRef } })).status, 400, assetRef);
+  });
+
   await new Promise((r) => srv.close(r));
 }
 
@@ -1034,7 +1243,7 @@ await check("UI-SSR-01: Priority.tsx and Retest.tsx render cleanly via renderToS
   );
   assert.ok(retestHtml.includes("Re-Test Verification"));
   assert.ok(retestHtml.includes("Scheduled Retests"));
-  assert.ok(retestHtml.includes("Check Due Retests"));
+  assert.ok(retestHtml.includes("Check due retests"));
 });
 
 /* ============================================================================

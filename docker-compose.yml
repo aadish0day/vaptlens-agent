@@ -14,12 +14,18 @@ services:
   # PostgreSQL: all accounts and data. Not published: only the API server reaches it.
   postgres:
     image: postgres:16-alpine
+    security_opt: ["no-new-privileges:true"]  # the entrypoint only drops privileges (su-exec), never gains them
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-vaptlens}
       POSTGRES_USER: ${POSTGRES_USER:-vaptlens}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, e.g. openssl rand -hex 24}
-    volumes: ["pg-data:/var/lib/postgresql/data"]
+      # optional least-privilege role for the API (docker/postgres/app-role.sh); unset = the API uses POSTGRES_USER
+      VL_DB_USER: ${VL_DB_USER:-}
+      VL_DB_PASSWORD: ${VL_DB_PASSWORD:-}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./docker/postgres/app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
     healthcheck:
       test:
         [
@@ -39,7 +45,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-vaptlens}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-vaptlens}
+      DATABASE_URL: postgresql://${VL_DB_USER:-${POSTGRES_USER:-vaptlens}}:${VL_DB_PASSWORD:-${POSTGRES_PASSWORD:?}}@postgres:5432/${POSTGRES_DB:-vaptlens}
       PORT: 8787
       HOST: 0.0.0.0 # inside the compose network only; no host port is published
       TRUST_PROXY: "1" # nginx sets X-Real-IP for the sign-in rate limit
@@ -54,7 +60,23 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-}
+      GROQ_VERIFIER_MODEL: ${GROQ_VERIFIER_MODEL:-}
+      VL_AI_CONCURRENCY: ${VL_AI_CONCURRENCY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      OPENROUTER_VERIFIER_MODEL: ${OPENROUTER_VERIFIER_MODEL:-}
+      OLLAMA_HOST: ${OLLAMA_HOST:-}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_DISABLED: ${OLLAMA_DISABLED:-}
+      OLLAMA_AUTO_PROBE: ${OLLAMA_AUTO_PROBE:-}
+      OFFLINE: ${OFFLINE:-}
+      AIRGAPPED: ${AIRGAPPED:-}
+      VL_INTEL_AUTOSYNC: ${VL_INTEL_AUTOSYNC:-}
       N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-}
+      RETEST_NOTIFY_EMAIL: ${RETEST_NOTIFY_EMAIL:-}
       N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-}
     healthcheck:
       test:
@@ -71,6 +93,7 @@ services:
     read_only: true
     tmpfs: ["/tmp"]
     security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]  # a non-root Node process needs no Linux capabilities
     volumes: ["backups:/data/backups"]
 
   # DB Studio: Postgres console (tables, row editor, SQL, structure) → http://localhost:5050
@@ -101,6 +124,7 @@ services:
     read_only: true
     volumes: ["dbconsole-backups:/backups"]
     security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]  # a non-root Node process needs no Linux capabilities
 
   # Vite dev server with hot reload → http://localhost:5173
   dev:
@@ -122,25 +146,49 @@ services:
       - SYNC_URL=http://sync:8787
 
   # Local SMTP catcher for approval/escalation/retest emails → http://localhost:8025
+  # Always loopback-only: no sign-in, and it holds the signed approval links. Never publish it on BIND_ADDR.
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.35.1 # pinned (C-REL-03)
     restart: unless-stopped
-    ports: ["${BIND_ADDR:-127.0.0.1}:8025:8025"]
+    ports: ["127.0.0.1:8025:8025"]
     security_opt: ["no-new-privileges:true"]
 
   # n8n workflow automation → http://localhost:5678
+  # Always loopback-only (its editor runs workflows with the webhook secret); reach it over SSH or a proxy with auth.
   n8n:
-    image: n8nio/n8n:latest
+    image: n8nio/n8n:3.7.4 # pinned: upgrade on purpose after reading n8n's security advisories
     depends_on:
       - mailpit
     restart: unless-stopped
-    ports: ["${BIND_ADDR:-127.0.0.1}:5678:5678"]
+    ports: ["127.0.0.1:5678:5678"]
     environment:
       - N8N_SECURE_COOKIE=false
       - N8N_HOST=${N8N_HOST:-localhost}
       - N8N_PORT=5678
-      - WEBHOOK_URL=${N8N_PUBLIC_URL:-http://localhost:5678/}
+      - N8N_WEBHOOK_URL=${N8N_PUBLIC_URL:-http://localhost:5678/}
       - GENERIC_TIMEZONE=${TZ:-UTC}
+      # Credentials are encrypted with this key; without it they can't be decrypted. Back up .env.
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env (openssl rand -hex 16)}
+      # No calls home (project rule: no analytics or third-party fetches)
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_VERSION_NOTIFICATIONS_ENABLED=false
+      - N8N_TEMPLATES_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      - N8N_HIRING_BANNER_ENABLED=false
+      - N8N_DYNAMIC_BANNERS_ENABLED=false
+      - N8N_COMMUNITY_PACKAGES_ENABLED=false
+      - N8N_DIAGNOSTICS_CONFIG_FRONTEND=
+      - N8N_DIAGNOSTICS_CONFIG_BACKEND=
+      - EXTERNAL_FRONTEND_HOOKS_URLS=
+      # Runs hold manager emails and AI reasoning: keep 7 days
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=168
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     volumes:
       - n8n-data:/home/node/.n8n
       - ./docker/n8n/workflows:/home/node/workflows:ro

@@ -1,5 +1,6 @@
 # P09: Professional UI/UX audit (T1). Light AND dark; screenshot every finding
 Load: `core.md`, `ref/sweep.md` (cards), `ref/screens.md`. **Cases:** `cases/auth-sessions.md` (C-SES-14…16), `cases/prod-readiness.md` (C-DEP-08), `cases/spec-and-changes.md` (C-SPEC-09…11 copy and principles, C-CHG-11…15), `cases/views.md`: judge every quoted toast and error text for clarity (what happened, why, what to do next); `cases/scenarios.md` V7 (presentation) rows
+**Browser:** BrowserOS neo (`core.md`, Browser model). In Playwright: `page.pdf()`. The 390 px screenshots and forced colours run in neo through CDP (`core.md`, Browser model).
 
 ## 9.1 Visual states
 - For every distinct component, check: default, hover, focus-visible, active, disabled, loading, error, selected.
@@ -93,14 +94,14 @@ For every modal and drawer:
 - Use `__qaFault` to serve bad JSON on `GET /api/stores`. The ErrorBoundary fallback must appear, and its recovery action must work.
 
 ## 9.14 Print
-- Use neo `pdf` on Dashboard, Report and Findings, in light and dark.
+- Use Playwright `page.pdf()` (headless Chromium) on Dashboard, Report and Findings, in light and dark.
 - The rail and buttons must be hidden, there must be no dark ink traps, and tables must not be clipped.
 
 ## 9.15 Gaps a production user hits (not covered above)
 - **Jargon:** KEV, EPSS, SSVC, ALE, MTTR, CVSS, SLA, CMDB, BU, VEX, RACI, C.H.I., "choke point", "crown jewel". Each one needs an explanation (tooltip, help text or glossary) where it first appears in a view. List every one without, per view (UX Low; Medium on Dashboard and Report, which non-technical readers see).
 - **Locale:** set the browser to `de-DE` (decimal comma, day-first dates), `en-IN` (lakh grouping) and `ja-JP`. Numbers, dates and money must be consistent within a screen, CVSS must stay one decimal, and CSV exports must stay machine-readable (no locale commas inside numbers). Also check RTL text inside data (Arabic/Hebrew finding titles) in tables, chips and tooltips.
 - **Text scaling:** browser default font size 20 px and 24 px (not zoom). Nothing clips or overlaps; px-fixed text is a finding.
-- **Forced colours (Windows High Contrast):** emulate `forced-colors: active` if neo can; otherwise `NEO-LIMIT`. Focus rings, severity chips, icons and chart lines must stay visible.
+- **Forced colours (Windows High Contrast):** emulate `forced-colors: active` with `Emulation.setEmulatedMedia` in neo, or `page.emulateMedia({ forcedColors: 'active' })` in Playwright (C-NEO-02). Focus rings, severity chips, icons and chart lines must stay visible.
 - **Browser Back/Forward:** with a drawer, modal or Findings open, Back closes the top layer or returns to the previous view. It must never leave the app or drop unsaved edits without a warning.
 - **Missing integrations:** no AI provider, n8n down or unconfigured, intel never synced, no SMTP. Each feature that depends on one says what's missing and who can fix it, instead of failing on click (Request approval, Run triage, Assistant, Sync NVD).
 - **Long operations (> 1 s):** import, export, triage, PDF build and restore show progress, can be cancelled, and leave the UI usable (N-29).

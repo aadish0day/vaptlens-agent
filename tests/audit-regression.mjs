@@ -20,6 +20,8 @@ const bundle = await build({
       export * from "./src/app/lib/export";
       export * from "./src/app/appUtils";
       export * from "./src/app/views/governance/utils";
+      export { digestMd } from "./src/app/automation/utils";
+      export * from "./src/app/views/dashboard/layout";
     `,
     resolveDir: process.cwd(),
     sourcefile: "test-entry.ts",
@@ -257,7 +259,8 @@ test("PARSE-07: parseSarif handles security-severity 0.0 without escalating to w
 test("PARSE-08: parseNuclei handles streaming JSONL with corrupted lines without throwing", () => {
   const jsonlText = readFileSync("test-data/synthetic-nuclei.jsonl", "utf8");
   const parsed = core.parseScanTextRaw(jsonlText, "nuclei.jsonl");
-  assert.equal(parsed.format, "Nuclei JSON");
+  /* B-12: the skipped line is reported, not dropped silently */
+  assert.equal(parsed.format, "Nuclei JSON · 1 unreadable line skipped");
   assert.equal(
     parsed.rows.length,
     2,
@@ -377,6 +380,33 @@ test("PARSE-19: parseScanTextRaw rejects XML entity expansion (XXE/Billion Laugh
   assert.throws(() => {
     core.parseScanTextRaw(maliciousXml, "scan.xml");
   }, /XML entity declarations/);
+  // a comment can't hide a declaration behind a CDATA opener
+  assert.throws(() => {
+    core.parseScanTextRaw(
+      '<?xml version="1.0"?><!DOCTYPE x [<!-- <![CDATA[ --><!ENTITY lol "lol"><!-- ]]> -->]><NessusClientData_v2/>',
+      "scan.xml",
+    );
+  }, /XML entity declarations/);
+});
+
+await asyncTest("BUG-P04-08: Nessus SEoL plugin names count as end-of-life", async () => {
+  const { eolText } = await import("../server/agents/riskcore.mjs");
+  assert.ok(eolText("Canonical Ubuntu Linux SEoL (8.04.x)"));
+  assert.ok(eolText("Apache Tomcat SEoL (<= 5.5.x)"));
+  assert.ok(!eolText("Seoul office VPN banner"));
+});
+
+test("BUG-P00-01: an <!ENTITY quoted inside CDATA is scanner text, not a declaration", () => {
+  assert.doesNotThrow(() => {
+    try {
+      core.parseScanTextRaw(
+        '<?xml version="1.0"?><NessusClientData_v2><Report name="r"><ReportHost name="10.0.0.1"><ReportItem port="80" svc_name="www" protocol="tcp" severity="2" pluginID="1" pluginName="x"><plugin_output><![CDATA[probe echoed: <!ENTITY xxe SYSTEM "file:///etc/passwd">]]></plugin_output></ReportItem></ReportHost></Report></NessusClientData_v2>',
+        "scan.nessus",
+      );
+    } catch (e) {
+      if (/XML entity declarations/.test(e.message)) throw e;
+    }
+  });
 });
 
 /* -------------------------------------------------------------------------- */
@@ -424,6 +454,99 @@ test("ENG-01: Duplicate merging keeps the highest CVSS and strongest vector", ()
     "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
     "Higher vector preserved",
   );
+});
+
+test("B-06: one vulnerability from five scanners is one finding, even when one lists an extra CVE", () => {
+  const tools = [["Nessus", "nessus:50001"], ["Nexpose", "nexpose:x"], ["Nmap", "nmap:x"], ["OpenVAS", "oid:1.3.6"], ["Qualys", "qid:27311"]];
+  const rows = tools.map(([tool, pluginId], i) => ({
+    batch: 1, tool, pluginId, host: "10.20.0.5", port: 21, name: "vsftpd backdoor " + tool, sev: i === 2 ? "high" : "critical", cvss: 9.8,
+    cves: i === 4 ? ["CVE-2011-2523", "CVE-2011-0762"] : ["CVE-2011-2523"],
+  }));
+  /* the same scanner's two checks sharing a CVE stay two findings */
+  rows.push({ batch: 1, tool: "Nessus", pluginId: "nessus:99999", host: "10.20.0.5", port: 21, name: "other check", sev: "low", cves: ["CVE-2011-2523"] });
+  const out = core.runEngine(rows, [{ id: 1, date: "2026-12-01", tools: tools.map((t) => t[0]) }]);
+  const keys = new Set(out.data.map((x) => x.key));
+  assert.equal(keys.size, 2, "five scanners merge, the second Nessus check stays: " + [...keys].join(" ; "));
+  const merged = out.data.find((x) => x.tools && x.tools.length === 5);
+  assert.ok(merged, "the merged finding lists all five tools");
+  assert.equal(merged.sev, "critical", "the highest severity wins");
+});
+
+test("Negligible with a CVSS is low; without one it is info", () => {
+  assert.equal(core.normSev("Negligible", 3.5), "low");
+  assert.equal(core.normSev("NEGLIGIBLE"), "info");
+  assert.equal(core.normSev("Trivial", "2.1"), "low");
+  assert.equal(core.normSev("Info", 3.5), "info");
+});
+
+test("BUG-P00-08: an SBOM name@version is a package, user@IPv4 still groups by subnet", () => {
+  assert.equal(core.subnetOf("metasploitable-1-appliance@1.0.0"), "Containers / Packages");
+  assert.equal(core.subnetOf("lodash@4.17.21"), "Containers / Packages");
+  assert.equal(core.subnetOf("root@10.0.0.5"), "10.0.0.0/24");
+  assert.equal(core.subnetOf("10.1.2.3"), "10.1.2.0/24");
+});
+
+test("P04 Lows: binary, truncated JSON, deep nesting, unknown severities, Qualys key, EPSS range", () => {
+  /* B-11: a PNG renamed .nessus is not a scan */
+  const png = "\u0089PNG\r\n\u001a\n\u0000\u0000\u0000\rIHDR" + "\u0000\u0001".repeat(200);
+  assert.throws(() => core.parseScanText("shot.nessus", png), /binary data/);
+  /* BUG-P04-01: a cut-short pretty-printed JSON is malformed, not "unrecognised" */
+  assert.throws(
+    () => core.parseScanText("grype.json", JSON.stringify({ matches: [{ vulnerability: { id: "CVE-2021-1" } }] }, null, 2).slice(0, 60)),
+    /malformed/,
+  );
+  /* B-10: absurd nesting gets its own message */
+  let deep = "1";
+  for (let i = 0; i < 20000; i++) deep = '{"bomFormat":"CycloneDX","components":[' + deep + "]}";
+  assert.throws(() => core.parseScanText("deep.json", deep), /nested too deeply|missing or of the wrong type|malformed/);
+  /* BUG-P04-03: unknown severity words are kept as medium and counted */
+  const rows = core.rowsFromTable(["Name", "Host", "Severity"], [{ Name: "a", Host: "10.0.0.1", Severity: "Banana" }, { Name: "b", Host: "10.0.0.1", Severity: "High" }], { name: "Name", host: "Host", severity: "Severity" }, "Custom CSV");
+  assert.equal(rows[0].sev, "medium");
+  assert.equal(rows.unknownSev, 1);
+  /* BUG-P04-05: Title + Severity alone is not Qualys */
+  assert.equal(core.detectTool(["Title", "Severity", "Host", "Solution"]), null);
+  assert.equal(core.detectTool(["QID", "Title", "Severity"]).preset.tool, "Qualys VM");
+  /* BUG-P04-07: EPSS scores outside 0..1 are skipped */
+  const e = core.parseEpssCsv("cve,epss,percentile\nCVE-2020-1,0.5,0.9\nCVE-2020-2,7,0.9\nCVE-2020-3,0.1,abc\n");
+  assert.equal(e.epssCount, 1);
+  assert.equal(e.epssSkipped, 2);
+  assert.throws(() => core.parseEpssCsv("cve,epss,percentile\nCVE-2020-2,7,0.9\n"), /outside 0–1/);
+});
+
+test("BUG-P04-17: the digest (evidence pack README) works on a workspace with no scans", () => {
+  const md = core.digestMd({ active: [], metrics: { coverage: 0 }, batches: [], data: [], latest: null, attack: { chokes: [] }, campaigns: [] });
+  assert.match(md, /No scans yet/);
+});
+
+test("BUG-P04-16: across batches each scanner's latest rating counts and the worst wins", () => {
+  const row = (batch, tool, sev, cvss) => ({ key: "k", batch, host: "10.20.0.5", port: "21", name: "vsftpd", sev, cvss, tool });
+  const batches = [
+    { id: 1, date: "2026-01-10" },
+    { id: 2, date: "2026-01-10" },
+    { id: 3, date: "2026-02-10" },
+  ];
+  const two = core.runEngine([row(1, "Nessus", "critical", 9.8), row(2, "Nmap", "high", 7.5)], batches.slice(0, 2));
+  const b2 = two.data.find((x) => x.batch === 2);
+  assert.equal(b2.sev, "critical", "Nmap's later High doesn't hide Nessus's Critical");
+  assert.equal(b2.cvss, 9.8);
+  const three = core.runEngine(
+    [row(1, "Nessus", "critical", 9.8), row(2, "Nmap", "high", 7.5), row(3, "Nessus", "medium", 5)],
+    batches,
+  );
+  assert.equal(three.data.find((x) => x.batch === 3).sev, "high", "a re-scan by the same tool replaces its own rating");
+});
+
+test("B-06: one CVE on one port from five scanners, imported separately, is one finding", () => {
+  const mk = (batch, tool, pluginId, name) => ({ batch, host: "10.20.0.5", port: 21, cves: ["CVE-2011-2523"], tool, pluginId, name, sev: "critical", cvss: 9.8 });
+  const rows = [
+    mk(1, "Tenable Nessus", "nessus:50001", "vsftpd 2.3.4 backdoor"),
+    mk(2, "Rapid7 Nexpose", "nexpose:vsftpd-backdoor", "vsftpd 2.3.4 backdoor"),
+    mk(3, "Nmap", "nmap:21/tcp:ftp:CVE-2011-2523", "Vulnerable service: ftp (vsftpd 2.3.4)"),
+    mk(4, "OpenVAS / Greenbone", "oid:1.3.6.1.4.1.25623.1.0.103185", "vsftpd Compromised Source Packages Backdoor"),
+    mk(5, "Qualys", "qid:27311", "vsftpd Backdoor"),
+  ];
+  const e = core.runEngine(rows, [1, 2, 3, 4, 5].map((id) => ({ id, date: "2026-12-22" })));
+  assert.equal(Object.keys(e.findings).length, 1);
 });
 
 test("ENG-02 (L-8A): Historical KEV due date does not cause Day-0 SLA breach", () => {
@@ -804,7 +927,7 @@ await asyncTest(
 );
 
 await asyncTest(
-  "SYNC-04: Evidence key disallows __proto__, constructor, and slashes",
+  "SYNC-04: Evidence key disallows __proto__ and constructor; slashes (22/tcp, SARIF paths) are fine",
   async () => {
     const protoRes = await admin("/api/evidence/Default/__proto__", {
       method: "PUT",
@@ -822,8 +945,12 @@ await asyncTest(
     });
     assert.equal(
       slashRes.status,
-      400,
-      "Key with slashes must be rejected with 400",
+      200,
+      "BUG-P01-02: keys with slashes (Nmap 22/tcp, SARIF paths) store evidence",
+    );
+    assert.equal(
+      (await admin("/api/evidence/Default/path%2Fto%2Fkey")).status,
+      200,
     );
   },
 );
@@ -850,8 +977,25 @@ await asyncTest(
       auditHash(entryB),
       "auditHash must produce different hashes when user_id is changed",
     );
+    /* BUG-P00-04: every chained field changes the hash, so dropping one from auditHash fails here */
+    for (const k of ["workspace", "seq", "at", "username", "role", "action", "detail", "ref", "prev"])
+      assert.notEqual(auditHash({ ...entryA, [k]: "x" }), auditHash(entryA), "auditHash ignores " + k);
+    /* and the hash of a known entry is fixed: existing chains must keep verifying */
+    const { createHash } = await import("node:crypto");
+    const want = createHash("sha256")
+      .update(JSON.stringify(["Default", 1, "2026-10-12T00:00:00.000Z", "user-uuid-1", "alice", "Administrator", "SETUP", "Setup", "", ""]))
+      .digest("hex");
+    assert.equal(auditHash(entryA), want, "auditHash format changed: existing audit chains would stop verifying");
   },
 );
+
+test("BUG-P00-04: SLA windows and CVSS severity bands are pinned", () => {
+  const sla = { critical: 14, high: 30, medium: 90, low: 180, info: 360 };
+  assert.deepEqual({ ...core.SLA_DEFAULTS }, sla, "SLA_DEFAULTS (app SLA settings)");
+  assert.deepEqual({ ...core.SLA_DAYS }, sla, "SLA_DAYS (engine fallback)");
+  const bands = [[10, "critical"], [9, "critical"], [8.9, "high"], [7, "high"], [6.9, "medium"], [4, "medium"], [3.9, "low"], [0.1, "low"], [0, "info"]];
+  for (const [x, want] of bands) assert.equal(core.sevFromScore(x), want, "sevFromScore(" + x + ")");
+});
 
 test("PARSE-07: cvesIn and cwesIn use Set to deduplicate in linear time", () => {
   const cves = core.cvesIn("CVE-2023-1000 CVE-2023-1000 CVE-2023-2000");
@@ -1119,6 +1263,7 @@ await asyncTest(
         requestedUntil: "2026-12-01",
         until: "2026-11-01",
         approvedBy: "admin",
+        reason: "Renewal requested: vendor patch slipped to Q1",
       },
     };
     const leadUser = { username: "bob_lead", role: "Remediation Lead" };
@@ -1134,6 +1279,27 @@ await asyncTest(
         "2026-10-12",
       );
     });
+    /* N-05: the same renewal without a reason of its own is refused */
+    const noReason = { "finding-1": Object.assign({}, newGov["finding-1"], { reason: undefined }) };
+    assert.throws(
+      () => checkRemediation(oldGov, noReason, leadUser, { sod: true }, facts, "2026-10-12"),
+      /reason for the renewal/,
+    );
+    /* N-06: an end date in the past says so, not "at most N days" */
+    const pastGov = { k2: { state: "requested", requestedBy: "bob_lead", requestedState: "accepted", requestedUntil: "2026-10-01" } };
+    const admin2 = { username: "alice", role: "Administrator" };
+    assert.throws(
+      () =>
+        checkRemediation(
+          pastGov,
+          { k2: { state: "accepted", until: "2026-10-01", approvedBy: "alice", requestedBy: "bob_lead" } },
+          admin2,
+          { sod: true },
+          new Map([["k2", { sev: "high", kev: false }]]),
+          "2026-10-12",
+        ),
+      /already passed/,
+    );
   },
 );
 
@@ -1165,6 +1331,13 @@ await asyncTest(
             by: "charlie",
             approvedBy: "charlie",
           },
+          // BUG-P05-06: approved under someone else's (or a made-up) name is not trusted either
+          "finding-2": {
+            state: "fp",
+            by: "lead",
+            requestedBy: "lead",
+            approvedBy: "ghost-admin",
+          },
         },
       },
     };
@@ -1186,6 +1359,9 @@ await asyncTest(
       "requested",
       "Self-approved exception must be demoted to requested",
     );
+    const f2 = getAll.data.remediation.data["finding-2"];
+    assert.equal(f2.state, "requested", "imported approvals are re-decided");
+    assert.equal(f2.requestedState, "fp", "an imported fp comes back as an fp request");
   },
 );
 
@@ -1292,7 +1468,7 @@ await asyncTest(
 );
 
 await asyncTest(
-  "SEC-LOCKOUT: Lockout CPU DoS precheck returns 423 before scrypt computation",
+  "SEC-LOCKOUT / B-08: a locked account locks, and answers no faster than an unknown name",
   async () => {
     // Create user to lock
     await admin("/api/users", {
@@ -1318,17 +1494,26 @@ await asyncTest(
       }
     }
 
-    // 6th attempt on locked account: must return 423 fast without scrypt compute (<25ms)
-    const t0 = Date.now();
+    // 6th attempt on locked account: 423, but after the same scrypt work as any other attempt, so timing
+    // doesn't reveal that the account exists and is locked (B-08). This replaced an earlier fast path: an
+    // unknown username costs the same scrypt anyway, so skipping it never bounded CPU; the per-IP limit does.
+    let t0 = Date.now();
     const lockedRes = await c("/api/auth/login", {
       method: "POST",
       body: { username: "lockout_victim", password: "any-password" },
     });
-    const elapsed = Date.now() - t0;
+    const lockedMs = Date.now() - t0;
+    t0 = Date.now();
+    const ghost = await c("/api/auth/login", {
+      method: "POST",
+      body: { username: "no_such_user_b08", password: "any-password" },
+    });
+    const ghostMs = Date.now() - t0;
     assert.equal(lockedRes.status, 423);
+    assert.equal(ghost.status, 401);
     assert.ok(
-      elapsed < 25,
-      `Locked account pre-check must return fast without scrypt (took ${elapsed}ms)`,
+      lockedMs * 3 >= ghostMs,
+      `locked path must cost about as much as an unknown name (locked ${lockedMs}ms, unknown ${ghostMs}ms)`,
     );
   },
 );
@@ -1709,7 +1894,8 @@ test("OWASP-A04: checkRemediation rejects unilateral VEX false positive approval
       vexId: "CVE-2024-1111|not-affected",
     },
   };
-  assert.doesNotThrow(() => {
+  // BUG-P05-03: a matching vexId alone is not enough; the vex store must hold the statement
+  assert.throws(() => {
     checkRemediation(
       oldGov,
       validVexGov,
@@ -1718,7 +1904,75 @@ test("OWASP-A04: checkRemediation rejects unilateral VEX false positive approval
       facts,
       today,
     );
+  }, /An approval has to be recorded in your own name|Separation of duties/i);
+  assert.doesNotThrow(() => {
+    checkRemediation(
+      oldGov,
+      validVexGov,
+      { username: "alice", role: "Administrator" },
+      policy,
+      facts,
+      today,
+      [{ cve: "CVE-2024-1111", product: "not-affected", status: "not_affected" }],
+    );
   });
+  // a finding without CVEs never takes the VEX path
+  assert.throws(() => {
+    checkRemediation(
+      oldGov,
+      { "vuln-2": { state: "fp", by: "VEX", vexId: "junk|x" } },
+      { username: "alice", role: "Administrator" },
+      policy,
+      new Map([["vuln-2", { sev: "high", kev: false, cves: [] }]]),
+      today,
+      [{ cve: "junk", product: "x", status: "not_affected" }],
+    );
+  }, /An approval has to be recorded in your own name|Separation of duties/i);
+});
+
+test("BUG-P05-01: someone else's pending renewal doesn't block my save on another finding", () => {
+  const facts = new Map([["a", { sev: "high", kev: false, cves: [] }], ["b", { sev: "low", kev: false, cves: [] }]]);
+  const old = {
+    a: { state: "accepted", until: "2027-01-10", approvedBy: "admin2", requestedBy: "lead", pendingRenewal: true, requestedUntil: "2027-03-10" },
+  };
+  const next = { a: { requestedUntil: "2027-03-10", pendingRenewal: true, requestedBy: "lead", approvedBy: "admin2", until: "2027-01-10", state: "accepted" }, b: { tags: ["x"] } };
+  assert.doesNotThrow(() =>
+    checkRemediation(old, next, { username: "lead2", role: "Remediation Lead" }, { sod: true }, facts, "2026-12-24"),
+  );
+});
+
+test("BUG-P05-08: a Lead can ask to renew an expired exception, not revoke a current one", () => {
+  const facts = new Map([["e", { sev: "medium", kev: false, cves: [] }]]);
+  const lead = { username: "lead", role: "Remediation Lead" };
+  const expired = { e: { state: "accepted", until: "2026-11-01", approvedBy: "admin", requestedBy: "lead" } };
+  assert.doesNotThrow(() =>
+    checkRemediation(expired, { e: { ...expired.e, state: "requested", requestedState: "accepted", requestedRenewal: true, requestedUntil: "2027-03-01", until: "2027-03-01", approvedBy: null, reason: "Renewal requested: still waiting on the vendor" } }, lead, { sod: true }, facts, "2026-12-24"),
+  );
+  const current = { e: { ...expired.e, until: "2027-02-01" } };
+  assert.throws(() =>
+    checkRemediation(current, { e: { ...current.e, state: "requested", requestedState: "accepted", approvedBy: null } }, lead, { sod: true }, facts, "2026-12-24"),
+  /administrator/);
+});
+
+test("BUG-P05-07: undoing an approval can't rewrite the request into another kind", () => {
+  const facts = new Map([["k", { sev: "high", kev: false, cves: [] }]]);
+  const admin2 = { username: "admin2", role: "Administrator" };
+  const approved = {
+    k: { state: "accepted", until: "2027-03-24", requestedBy: "lead", by: "lead", reason: "r", approvedBy: "admin2" },
+  };
+  assert.throws(() =>
+    checkRemediation(
+      approved,
+      { k: { ...approved.k, state: "requested", requestedState: "fp", reason: "rewritten", until: null, approvedBy: null } },
+      admin2, { sod: true }, facts, "2026-12-24",
+    ), /own name/);
+  // a faithful undo (what decideRequest + revertFields produce) is still allowed
+  assert.doesNotThrow(() =>
+    checkRemediation(
+      approved,
+      { k: { ...approved.k, state: "requested", requestedState: "accepted", requestedUntil: null, approvedBy: null, approvedAt: null } },
+      admin2, { sod: true }, facts, "2026-12-24",
+    ));
 });
 
 await asyncTest(
@@ -1748,6 +2002,24 @@ await asyncTest(
         secret: "secret-sha-test",
       });
     }, /Mandatory checksum companion file.*is missing/i);
+  },
+);
+
+await asyncTest(
+  "BUG-P08-01: verifyBackupFile refuses an unsigned backup unless allowUnsigned is passed",
+  async () => {
+    const { createBackup, verifyBackupFile } = await import("../scripts/backup.mjs");
+    const backupDir = join(mkdtempSync(join(tmpdir(), "vl-dr-unsigned-")), "backups");
+    const saved = process.env.BACKUP_SECRET;
+    delete process.env.BACKUP_SECRET;
+    try {
+      const backupRes = await createBackup({ out: backupDir });
+      await assert.rejects(() => verifyBackupFile(backupRes.targetPath), /isn't signed/);
+      const ok = await verifyBackupFile(backupRes.targetPath, { allowUnsigned: true });
+      assert.equal(ok.ok, true);
+    } finally {
+      if (saved !== undefined) process.env.BACKUP_SECRET = saved;
+    }
   },
 );
 
@@ -1832,6 +2104,16 @@ test("OWASP-A03: XML parser rejects external DTD SYSTEM and PUBLIC declarations"
   assert.throws(() => {
     core.parseScanText("test.xml", dtdXml);
   }, /XML entity declarations.*forbidden/i);
+});
+
+test("BUG-P11-06: repacked dashboard keeps list order as visual order, without overlaps", () => {
+  const w = (i, width, h) => ({ i, x: 0, y: 0, w: width, h });
+  const out = core.packLayout([w("a", 8, 4), w("b", 6, 8), w("c", 4, 4), w("d", 12, 4), w("e", 4, 4)]);
+  assert.deepEqual(core.inGridOrder(out.slice().reverse(), out).map((l) => l.i), ["a", "b", "c", "d", "e"]);
+  for (const a of out)
+    for (const b of out)
+      if (a !== b) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, a.i + b.i);
+  assert.deepEqual(core.packLayout([w("a", 6, 4), w("b", 6, 4)]).map((l) => [l.x, l.y]), [[0, 0], [6, 0]]);
 });
 
 srv.close();

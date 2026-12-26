@@ -110,7 +110,13 @@ export function UsersModal(p) {
                     });
                   }}
                 >
-                  {[5, 15, 30, 60, 240].map(function (m) {
+                  {/* the server's value is always listed, even one set outside this menu (B-04) */}
+                  {[5, 15, 30, 60, 240]
+                    .concat([5, 15, 30, 60, 240].indexOf(+idle[0]) < 0 ? [+idle[0]] : [])
+                    .sort(function (a, b) {
+                      return a - b;
+                    })
+                    .map(function (m) {
                     return (
                       <option key={m} value={m}>
                         {m + " min idle"}
@@ -216,7 +222,7 @@ export function UsersModal(p) {
               input={{
                 type: "text",
                 value: form.password,
-                autoComplete: "off",
+                autoComplete: "new-password",
                 onChange: function (e) {
                   ad[1](
                     Object.assign({}, form, {
@@ -335,6 +341,7 @@ export function UsersModal(p) {
                                 });
                             });
                           }}
+                          aria-label={"Reset password for " + u.username}
                         >
                           Reset password
                         </button>
@@ -354,6 +361,7 @@ export function UsersModal(p) {
                                   : "Account disabled and signed out",
                               );
                             }}
+                            aria-label={(u.disabled ? "Enable " : "Disable ") + u.username}
                           >
                             {u.disabled ? "Enable" : "Disable"}
                           </button>
@@ -369,6 +377,7 @@ export function UsersModal(p) {
                                 });
                               }, "Unlocked");
                             }}
+                            aria-label={"Unlock " + u.username}
                           >
                             Unlock
                           </button>

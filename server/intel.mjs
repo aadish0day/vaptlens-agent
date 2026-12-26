@@ -647,6 +647,8 @@ async function rateLimitNvd() {
   lastNvdRequestTime = Date.now();
 }
 
+let nvdKeyProblem = null; // set when NVD refuses the configured key (shown in intel status)
+
 export async function fetchNvd(cve) {
   if (isOffline()) return null;
   const cleanCve = cve.trim().toUpperCase();
@@ -658,10 +660,19 @@ export async function fetchNvd(cve) {
 
   const url = `https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(cleanCve)}`;
   const timeoutMs = process.env.VL_TEST === "1" ? 1200 : 8000;
-  const res = await fetch(url, {
+  let res = await fetch(url, {
     headers,
     signal: AbortSignal.timeout(timeoutMs),
   });
+  /* NVD answers a bad key with 401/403/404 (an unknown CVE is a 200 with no results): say it was the key, and
+     carry on without it at the keyless rate instead of silently falling back to OSV (BUG-P06-21) */
+  if (apiKey && [401, 403, 404].includes(res.status)) {
+    res.body?.cancel().catch(() => {});
+    nvdKeyProblem = `NVD rejected NVD_API_KEY (HTTP ${res.status}); using the keyless rate limit`;
+    log("warn", nvdKeyProblem);
+    delete headers.apiKey;
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+  } else if (apiKey && res.ok) nvdKeyProblem = null;
 
   if (!res.ok) {
     throw new Error(`NVD responded with ${res.status}`);
@@ -848,15 +859,17 @@ function queueNvdBackgroundFetch(cve) {
 }
 
 /* Fetch CVE data with fast OSV return and background NVD enrichment */
-export async function getOrFetchCve(cve) {
+export async function getOrFetchCve(cve, opts = {}) {
   const cleanCve = cve.trim().toUpperCase();
 
-  // 1. Check local cache table
+  // 1. Check local cache table (a refresh still keeps it, in case the sources fail)
+  let prior = null;
   if (dbQ) {
     const rows = await dbQ("SELECT * FROM vl_cve_cache WHERE cve = $1", [
       cleanCve,
     ]);
-    if (rows && rows.length > 0) {
+    if (rows && rows.length > 0 && opts.refresh) prior = rows[0];
+    else if (rows && rows.length > 0) {
       if (!rows[0].source || !rows[0].source.startsWith("nvd")) {
         queueNvdBackgroundFetch(cleanCve);
       }
@@ -893,6 +906,12 @@ export async function getOrFetchCve(cve) {
         source: "local",
       };
     }
+  }
+
+  // a refresh that found nothing better (sources down, or only a local stub) keeps the cached record (BUG-P06-11)
+  if (prior && (!record || record.source === "local")) {
+    queueNvdBackgroundFetch(cleanCve);
+    return prior;
   }
 
   if (record && dbQ) {
@@ -955,7 +974,7 @@ export async function getStatus() {
     nvd: {
       count: cveCountRow ? +cveCountRow.n : 0,
       updated_at: now(),
-      status: "Local Cache Active",
+      status: nvdKeyProblem || "Local Cache Active",
     },
     mitre: {
       count: cveCountRow ? +cveCountRow.n : 0,
@@ -984,8 +1003,10 @@ export async function getStatus() {
   };
 }
 
+let syncRunning = null; // one sync at a time (the daily timer, the first run and the admin button share it)
 export async function triggerSync(feed = "all") {
   const target = String(feed).toLowerCase();
+  if (syncRunning) return { ok: true, message: `A sync (${syncRunning}) is already running` };
   const tasks = [];
 
   if (target === "all" || target === "kev") {
@@ -998,35 +1019,46 @@ export async function triggerSync(feed = "all") {
     tasks.push(syncExploitDb());
   }
 
-  // Run in background without awaiting completion in route handler
+  // Run in background without awaiting completion in route handler; failures are logged as errors, not hidden
+  syncRunning = target;
   Promise.allSettled(tasks)
     .then((results) => {
-      log("info", "Sync completed", {
+      const failed = results
+        .map((r) => (r.status === "rejected" ? String(r.reason?.message || r.reason) : r.value && r.value.ok === false ? String(r.value.error || "failed") : null))
+        .filter(Boolean);
+      log(failed.length ? "error" : "info", failed.length ? "Sync failed" : "Sync completed", {
         feed: target,
         statuses: results.map((r) => r.status),
+        errors: failed,
       });
     })
     .catch((err) => {
       log("error", "Sync error", { err: err.message });
+    })
+    .finally(() => {
+      syncRunning = null;
     });
 
   return { ok: true, message: `Sync started for ${target}` };
 }
 
 /* ---------- linked source records (one CVE, each source's own ID) ---------- */
+/* each pattern is anchored to the vendor's own host: "https://evil.example/?u=github.com/advisories/GHSA-…" is not
+   a GitHub advisory (BUG-P06-17) */
 const ADVISORY_PATTERNS = [
-  [/debian\.org\/security\/\d{4}\/(dsa-\d+)/i, "Debian", (m) => m[1].toUpperCase()],
-  [/ubuntu\.com\/security\/notices\/(usn-[\d-]+)/i, "Ubuntu", (m) => m[1].toUpperCase()],
-  [/access\.redhat\.com\/errata\/(rh[a-z]{2}-[\d:-]+)/i, "Red Hat", (m) => m[1].toUpperCase()],
-  [/github\.com\/advisories\/(ghsa-[a-z0-9-]+)/i, "GitHub", (m) => m[1].toUpperCase()],
-  [/(?:msrc|portal\.msrc)\.microsoft\.com\/.*(CVE-\d{4}-\d+)/i, "Microsoft", (m) => m[1].toUpperCase()],
-  [/cert-in\.org\.in\/.*(CIAD-\d{4}-\d+)/i, "CERT-In", (m) => m[1].toUpperCase()],
+  [/^https?:\/\/(?:www\.)?debian\.org\/security\/\d{4}\/(dsa-\d+)/i, "Debian", (m) => m[1].toUpperCase()],
+  [/^https?:\/\/(?:www\.)?ubuntu\.com\/security\/notices\/(usn-[\d-]+)/i, "Ubuntu", (m) => m[1].toUpperCase()],
+  [/^https?:\/\/access\.redhat\.com\/errata\/(rh[a-z]{2}-[\d:-]+)/i, "Red Hat", (m) => m[1].toUpperCase()],
+  [/^https?:\/\/github\.com\/advisories\/(ghsa-[a-z0-9-]+)/i, "GitHub", (m) => m[1].toUpperCase()],
+  [/^https?:\/\/(?:portal\.)?msrc\.microsoft\.com\/[^?#]*(CVE-\d{4}-\d+)/i, "Microsoft", (m) => m[1].toUpperCase()],
+  [/^https?:\/\/(?:www\.)?cert-in\.org\.in\/[^#]*(CIAD-\d{4}-\d+)/i, "CERT-In", (m) => m[1].toUpperCase()],
 ];
 
 /** state: listed | not_listed | unknown. An empty feed is "unknown", never "not listed". */
 export function kevState(cve) {
   if (kevCache.has(cve)) return "listed";
-  return kevCache.size > 0 ? "not_listed" : "unknown";
+  /* the ~45-entry bundle can say "listed", never "not listed": only a synced full catalog can (BUG-P06-03) */
+  return kevCache.size > 0 && !/bundled/.test(String(kevMeta.version || "")) ? "not_listed" : "unknown";
 }
 
 export function buildLinkedRecords(cve, { exploits, references, kev, epss, cached }) {
@@ -1061,6 +1093,8 @@ export function buildLinkedRecords(cve, { exploits, references, kev, epss, cache
   // Vendor advisories and CERT-In: ID parsed from a reference URL pattern
   const seen = new Set();
   for (const u of references) {
+    // the URL becomes an href: only plain https/http links count, whatever the pattern matched inside (BUG-P12-05)
+    if (!/^https?:\/\/[^\s"'<>]+$/i.test(String(u))) continue;
     for (const [re, vendor, idOf] of ADVISORY_PATTERNS) {
       const m = re.exec(u);
       if (!m) continue;
@@ -1091,11 +1125,9 @@ export async function getCveIntel(cve, opts = {}) {
   const cleanCve = cve.trim().toUpperCase();
   if (!/^CVE-\d{4}-\d{4,}$/.test(cleanCve)) return null;
 
-  if (opts.refresh && dbQ && !isOffline()) {
-    await dbQ("DELETE FROM vl_cve_cache WHERE cve = $1", [cleanCve]);
-    epssCache.delete(cleanCve);
-  }
-  const cached = await getOrFetchCve(cleanCve);
+  const refresh = !!(opts.refresh && dbQ && !isOffline());
+  if (refresh) epssCache.delete(cleanCve);
+  const cached = await getOrFetchCve(cleanCve, { refresh });
 
   // KEV info
   const kevInfo = kevCache.get(cleanCve) || {

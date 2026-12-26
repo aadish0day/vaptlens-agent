@@ -229,7 +229,7 @@ export function LinkedRecords(props: {
               <li key={r.source + r.id + i} className={"lr-row" + (isKev ? " is-kev" : "")}>
                 <span className="lr-src">{r.source}</span>
                 <span className="lr-id">
-                  <a href={r.url} target="_blank" rel="noreferrer" className="vl-mono" title={"Open in " + r.source}>
+                  <a href={/^https?:\/\//i.test(String(r.url || "")) ? r.url : undefined} target="_blank" rel="noreferrer" className="vl-mono" title={"Open in " + r.source}>
                     {r.id}
                   </a>
                   <V.CopyButton text={r.id} iconOnly={true} label={"Copy " + r.id} />

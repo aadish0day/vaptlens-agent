@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Security analysts and vulnerability managers who triage scanner findings every day, and security leads who approve exceptions and sign off remediation. The app has four roles: Analyst, Lead, Admin and Auditor. Auditors are read-only. Leads cannot change policy, users or delete workspaces. Admins manage users, policy and backups.
+Security analysts and vulnerability managers who triage scanner findings every day, and security leads who approve exceptions and sign off remediation. The app has three roles: Remediation Lead, Administrator and Security Auditor (there is no separate Analyst role; analysts sign in as Leads). Auditors are read-only. Leads cannot change policy, users or delete workspaces. Admins manage users, policy and backups.
 
 The job: turn hundreds or thousands of findings from several scanners into a prioritized, owned, SLA-tracked remediation queue, and get approvals recorded with an audit trail.
 

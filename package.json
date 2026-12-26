@@ -14,7 +14,7 @@
     "tokens:dtcg": "node scripts/tokens-to-dtcg.mjs",
     "server": "node server/server.mjs",
     "server:sqlite": "node server/server.mjs --dev-sqlite",
-    "test": "node scripts/selftest.mjs && node tests/audit-regression.mjs && node server/check.mjs && node tests/verify-intel-pipeline.mjs && node tests/test-7-sources.mjs && node tests/test-all-scenarios-e2e.mjs && node tests/test-deep-suite.mjs && node tests/test-module1-ingestion.mjs && node tests/test-module2-triage.mjs && node tests/test-module3-workflows.mjs",
+    "test": "node scripts/selftest.mjs && node tests/audit-regression.mjs && node server/check.mjs && node tests/verify-intel-pipeline.mjs && node tests/test-7-sources.mjs && node tests/test-all-scenarios-e2e.mjs && node tests/test-deep-suite.mjs && node tests/test-module1-ingestion.mjs && node tests/test-module2-triage.mjs && node tests/test-redaction-leak.mjs && node tests/test-module3-workflows.mjs && node tests/test-provider-quota.mjs",
     "test:module3": "node tests/test-module3-workflows.mjs",
     "test:module2": "node tests/test-module2-triage.mjs",
     "test:module1": "node tests/test-module1-ingestion.mjs",
@@ -30,7 +30,8 @@
     "test:dbconsole": "node dbconsole/check.mjs",
     "backup": "node scripts/backup.mjs backup",
     "backup:verify": "node scripts/backup.mjs verify",
-    "backup:restore": "node scripts/backup.mjs restore"
+    "backup:restore": "node scripts/backup.mjs restore",
+    "n8n:setup": "sh scripts/n8n-setup.sh"
   },
   "dependencies": {
     "@codemirror/lang-sql": "^6.10.0",
@@ -44,7 +45,7 @@
     "lucide-react": "^1.55.0",
     "motion": "^12.43.0",
     "next-themes": "^0.4.6",
-    "papaparse": "5.4.1",
+    "papaparse": "5.7.2",
     "pg": "^8.23.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",

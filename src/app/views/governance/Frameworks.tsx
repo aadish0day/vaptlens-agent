@@ -100,7 +100,7 @@ export function Frameworks(p) {
       "vaptlens-" + cur.fw.id + "-evidence-" + localDay() + ".csv",
       toCsv(rows),
     );
-    ctx.log("COMPLIANCE", cur.fw.name + " evidence exported");
+    ctx.log("EXPORT", cur.fw.name + " compliance evidence exported");
   }
   function applyPreset() {
     var o = Object.assign({}, ctx.sla, cur.fw.preset);
@@ -179,7 +179,7 @@ export function Frameworks(p) {
             icon="download"
             onClick={csv}
           >
-            Evidence CSV
+            Export evidence CSV
           </V.Button>,
         ].filter(Boolean)}
       >

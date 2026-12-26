@@ -165,6 +165,7 @@ export function Upload(p) {
                         ? "Custom JSON"
                         : "Custom CSV";
                 var needMap = !map.name || !map.host;
+                var tableRows: any = rowsFromTable(r.headers, r.data, map, tool);
                 return {
                   id: id,
                   name: f.name,
@@ -176,7 +177,10 @@ export function Upload(p) {
                       : saved
                         ? " · preset " + saved.name
                         : "") +
-                    (fdate ? " · scanned " + fdate : ""),
+                    (fdate ? " · scanned " + fdate : "") +
+                    (tableRows.unknownSev
+                      ? " · " + tableRows.unknownSev + " unknown severit" + (tableRows.unknownSev > 1 ? "ies" : "y") + " kept as medium"
+                      : ""),
                   scanDate: fdate,
                   tool: tool,
                   det: det,
@@ -185,7 +189,7 @@ export function Upload(p) {
                   data: r.data,
                   map: map,
                   open: needMap || (!det && !saved),
-                  rows: rowsFromTable(r.headers, r.data, map, tool),
+                  rows: tableRows,
                 };
               }
               return {

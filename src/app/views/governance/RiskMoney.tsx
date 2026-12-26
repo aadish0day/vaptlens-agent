@@ -206,7 +206,7 @@ export function RiskMoney(p) {
         </V.WidgetCard>
       </section>
       <p className="up-help">
-        {"Method (FAIR-lite): per finding, annual likelihood = the highest of EPSS, CISA KEV (0.9), zero-day (0.6), exploit indicators (0.3), a pentest confirmation (0.7) and a severity floor; impact = asset value × severity factor (critical 60%, high 35%, medium 15%, low 5%) × exposure (internet 100%, internal 60%, isolated 30%). Findings on one asset combine as 1 − Π(1 − p·impact), so an asset never loses more than its value. Asset values per tier: " +
+        {"Method (FAIR-lite): per finding, annual likelihood = the highest of EPSS, CISA KEV (0.9), Zero-day (0.6), exploit indicators (0.3), a pentest confirmation (0.7) and a severity floor; impact = asset value × severity factor (critical 60%, high 35%, medium 15%, low 5%) × exposure (internet 100%, internal 60%, isolated 30%). Findings on one asset combine as 1 − Π(1 − p·impact), so an asset never loses more than its value. Asset values per tier: " +
           [1, 2, 3]
             .map(function (t) {
               return (

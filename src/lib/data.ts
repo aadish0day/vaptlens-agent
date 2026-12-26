@@ -52,20 +52,8 @@ export function days(a, b) {
   return Math.round((_ms(b) - _ms(a)) / 864e5);
 }
 
-export function computeExploitable(f) {
-  var txt = (f.name + " " + (f.desc || "") + " " + (f.sol || "")).toLowerCase(),
-    s = 0;
-  if (f.cves && f.cves.length) s += 2;
-  if (f.cvss >= 9) s += 2;
-  if (
-    /\brce\b|remote code|sql injection|\bsqli\b|deserial|metasploit|\bpoc\b|proof[- ]of[- ]concept|exploit (code|is) (publicly )?available|default (password|credential|account|login)|unauthenticated|path traversal|cross-site scripting|authori[sz]ation bypass/.test(
-      txt,
-    )
-  )
-    s += 2;
-  if (f.sev === "info" || /banner|disclosure|header/.test(txt)) s -= 2;
-  return s >= 3;
-}
+export { computeExploitable, eolText } from "../../server/agents/riskcore.mjs";
+import { eolText } from "../../server/agents/riskcore.mjs";
 /* CISA KEV subset — campaign names + CVE IDs (offline, bundled) */
 
 /* CISA KEV subset — campaign names + CVE IDs (offline, bundled) */
@@ -202,12 +190,7 @@ export function vcmp(a, b) {
 
 export function isEol(f) {
   var t = f.name + " " + (f.desc || "");
-  if (
-    /end-of-life|end of life|\(eol\)|outdated|unsupported version|no longer supported/i.test(
-      t,
-    )
-  )
-    return true;
+  if (eolText(t)) return true;
   if (
     EOL_VERSION_RULES.some(function (r) {
       return r.test(t);
@@ -334,6 +317,10 @@ export function subnetOf(host) {
     }
   }
 
+  /* SBOM component name@version (app-1@1.0.0) is a package, not user@host; user@10.0.0.5 still strips (BUG-P00-08) */
+  var atVer = /^[^@\s]+@v?(\d+(?:\.\d+)*)(?:[-+][\w.-]+)?$/.exec(low);
+  if (atVer && !/^\d+\.\d+\.\d+\.\d+$/.test(atVer[1])) return "Containers / Packages";
+
   /* Strip optional userinfo or :port / :tag */
   var bare = low.replace(/^[^@]+@/, "");
   var colonIdx = bare.indexOf(":");
@@ -378,15 +365,15 @@ export function subnetOf(host) {
 /* ---------- remediation snippets (spec §8) ---------- */
 export var SNIPPETS = [
   [
-    /hsts|x-frame|header/i,
+    /hsts|strict-transport|x-frame|clickjack|missing (http )?(security )?header/i,
     [
       {
         label: "Nginx",
-        code: 'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;\nadd_header X-Frame-Options "DENY" always;\nadd_header Content-Security-Policy "frame-ancestors \'none\'" always;',
+        code: 'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;\nadd_header X-Frame-Options "DENY" always;\nadd_header Content-Security-Policy "frame-ancestors \'none\'" always;',
       },
       {
         label: "Apache",
-        code: 'Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"\nHeader always set X-Frame-Options "DENY"',
+        code: 'Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"\nHeader always set X-Frame-Options "DENY"',
       },
       {
         label: "IIS",
@@ -395,7 +382,16 @@ export var SNIPPETS = [
     ],
   ],
   [
-    /tls|ssl self|certificate/i,
+    /certificate (cannot be trusted|.*mismatch|.*expired|.*self-signed)|self-signed certificate|commonname mismatch/i,
+    [
+      {
+        label: "Fix",
+        code: "# Replace the certificate; no server setting fixes trust or name.\n# Public name: free Let's Encrypt certificate\ncertbot --nginx -d host.example.com\n# Internal host: issue it from your internal CA with the exact DNS name in subjectAltName,\n# then install the CA certificate on the clients.",
+      },
+    ],
+  ],
+  [
+    /tls version 1\.[01]|deprecated protocol|sslv[23]|ssl version 2|(medium|weak|low) strength cipher|cipher block chaining|weak cipher|rc4|sweet32|poodle|beast/i,
     [
       {
         label: "Nginx",
@@ -408,7 +404,20 @@ export var SNIPPETS = [
     ],
   ],
   [
-    /smb|eternalblue/i,
+    /smb signing/i,
+    [
+      {
+        label: "PowerShell",
+        code: "Set-SmbServerConfiguration -RequireSecuritySignature $true -Force\nSet-SmbClientConfiguration -RequireSecuritySignature $true -Force",
+      },
+      {
+        label: "Samba",
+        code: "[global]\n  server signing = mandatory",
+      },
+    ],
+  ],
+  [
+    /smb.*(version 1|v1\b)|smbv1|eternalblue|ms17-010/i,
     [
       {
         label: "PowerShell",
@@ -443,11 +452,21 @@ export var SNIPPETS = [
     ],
   ],
   [
-    /ssh/i,
+    /terrapin|CVE-2023-48795/i,
     [
       {
         label: "sshd_config",
-        code: "PermitRootLogin no\nPasswordAuthentication no\nKexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org\nCiphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com",
+        code: "# Real fix: upgrade OpenSSH to 9.6+ (strict key exchange), and the clients too.\n# Until then, drop chacha20-poly1305 and the -etm MACs that Terrapin abuses:\nCiphers aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr\nMACs hmac-sha2-512,hmac-sha2-256",
+      },
+    ],
+  ],
+  [
+    /^ssh (weak|sha-1|server cbc|password authentication)/i,
+    [
+      {
+        label: "sshd_config",
+        /* no chacha20-poly1305: Terrapin (CVE-2023-48795) on OpenSSH < 9.6 */
+        code: "PermitRootLogin no\nPasswordAuthentication no\nKexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org\nCiphers aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr\nMACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com",
       },
     ],
   ],
@@ -672,6 +691,7 @@ export var TOKENS = {
   scanDate: ["date", "time"],
 };
 
+var GENERIC_COLS = ["title", "severity", "solution", "host", "url", "risk", "cve", "cwe", "port", "path", "confidence", "description", "name", "target", "uri"];
 export function detectTool(headers) {
   var H = headers.map(function (x) {
       return String(x || "")
@@ -680,10 +700,16 @@ export function detectTool(headers) {
     }),
     best = null;
   PRESETS.forEach(function (p) {
-    var m = p.sig.filter(function (s) {
-      return H.indexOf(s.toLowerCase()) >= 0;
+    var hit = p.sig.filter(function (s) {
+        return H.indexOf(s.toLowerCase()) >= 0;
+      }),
+      m = hit.length;
+    /* words every scanner CSV has (Title, Severity, Host…) can't name the tool alone: at least one match has to
+       be the tool's own column (QID, Plugin ID, NVT…), or any CSV is "Qualys VM" (BUG-P04-05) */
+    var own = hit.filter(function (s) {
+      return GENERIC_COLS.indexOf(s.toLowerCase()) < 0;
     }).length;
-    if (m >= 2 && (!best || m > best.matched))
+    if (m >= 2 && own && (!best || m > best.matched))
       best = {
         preset: p,
         matched: m,
@@ -771,7 +797,7 @@ export function guessMapping(headers) {
   return map;
 }
 
-export function normSev(raw, cvss?) {
+export function normSev(raw, cvss?, unknownAs?) {
   var s = String(raw == null ? "" : raw)
     .trim()
     .toLowerCase();
@@ -780,7 +806,10 @@ export function normSev(raw, cvss?) {
   if (/^(high|important|serious|error|major|p2\b|s2\b)/.test(s)) return "high";
   if (/^(med|moderate|warn|p3\b|s3\b)/.test(s)) return "medium";
   if (/^(low|minor|note|p4\b|s4\b)/.test(s)) return "low";
-  if (/^(info|none|log|negligible|trivial|p5\b|s5\b)/.test(s) || s === "0")
+  /* "negligible"/"trivial" (Grype, Trivy, distro trackers) with a real CVSS is the lowest real severity, not info,
+     so it still gets an SLA; without a score it is info */
+  if (/^(negligible|trivial)/.test(s)) return parseFloat(cvss) > 0 ? "low" : "info";
+  if (/^(info|none|log|p5\b|s5\b)/.test(s) || s === "0")
     return "info";
 
   var c = parseFloat(cvss);
@@ -806,5 +835,5 @@ export function normSev(raw, cvss?) {
   if (c >= 4) return "medium";
   if (c > 0) return "low";
   /* a severity word we don't know and no score: don't bury it as info — medium keeps it in the queue */
-  return s ? "medium" : "info";
+  return s ? unknownAs || "medium" : "info";
 }

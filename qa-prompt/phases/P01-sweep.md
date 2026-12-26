@@ -1,5 +1,5 @@
 # P01: Every-control sweep & crawl (T0)
-Load: `core.md`, `ref/sweep.md`, `ref/screens.md`, and **one** `ref/controls/<area>.md` at a time, for the area you're sweeping. Drop it before loading the next. **Cases:** the matching section of `cases/views.md`. After the generic sweep of an area, run its `V-*` rows (the real toasts, validation messages and role gates from the code)
+Load: `core.md`, `ref/sweep.md`, `ref/screens.md`, and **one** `ref/controls/<area>.md` at a time, for the area you're sweeping. Drop it before loading the next. **Cases:** the matching section of `cases/views.md`, and `cases/cli-neo.md` C-BRW-08 (HAR of the whole sweep). After the generic sweep of an area, run its `V-*` rows (the real toasts, validation messages and role gates from the code)
 
 ## Sweep
 - Run the `ref/sweep.md` loop for **ADMIN, LEAD and AUD** across every view, overlay and tab in `ref/screens.md`.

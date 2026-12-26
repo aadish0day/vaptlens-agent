@@ -1,5 +1,5 @@
 # P05: Governance, SLA, remediation, retest, metrics, report & SoD (T0)
-Load: `core.md`, `ref/states-oracles.md`, and `phase-05-states.md` from P00. **Cases:** `cases/exports-evidence.md` (download rows), `cases/views.md` (SLA, Metrics, Remediation, Report, Governance sections), `cases/sod-governance.md`, `cases/engine-oracle.md` (SLA/risk rows). Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in neo
+Load: `core.md`, `ref/states-oracles.md`, and `phase-05-states.md` from P00. **Cases:** `cases/exports-evidence.md` (download rows), `cases/views.md` (SLA, Metrics, Remediation, Report, Governance sections), `cases/sod-governance.md`, `cases/engine-oracle.md` (SLA/risk rows). Run every `C-*` row in them and record one result row per ID; `BUG?` rows are hypotheses from the code, so confirm or reject each one in the browser
 
 ## Governance
 - **Board summary:** Copy (check `log.clip`) and Full report.
@@ -40,7 +40,7 @@ Load: `core.md`, `ref/states-oracles.md`, and `phase-05-states.md` from P00. **C
 ## Report exports
 **Setup:** fill the Engagement modal, then go through the themes, section toggles, and exec summary Edit/Done/Reset.
 
-**Download every variant with neo `download`:** DOCX ×2, PDF ×2, HTML ×2, ZIP ×2, CSV ×2.
+**Download every variant with Playwright (`page.waitForEvent('download')`):** DOCX ×2, PDF ×2, HTML ×2, ZIP ×2, CSV ×2.
 
 **Open each file** with `unzip`, `pdftotext` or the PDF skill, and check:
 - **Content:**

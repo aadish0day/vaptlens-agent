@@ -1038,6 +1038,17 @@ button.vl-kpi:hover {
 .vl-table-wrap[data-density="comfortable"] {
   --vl-row: var(--row-height-comfortable);
 }
+/* the name cell's own padding and chips set the real row height, so density has to reach it too (BUG-P04-15) */
+.vl-table-wrap[data-density="compact"] .vl-td-name {
+  padding: 0;
+  gap: var(--space-1);
+}
+.vl-table-wrap[data-density="comfortable"] .vl-td-name {
+  padding: var(--space-2) 0;
+}
+.vl-table-wrap[data-density="comfortable"] td {
+  padding-block: var(--space-1);
+}
 .vl-table {
   width: 100%;
   border-collapse: collapse;
@@ -1670,8 +1681,11 @@ button.vl-kpi:hover {
 [data-density="comfortable"] {
   --inset-card: var(--space-6);
 }
-.vl-heat-v.is-strong {
-  color: var(--canvas);
+/* on its own surface: no text colour passes 4.5:1 over every fill strength (BUG-P09-08) */
+.vl-heat-v:not(:empty) {
+  padding: var(--space-0\.5) var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-100);
 }
 
 /* ================= v3 additions ================= */

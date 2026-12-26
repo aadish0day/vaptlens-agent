@@ -1,0 +1,122 @@
+{
+  "id": "vlErrorAlerts001",
+  "name": "VAPTLens Error Alerts",
+  "description": "Error workflow for every VAPTLens workflow: when an execution fails, emails the on-call address with the workflow, failed step, error and a link to the execution.",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### Error alerts\nSet as `settings.errorWorkflow` on the approval, escalation and retest workflows. n8n starts it whenever one of their executions fails, including the deliberate **Fail:** steps on their error branches.",
+        "height": 200,
+        "width": 420
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000001",
+      "name": "Note: Error Alerts",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, 80]
+    },
+    {
+      "parameters": {
+        "content": "### Recipient\nAlerts go to `security-ops@vaptlens.local` through the **VAPTLens SMTP** credential (Mailpit in Docker: http://localhost:8025). Change *To Email* on the send step for a real inbox.",
+        "height": 200,
+        "width": 420
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000002",
+      "name": "Note: Recipient",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [640, 80]
+    },
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-0004-4000-8000-000000000010",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [240, 336]
+    },
+    {
+      "parameters": {
+        "fromEmail": "vaptlens-noreply@example.com",
+        "toEmail": "security-ops@vaptlens.local",
+        "subject": "={{ '[VAPTLens] Workflow failed: ' + $json.workflow.name }}",
+        "emailFormat": "text",
+        "text": "={{ [\n  'A VAPTLens n8n workflow failed.',\n  '',\n  'Workflow: ' + $json.workflow.name,\n  'Failed step: ' + ($json.execution.lastNodeExecuted || 'unknown'),\n  'Error: ' + (($json.execution.error && $json.execution.error.message) || 'unknown'),\n  'Mode: ' + ($json.execution.mode || 'unknown'),\n  'When: ' + $now.toISO(),\n  'Execution: ' + ($json.execution.url || $json.execution.id || 'n/a')\n].join('\\n') }}",
+        "options": {"appendAttribution": false}
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000011",
+      "name": "Send Failure Alert Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [560, 336],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_VAPTLENS_SMTP_ID",
+          "name": "VAPTLens SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-0004-4000-8000-000000000012",
+      "name": "Alert Sent",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [880, 256]
+    },
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-0004-4000-8000-000000000013",
+      "name": "Alert Email Failed",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [880, 416],
+      "notes": "Nowhere left to report: the failure stays visible in n8n's execution list."
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Send Failure Alert Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Failure Alert Email": {
+      "main": [
+        [
+          {
+            "node": "Alert Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Email Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "vaptlens-agent-template"
+  },
+  "tags": []
+}

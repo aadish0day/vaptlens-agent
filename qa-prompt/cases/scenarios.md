@@ -1,20 +1,20 @@
-# SCENARIOS: every journey, run in different ways (P14; pieces reused in P01, P05, P09 and P13)
+# SCENARIOS: every journey, run in different ways (P14; pieces reused in P01, P05, P09 and P13, in that phase's browser)
 
 A journey is one real goal, end to end. A **variation** reruns the same journey in a different way.
 - Each journey lists its **mandatory** variations. Run the baseline first, then each variation as a separate row.
 - Every row ends with the journey's **oracle**: what must be true afterwards, checked in UI, API and audit.
 - Row ID: `J07-V3b`. Result file: `phase-14-stories.md`.
 
-## Variation operators (how to run "the same thing differently" in neo)
-| Code | Axis | Variants | How in neo |
+## Variation operators (how to run "the same thing differently"; journeys run in BrowserOS neo, `core.md` Browser model)
+| Code | Axis | Variants | How |
 |---|---|---|---|
-| **V1** | Input path | a mouse · b keyboard only (Tab/Enter/Space/arrows, no clicks) · c command palette `Ctrl+K` · d shortcut keys `1-0 / ?` · e deep link (`#view`, `#host-x`, `#f-x` + F5) · f direct API from the console | b: neo `press` only; e: set `location.hash`, then reload; f: page-context `fetch` with the same intent |
+| **V1** | Input path | a mouse · b keyboard only (Tab/Enter/Space/arrows, no clicks) · c command palette `Ctrl+K` · d shortcut keys `1-0 / ?` · e deep link (`#view`, `#host-x`, `#f-x` + F5) · f direct API from the console | b: key presses only (`page.keyboard.press` in Playwright, `act` key presses in neo); e: set `location.hash`, then reload; f: page-context `fetch` with the same intent |
 | **V2** | Role | Admin · Lead · Auditor · Temp · Evil · Anon | switch origin (core.md); the expected result per role comes from `ref/api-limits.md` + `cases/sod-governance.md` |
 | **V3** | Data | a empty (`r5-ws-empty`) · b 1 finding · c main (164) · d 66k · e 100k (`r5-ws-scale`) · f hostile (XSS, RTL, emoji, 128-char names, CSV formulas) | load the matching workspace / fixture |
-| **V4** | Timing & order | a normal · b double-click / rapid repeat · c reversed or out-of-order steps (e.g. approve before request, export before import) · d interrupt: F5 / Back / close tab mid-action · e long gap: idle past `idleMinutes`, or change the timezone so `AS_OF` crosses a day | b: two `act` clicks < 100 ms; d: reload during the in-flight request (`__qaFault` delay 3 s first) |
+| **V4** | Timing & order | a normal · b double-click / rapid repeat · c reversed or out-of-order steps (e.g. approve before request, export before import) · d interrupt: F5 / Back / close tab mid-action · e long gap: idle past `idleMinutes`, or change the timezone so `AS_OF` crosses a day | b: two clicks < 100 ms apart (`click()` twice in Playwright, two `act` clicks in neo); d: reload during the in-flight request (`__qaFault` delay 3 s first) |
 | **V5** | Concurrency | a same user, 2 tabs · b two users (LEAD + LEAD2) · c admin changes your role / disables you mid-flow · d the workspace is deleted, or you're removed, mid-flow | two origins in parallel; a mutation in one, then act in the other |
-| **V6** | Environment | a slow (`delayMs 3000`) · b 5xx (`status 500`) · c network down (`'network'`) · d real container stop (`sync`, `postgres`, `n8n`, `mailpit`) · e server restart mid-flow | `__qaFault` for a–c (`[neo-fault]`); `docker compose stop/start` for d–e (serial) |
-| **V7** | Presentation | a dark · b `hc` theme · c 390 px · d 768 px · e 200 % zoom · f reduced motion · g timezone `Asia/Kolkata` vs `America/New_York` | theme picker; viewport; CSS zoom; emulation |
+| **V6** | Environment | a slow (`delayMs 3000`) · b 5xx (`status 500`) · c network down (`'network'`) · d real container stop (`sync`, `postgres`, `n8n`, `mailpit`) · e server restart mid-flow | `__qaFault` for a–c (`[fault]`); `docker compose stop/start` for d–e (serial) |
+| **V7** | Presentation | a dark · b `hc` theme · c 390 px · d 768 px · e 200 % zoom · f reduced motion · g timezone `Asia/Kolkata` vs `America/New_York` | a, b: theme picker; c, d: `Emulation.setDeviceMetricsOverride`; e: CSS zoom; f: `Emulation.setEmulatedMedia` (all in neo). g in Playwright (`timezoneId`): neo refuses time-zone overrides |
 
 Rules:
 - **Don't combine more than 2 operators in one row.** Exception: J20, the deliberate worst case.
