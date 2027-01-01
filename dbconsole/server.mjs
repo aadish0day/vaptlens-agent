@@ -51,25 +51,272 @@ function fail(msg) {
    always live in main. */
 const OWN_PIDS = new Set(); // backends of the console's own pool connections: /api/terminate refuses them
 const MAIN_DB = decodeURIComponent(new URL(process.env.DATABASE_URL).pathname.slice(1)) || "postgres";
-function mkPool(database) {
+function mkPool(database, kind) {
   const u = new URL(process.env.DATABASE_URL);
   if (database) u.pathname = "/" + encodeURIComponent(database);
+  if (kind) {
+    u.username = LOGINS[kind].role;
+    u.password = LOGIN_PW;
+  }
   const p = new pg.Pool({ connectionString: u.toString(), max: database ? 3 : 5, statement_timeout: 30000, application_name: "vaptlens-dbconsole" });
   p.on("error", (e) => console.error("dbconsole pool:", e.message));
   p.on("connect", (c) => OWN_PIDS.add(c.processID));
   p.on("remove", (c) => OWN_PIDS.delete(c.processID));
   return p;
 }
+/* DB1-DB4: viewers' and editors' database work never runs as the DATABASE_URL user (a superuser in the Docker
+   install). Each signs in as its own login role, made or repaired on first use: no superuser, no role that reads or
+   writes server files, runs programs or signals backends, no membership in a superuser role, and no blanket
+   pg_read_all_data / pg_write_all_data (privileges only add up, so those can't be narrowed). Instead DB_SETUP grants,
+   in each database they use (main or a branch), and again for every object made later (an event trigger):
+   - viewers: USAGE on the schemas and SELECT on every table, view and sequence;
+   - editors: the same, plus INSERT/UPDATE/DELETE on tables and nextval on sequences, CREATE in the schemas, and
+     everything on what their role made;
+   - never anything in schema dbconsole (the console's accounts, sessions, settings, activity), never a write on the
+     VAPTLens app's vl_* tables (its users, sessions, audit, settings, data: changed through the app or by an admin),
+     and on vl_users, vl_sessions and vl_approvals only the columns in SECRET_SAFE (no password hash, session id or
+     approval token; a column the app adds later stays hidden until listed).
+   Editors can't make functions, procedures, aggregates, operators, casts or rules (their code would run as whoever
+   touches the table, the superuser included), schemas (one named after the superuser is searched first by the
+   VAPTLens API) or vl_* names (a table a later app version expects). Both see the monitoring views (pg_monitor),
+   and bypass row-level security; /api/maintenance runs as the table owner for editors (no pg_maintain: with it an
+   editor could LOCK vl_users and stall the app). Admins keep the DATABASE_URL user. If the roles can't be set up or can't sign in, that user's database
+   work is refused, never run as the superuser. */
+const LOGINS = {
+  viewer: { role: "dbconsole_viewer", grants: ["pg_monitor"] },
+  editor: { role: "dbconsole_editor", grants: ["pg_monitor"] },
+};
+// ponytail: new password every start (only its SCRAM verifier is sent); a second DB Studio on the same Postgres
+// re-sets it, and each side sets it again when a sign-in is refused (28P01)
+const LOGIN_PW = crypto.randomBytes(24).toString("base64url");
+function scramVerifier(pw) {
+  const salt = crypto.randomBytes(16), salted = crypto.pbkdf2Sync(pw, salt, 4096, 32, "sha256");
+  const hmac = (k, t) => crypto.createHmac("sha256", k).update(t).digest();
+  const stored = crypto.createHash("sha256").update(hmac(salted, "Client Key")).digest();
+  return `SCRAM-SHA-256$4096:${salt.toString("base64")}$${stored.toString("base64")}:${hmac(salted, "Server Key").toString("base64")}`;
+}
+const DANGER_ROLES = ["pg_read_server_files", "pg_write_server_files", "pg_execute_server_program", "pg_signal_backend", "pg_read_all_data", "pg_write_all_data", "pg_maintain"];
+/* the columns viewers and editors may read in the app's tables that hold secrets (any schema) */
+const SECRET_SAFE = {
+  vl_users: ["id", "username", "name", "role", "must_change", "disabled", "failed", "locked_until", "last_failed_at", "created_at", "created_by", "last_login", "prev_login", "pw_changed_at"],
+  vl_sessions: ["user_id", "created_at", "last_seen"],
+  vl_approvals: ["id", "workspace", "finding_id", "triage_run_id", "title", "severity", "risk_score", "ssvc_decision", "asset_ref", "ai_reasoning", "approver_email", "secondary_approver_email", "requested_by", "status", "decision_reason", "rejection_disposition", "decided_by", "decided_at", "token_expires_at", "reminder_sent_at", "escalated_at", "escalation_count", "created_at"],
+};
+/* in any other table (a copy of vl_users under another name, say), columns named like these stay hidden too */
+const SECRET_NAME = "^(pw_hash|pw|password.*|passwd|.*_token_hash|totp.*|.*secret.*)$";
+const sqlArr = (a) => "array[" + a.map((x) => "'" + x + "'").join(", ") + "]";
+/* DB2 hole (admin SQL): a table's defaults, CHECKs, generated columns, index expressions, triggers, views and domain
+   rules run with the rights of whoever touches it, so an admin's own SQL on an editor's table runs the editor's
+   expressions as the superuser. Editors can't make functions (DB2), so what they can plant is a call to an existing
+   one: they may use only pg_catalog functions that change nothing (immutable or stable, or a few volatile ones with
+   no side effect), never the stable ones that read other data as the caller (table/schema/database_to_xml), and no
+   sequence they can't advance themselves (vl_* ones). Lists each editor-made object that breaks this (an old one shows in Health). */
+const EDITOR_UNSAFE_SQL = `with code as (
+  select 'pg_attrdef'::regclass as classid, d.oid as objid, d.adrelid as rel, null::oid as typ, d.adbin::text as tree from pg_attrdef d
+  union all select 'pg_constraint'::regclass, c.oid, nullif(c.conrelid, 0), nullif(c.contypid, 0), c.conbin::text from pg_constraint c where c.conbin is not null
+  union all select 'pg_class'::regclass, i.indexrelid, i.indexrelid, null, coalesce(i.indexprs::text, '') || coalesce(i.indpred::text, '') from pg_index i where i.indexprs is not null or i.indpred is not null
+  union all select 'pg_rewrite'::regclass, r.oid, r.ev_class, null, r.ev_action::text || coalesce(r.ev_qual::text, '') from pg_rewrite r
+  union all select 'pg_type'::regclass, t.oid, null, t.oid, t.typdefaultbin::text from pg_type t where t.typdefaultbin is not null
+  union all select 'pg_trigger'::regclass, g.oid, g.tgrelid, null, ':funcid ' || g.tgfoid from pg_trigger g where not g.tgisinternal
+  union all select 'pg_policy'::regclass, o.oid, o.polrelid, null, coalesce(o.polqual::text, '') || coalesce(o.polwithcheck::text, '') from pg_policy o
+), mine as (
+  select * from code where coalesce((select relowner from pg_class where oid = code.rel), (select typowner from pg_type where oid = code.typ)) = (select oid from pg_roles where rolname = 'dbconsole_editor')
+), uses as (
+  /* built-in functions are not in pg_depend: read them from the stored expression */
+  select classid, objid, (regexp_matches(tree, ':(?:funcid|opfuncid|aggfnoid|winfnoid) (\\d+)', 'g'))[1]::oid as fn, null::oid as seq from mine
+  union all select m.classid, m.objid, null, d.refobjid from mine m join pg_depend d on d.classid = m.classid and d.objid = m.objid and d.refclassid = 'pg_class'::regclass and d.deptype = 'n'
+)
+select distinct pg_describe_object(u.classid, u.objid, 0) as obj, coalesce(u.fn::regprocedure::text, 'sequence ' || u.seq::regclass::text) as uses
+from uses u left join pg_proc p on p.oid = u.fn left join pg_class sq on sq.oid = u.seq
+where (p.oid is not null and not (p.pronamespace = 'pg_catalog'::regnamespace and p.proname !~ '_to_xml'
+        and (p.provolatile <> 'v' or p.proname in ('random', 'random_normal', 'gen_random_uuid', 'uuidv4', 'uuidv7', 'nextval', 'clock_timestamp', 'timeofday'))))
+  or (sq.relkind = 'S' and not has_sequence_privilege('dbconsole_editor', sq.oid, 'USAGE'))`;
+/* run as the superuser in each database: functions owned by it (SECURITY DEFINER, fixed search_path, so the app's
+   own DDL, as VL_DB_USER too, can fire them) and the two event triggers */
+const DB_SETUP = `create schema if not exists dbconsole;
+revoke all on schema dbconsole from public;
+create or replace function dbconsole.login_grants(rel oid) returns void language plpgsql security definer set search_path = pg_catalog as $f$
+declare c record; q text; ro text; allow text[]; cols text;
+begin
+  select cl.relname::text as n, cl.relkind as k, ns.nspname::text as s, pg_get_userbyid(cl.relowner)::text as owner into c
+    from pg_class cl join pg_namespace ns on ns.oid = cl.relnamespace where cl.oid = rel;
+  if not found or c.k not in ('r', 'p', 'v', 'm', 'f', 'S') or c.s in ('information_schema', 'pg_catalog') or c.s like 'pg\\_temp%' or c.s like 'pg\\_toast%' then return; end if;
+  q := format('%I.%I', c.s, c.n);
+  foreach ro in array array['dbconsole_viewer', 'dbconsole_editor'] loop
+    continue when ro = c.owner or not exists (select 1 from pg_roles where rolname = ro);
+    if c.k = 'S' then
+      execute format('revoke all on sequence %s from %I', q, ro);
+      continue when c.s = 'dbconsole';
+      execute format('grant select on sequence %s to %I', q, ro);
+      if ro = 'dbconsole_editor' and c.n not like 'vl\\_%' then execute format('grant usage, update on sequence %s to %I', q, ro); end if;
+      continue;
+    end if;
+    execute format('revoke all on table %s from %I', q, ro);
+    continue when c.s = 'dbconsole';
+    allow := case c.n ${Object.entries(SECRET_SAFE).map(([t, cols]) => `when '${t}' then ${sqlArr(cols)}`).join(" ")} end;
+    if allow is null and exists (select 1 from pg_attribute where attrelid = rel and attnum > 0 and not attisdropped and attname ~* '${SECRET_NAME}') then
+      select array_agg(attname::text) into allow from pg_attribute where attrelid = rel and attnum > 0 and not attisdropped and attname !~* '${SECRET_NAME}';
+      allow := coalesce(allow, '{}');
+    end if;
+    if allow is null then
+      execute format('grant select on table %s to %I', q, ro);
+    else
+      select string_agg(quote_ident(attname), ', ') into cols from pg_attribute where attrelid = rel and attnum > 0 and not attisdropped and attname::text = any(allow);
+      if cols is not null then execute format('grant select (%s) on table %s to %I', cols, q, ro); end if;
+    end if;
+    if ro = 'dbconsole_editor' and c.k in ('r', 'p', 'f') and c.n not like 'vl\\_%' then
+      execute format('grant insert, update, delete on table %s to %I', q, ro);
+    end if;
+  end loop;
+end $f$;
+create or replace function dbconsole.login_grants_schema(nsp oid) returns void language plpgsql security definer set search_path = pg_catalog as $f$
+declare n text; owner text; ro text;
+begin
+  select nspname::text, pg_get_userbyid(nspowner)::text into n, owner from pg_namespace where oid = nsp;
+  if not found or n in ('information_schema', 'pg_catalog') or n like 'pg\\_temp%' or n like 'pg\\_toast%' then return; end if;
+  foreach ro in array array['dbconsole_viewer', 'dbconsole_editor'] loop
+    continue when ro = owner or not exists (select 1 from pg_roles where rolname = ro);
+    execute format('revoke all on schema %I from %I', n, ro);
+    continue when n = 'dbconsole';
+    execute format(case when ro = 'dbconsole_editor' then 'grant usage, create on schema %I to %I' else 'grant usage on schema %I to %I' end, n, ro);
+  end loop;
+end $f$;
+create or replace function dbconsole.login_grants_all() returns void language plpgsql security definer set search_path = pg_catalog as $f$
+declare o oid;
+begin
+  for o in select oid from pg_namespace loop perform dbconsole.login_grants_schema(o); end loop;
+  for o in select oid from pg_class where relkind in ('r', 'p', 'v', 'm', 'f', 'S') loop perform dbconsole.login_grants(o); end loop;
+end $f$;
+create or replace function dbconsole.on_ddl_end() returns event_trigger language plpgsql security definer set search_path = pg_catalog as $f$
+declare r record; n text; s text; k "char";
+begin
+  for r in select * from pg_event_trigger_ddl_commands() loop
+    if r.classid = 'pg_class'::regclass then
+      select cl.relname::text, ns.nspname::text, cl.relkind into n, s, k from pg_class cl join pg_namespace ns on ns.oid = cl.relnamespace where cl.oid = r.objid;
+      continue when not found;
+      if session_user = 'dbconsole_editor' and k in ('r', 'p', 'v', 'm', 'f', 'S') and n like 'vl\\_%' then
+        raise exception 'Names starting with vl_ belong to the VAPTLens app: DB Studio editors can''t use them' using errcode = '42501';
+      end if;
+      begin
+        perform dbconsole.login_grants(r.objid);
+      exception when others then
+        raise warning 'DB Studio could not set its roles'' rights on %: %', r.object_identity, sqlerrm;
+      end;
+    elsif r.classid = 'pg_namespace'::regclass then
+      begin
+        perform dbconsole.login_grants_schema(r.objid);
+      exception when others then
+        raise warning 'DB Studio could not set its roles'' rights on %: %', r.object_identity, sqlerrm;
+      end;
+    end if;
+  end loop;
+end $f$;
+create or replace function dbconsole.no_editor_functions() returns event_trigger language plpgsql set search_path = pg_catalog as $f$
+begin
+  if session_user = 'dbconsole_editor' then
+    raise exception 'DB Studio editors can''t create functions, procedures, aggregates, operators, casts or rules: an admin can' using errcode = '42501';
+  end if;
+end $f$;
+create or replace function dbconsole.editor_code_check() returns event_trigger language plpgsql set search_path = pg_catalog as $f$
+declare bad text;
+begin
+  if session_user <> 'dbconsole_editor' then return; end if;
+  select string_agg(x.obj || ' uses ' || x.uses, '; ') into bad from (${EDITOR_UNSAFE_SQL}) x;
+  if bad is not null then
+    raise exception 'DB Studio editors can use only built-in functions that change nothing (they run with the rights of whoever writes the row, an admin too): %', bad using errcode = '42501';
+  end if;
+end $f$;
+drop event trigger if exists dbconsole_editor_code;
+create event trigger dbconsole_editor_code on ddl_command_end execute function dbconsole.editor_code_check();
+drop event trigger if exists dbconsole_no_editor_functions;
+create event trigger dbconsole_no_editor_functions on ddl_command_start
+  when tag in ('CREATE FUNCTION', 'CREATE PROCEDURE', 'CREATE AGGREGATE', 'CREATE OPERATOR', 'CREATE CAST', 'CREATE RULE')
+  execute function dbconsole.no_editor_functions();
+drop event trigger if exists dbconsole_login_grants;
+create event trigger dbconsole_login_grants on ddl_command_end
+  when tag in ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO', 'CREATE VIEW', 'CREATE MATERIALIZED VIEW', 'CREATE FOREIGN TABLE',
+    'CREATE SEQUENCE', 'CREATE SCHEMA', 'ALTER TABLE', 'ALTER VIEW', 'ALTER MATERIALIZED VIEW', 'ALTER FOREIGN TABLE', 'ALTER SEQUENCE', 'ALTER SCHEMA')
+  execute function dbconsole.on_ddl_end();
+select dbconsole.login_grants_all();`;
+const loginReady = new Map();
+/* both roles, cluster-wide, once; then DB_SETUP once in each database they are used in (main or a branch) */
+function ensureLogin(kind, db) {
+  const key = "db|" + db;
+  if (!loginReady.has(key)) {
+    const p = (async () => {
+      if (!loginReady.has("roles")) loginReady.set("roles", (async () => {
+        const v = +(await main.query("show server_version_num")).rows[0].server_version_num;
+        if (v < 140000) throw new Error("PostgreSQL 14 or later is needed");
+        for (const { role, grants } of Object.values(LOGINS)) {
+          await main.query(`do $$ begin if not exists (select 1 from pg_roles where rolname = '${role}') then create role ${role}; end if; end $$`);
+          await main.query(`alter role ${role} with login nosuperuser nocreatedb nocreaterole noreplication inherit bypassrls connection limit -1 password '${scramVerifier(LOGIN_PW)}'`);
+          // given by the DB1/DB2 build; pg_maintain (PG 17+) would let an editor LOCK vl_users and stall the app
+          const old = (await main.query("select rolname from pg_roles where rolname = any($1)", [["pg_read_all_data", "pg_write_all_data", "pg_maintain"]])).rows.map((r) => r.rolname);
+          await main.query(`revoke ${old.join(", ")} from ${role}`);
+          const have = (await main.query("select rolname from pg_roles where rolname = any($1)", [grants])).rows.map((r) => r.rolname);
+          await main.query(`grant ${have.join(", ")} to ${role}`);
+          const chk = (await main.query(
+            `select r.rolsuper or exists (select 1 from pg_roles x where x.rolsuper and pg_has_role(r.oid, x.oid, 'member')) as su,
+                    (select string_agg(d.rolname, ', ') from pg_roles d where d.rolname = any($2::text[]) and pg_has_role(r.oid, d.oid, 'member')) as danger
+               from pg_roles r where r.rolname = $1`, [role, DANGER_ROLES])).rows[0];
+          if (chk.su) throw new Error(`${role} is, or is a member of, a superuser role`);
+          if (chk.danger) throw new Error(`${role} is a member of ${chk.danger}`);
+        }
+      })());
+      try {
+        await loginReady.get("roles");
+      } catch (e) {
+        loginReady.delete("roles");
+        throw e;
+      }
+      if (db === MAIN_DB) await ensureActivity(); // the console's tables exist before the grants are worked out
+      const su = db === MAIN_DB ? main : poolFor(db, true);
+      await su.query(DB_SETUP);
+      await su.query(`revoke create on database "${db.replace(/"/g, '""')}" from ${LOGINS.viewer.role}, ${LOGINS.editor.role}`);
+    })();
+    loginReady.set(key, p);
+    p.catch(() => loginReady.delete(key));
+  }
+  return loginReady.get(key).catch((e) => {
+    console.error(`dbconsole: ${kind} database role not ready:`, e.message);
+    throw bad(`Database access for ${kind}s is turned off: DB Studio could not set up its ${LOGINS[kind].role} database role (${e.message}). An admin can still work; see the server log.`, 503);
+  });
+}
 const main = mkPool();
-const branchPools = new Map();
-function poolFor(db) {
-  if (!db || db === MAIN_DB) return main;
-  if (!branchPools.has(db)) branchPools.set(db, mkPool(db));
-  return branchPools.get(db);
+const branchPools = new Map(), loginPools = new Map();
+/* the caller's pool: viewers and editors get their login role's pool, wrapped so the role is ready first;
+   superuser = the DATABASE_URL user even for them (the console's own setup on a branch) */
+function poolFor(db, superuser) {
+  db = db || MAIN_DB;
+  const r = me().role, kind = !superuser && (r === "viewer" || r === "editor") ? r : null;
+  if (!kind) {
+    if (db === MAIN_DB) return main;
+    if (!branchPools.has(db)) branchPools.set(db, mkPool(db));
+    return branchPools.get(db);
+  }
+  const key = kind + "|" + db;
+  if (!loginPools.has(key)) {
+    const p = mkPool(db === MAIN_DB ? null : db, kind);
+    const run = (f) => async (...a) => {
+      await ensureLogin(kind, db);
+      try {
+        return await f(...a);
+      } catch (e) {
+        if (e.code !== "28P01") throw e;
+        loginReady.delete("roles"); // another DB Studio set a new password: set ours again
+        loginReady.delete("db|" + db);
+        await ensureLogin(kind, db);
+        return f(...a);
+      }
+    };
+    loginPools.set(key, { raw: p, connect: run(() => p.connect()), query: run((...a) => p.query(...a)) });
+  }
+  return loginPools.get(key);
 }
 const pool = new Proxy({}, {
   get(_, k) {
     const p = poolFor(als.getStore()?.session?.db);
+    if (k !== "connect" && k !== "query" && p.raw) throw new Error("pool." + String(k) + " is not available for a login role");
     const v = p[k];
     return typeof v === "function" ? v.bind(p) : v;
   },
@@ -157,7 +404,7 @@ const LOGGED = {
   "/api/mock": (b) => (b.dryRun ? null : ["mock", tbl(b), `${Number(b.count) || 0} row(s), seed ${JSON.stringify(b.seed ?? 1)}` + (b.columns && Object.keys(b.columns).length ? ", generators: " + JSON.stringify(b.columns).slice(0, 2000) : "")]),
   "/api/copytable": (b) => ["copytable", b.to ? [b.to.database || b.to.db || MAIN_DB, b.to.schema, b.to.name].join(".") : "", `from ${b.from ? [b.from.database || b.from.db || MAIN_DB, b.from.schema, b.from.name].join(".") : "?"}, ${b.mode}${b.withData ? ", with data" : ""}${b.withIndexes === false ? ", no indexes" : ""}`],
   "/api/truncate": (b) => ["truncate", tbl(b), "truncate" + (b.restartIdentity ? ", restart identity" : "") + (b.cascade ? ", cascade" : "")],
-  "/api/users": (b) => ["users", b.username, b.action + (b.role ? " → " + b.role : "")],
+  "/api/users": (b) => ["users", b.username, (b.action || "unknown") + (b.role ? " → " + b.role : "")],
   "/api/settings": (b) => ["settings", "", JSON.stringify(b)],
   "/api/me/password": () => ["password", "", "changed own password"],
   "/api/me/totp": (b) => (b.action === "setup" ? null : ["2fa", "", b.action]),
@@ -338,11 +585,15 @@ function send(res, code, body, headers = {}) {
 }
 function readJson(req, max = MAX_BODY) {
   return readBody(req, max).then((buf) => {
+    let v;
     try {
-      return buf.length ? JSON.parse(buf.toString("utf8")) : {};
+      v = buf.length ? JSON.parse(buf.toString("utf8")) : {};
     } catch {
       throw Object.assign(new Error("Invalid JSON"), { status: 400 });
     }
+    /* every route reads its body as an object: null, a string, a number or a list was a TypeError and a 500 */
+    if (v === null || typeof v !== "object" || Array.isArray(v)) throw Object.assign(new Error("The request body has to be a JSON object."), { status: 400 });
+    return v;
   });
 }
 function readBody(req, max) {
@@ -374,6 +625,8 @@ async function listTables() {
 }
 
 /* resolves schema+name to a real relation; every identifier we interpolate comes from here */
+/* every column the caller may read: "*" unless some are hidden from its role (tableMeta) */
+const selectList = (meta) => (meta.hidden?.length ? meta.columns.map((c) => qi(c.name)).join(", ") || "null as hidden" : "*");
 async function tableMeta(schema, name) {
   if (typeof schema !== "string" || typeof name !== "string") throw bad("schema and name are required");
   const t = await pool.query(
@@ -390,7 +643,8 @@ async function tableMeta(schema, name) {
               case when a.attgenerated = '' then pg_get_expr(d.adbin, d.adrelid) end as "default", a.attidentity <> '' as identity, a.attgenerated <> '' as generated,
               col_description(a.attrelid, a.attnum) as comment,
               case a.attidentity when 'a' then 'always' when 'd' then 'by default' end as "identityKind",
-              case when a.attgenerated = 's' then pg_get_expr(d.adbin, d.adrelid) end as "generatedExpr"
+              case when a.attgenerated = 's' then pg_get_expr(d.adbin, d.adrelid) end as "generatedExpr",
+              has_column_privilege(a.attrelid, a.attnum, 'SELECT') as readable
        from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
        where a.attrelid = $1 and a.attnum > 0 and not a.attisdropped order by a.attnum`,
       [oid],
@@ -425,7 +679,11 @@ async function tableMeta(schema, name) {
       [oid],
     ),
   ]);
-  const primaryKey = pk.rows.map((r) => r.name);
+  /* DB4: columns the caller's database role can't read (secrets, for viewers and editors) are left out and named in
+     `hidden`; a key with a hidden column is no key for them (the grid is read-only there anyway) */
+  const hidden = cols.rows.filter((c) => !c.readable).map((c) => c.name);
+  cols.rows = cols.rows.filter((c) => c.readable).map(({ readable, ...c }) => c);
+  const primaryKey = pk.rows.map((r) => r.name).some((k) => hidden.includes(k)) ? [] : pk.rows.map((r) => r.name);
   let partitioning = null;
   if (kind === "p") {
     const def = (await pool.query("select pg_get_partkeydef($1) as d", [oid])).rows[0].d || ""; // "RANGE (created)"
@@ -436,6 +694,7 @@ async function tableMeta(schema, name) {
   return {
     schema, name, kind, size, est,
     columns: cols.rows.map((c) => ({ ...c, pk: primaryKey.includes(c.name) })),
+    hidden,
     primaryKey,
     indexes: idx.rows,
     constraints: cons.rows,
@@ -572,7 +831,7 @@ async function rows(body) {
   const limit = Math.min(Math.max(1, Number(body.limit) || 50), MAX_ROWS);
   const offset = Math.max(0, Number(body.offset) || 0);
   const from = `${qi(meta.schema)}.${qi(meta.name)}`;
-  const dataQ = { text: `select * from ${from}${where}${order} limit ${limit} offset ${offset}`, values: params, types: RAW, queryMode: "extended" };
+  const dataQ = { text: `select ${selectList(meta)} from ${from}${where}${order} limit ${limit} offset ${offset}`, values: params, types: RAW, queryMode: "extended" };
   const countQ = { text: `select count(*)::text as n from ${from}${where}`, values: params, queryMode: "extended" };
   const estimate = body.count !== "exact" && !where && meta.est != null && Number(meta.est) > ESTIMATE_ABOVE;
   const total = (count) => (estimate ? { total: Number(meta.est), estimated: true } : { total: Number(count.rows[0].n), estimated: false });
@@ -636,6 +895,20 @@ async function writable(body) {
   if (!meta.editable) throw bad(meta.primaryKey.length ? "This relation can't be edited" : "Table has no primary key, so rows can't be edited safely", 409);
   return meta;
 }
+/* DB2 (still open after it): a row change runs the table's defaults, CHECKs, rules and trigger code with the rights
+   of whoever makes it, so an admin (the DATABASE_URL superuser) editing a table an editor made could run what the
+   editor put there (lo_export into a default) as superuser. A change to a table a non-superuser owns runs as that
+   owner instead, for the rest of the transaction: its code can do no more than its owner could. Call after BEGIN. */
+async function asTableOwner(client, schema, name) {
+  const r = await client.query(
+    `select r.rolname::text as owner, r.rolsuper, current_setting('is_superuser') = 'on' as su
+     from pg_class c join pg_roles r on r.oid = c.relowner where c.oid = (quote_ident($1) || '.' || quote_ident($2))::regclass`,
+    [schema, name],
+  );
+  const x = r.rows[0];
+  if (x && x.su && !x.rolsuper) await client.query("set local role " + qi(x.owner));
+  return x ? x.owner : null;
+}
 /* Row changes, one transaction: [{kind: "insert", values} | {kind: "update", pk, values} | {kind: "delete", pk}].
    Returns the new rows, the SQL (with values inlined, for review) and `undo`: the inverse operations, newest first.
    dryRun runs everything and rolls back, so the review shows exactly what Commit will do. */
@@ -652,6 +925,7 @@ async function batch(body) {
   const show = (text, params) => text.replace(/\$(\d+)/g, (_, i) => (params[i - 1] == null ? "null" : client.escapeLiteral(String(params[i - 1]))));
   try {
     await client.query("begin");
+    await asTableOwner(client, meta.schema, meta.name);
     for (const [i, op] of ops.entries()) {
       const params = [];
       try {
@@ -815,6 +1089,7 @@ async function importRows(body) {
   const client = await pool.connect();
   try {
     await client.query("begin");
+    await asTableOwner(client, meta.schema, meta.name);
     for (let start = 0; start < data.length; start += per) {
       const batch = data.slice(start, start + per);
       const params = [];
@@ -2125,9 +2400,8 @@ function backup(req, res, ip, url) {
     if (finished) return;
     finished = true;
     if (code === 0) {
-      logAct(ip, "backup", file, detail, true);
-      if (!started) send(res, 200, { error: "Empty dump" }, SEC);
-      else res.end();
+      // logged before the download ends, so the activity log has it when the file arrives
+      Promise.resolve(logAct(ip, "backup", file, detail, true)).catch(() => {}).then(() => (started ? res.end() : send(res, 200, { error: "Empty dump" }, SEC)));
     } else {
       logAct(ip, "backup", file, detail, false, err.trim() || "pg_dump exited " + code);
       if (!started) send(res, 500, { error: err.trim() || "pg_dump failed" }, SEC);
@@ -2219,6 +2493,12 @@ async function dropDatabase(name) {
     branchPools.delete(name);
     await p.end().catch(() => {});
   }
+  for (const k of Object.keys(LOGINS)) {
+    const lp = loginPools.get(k + "|" + name);
+    loginPools.delete(k + "|" + name);
+    loginReady.delete("db|" + name);
+    if (lp) await lp.raw.end().catch(() => {});
+  }
   await main.query("select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()", [name]);
   await main.query(`drop database if exists ${qi(name)}`);
 }
@@ -2285,6 +2565,7 @@ async function restore(req, res, ip, url) {
     }
     const out = await loadSql(target, input, { custom: format === "custom", clean: sp.get("clean") === "1" });
     await logAct(ip, "restore", target, label, true);
+    loginReady.delete("db|" + target); // the dump may have replaced DB Studio's rights and triggers there: set them again on next use
     actReady = null; // a restore can replace the console's own tables
     settingsCache = null;
     return send(res, 200, { ok: true, target, warnings: out.trim().split("\n").filter(Boolean).slice(0, 20) }, SEC);
@@ -2431,7 +2712,7 @@ async function referencing(body) {
   if (!meta.primaryKey.length) throw bad("Table has no primary key");
   const from = `${qi(meta.schema)}.${qi(meta.name)}`;
   const wp = [];
-  const row = (await pool.query({ text: `select * from ${from} where ${pkWhere(meta, body.pk, wp)}`, values: wp, types: RAW })).rows[0];
+  const row = (await pool.query({ text: `select ${selectList(meta)} from ${from} where ${pkWhere(meta, body.pk, wp)}`, values: wp, types: RAW })).rows[0];
   if (!row) throw bad("Row not found", 404);
   const fks = await pool.query(
     `select n.nspname as schema, c.relname as name, k.conname as "fkName",
@@ -2916,7 +3197,10 @@ function maintPlan(b) {
 async function maintenance(body) {
   if (ro()) throw bad(roWhy("maintenance is disabled"), 403);
   const { sql } = maintPlan(body);
-  const client = await pool.connect();
+  /* the statement is built here from a table name (no SQL from the caller), and Postgres runs VACUUM, ANALYZE and
+     REINDEX as the table's owner, so it keeps the DATABASE_URL user: editors can maintain every table (PG 16 has no
+     pg_maintain) without any of its rights reaching their own SQL */
+  const client = await poolFor(me().session?.db, true).connect();
   const notices = [];
   const onNotice = (n) => notices.length < 2000 && notices.push(n.message);
   client.on("notice", onNotice);
@@ -2941,6 +3225,10 @@ const advSchema = (col) => `${userSchema(col)} and ${col} <> 'dbconsole'`;
 const notExtRel = (oid) => `not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = ${oid} and e.deptype = 'e')`;
 const fq = (s, n) => `${qi(s)}.${qi(n)}`;
 const ADVISOR = [
+  ["editorcode", "Editor-made objects that would run other code as you",
+    EDITOR_UNSAFE_SQL,
+    (r) => ({ id: `editorcode:${r.obj}:${r.uses}`, level: "warning", category: "security", title: `${r.obj} uses ${r.uses}`,
+      detail: "A DB Studio editor made this before such calls were refused. It runs with the rights of whoever writes the row, so an admin's own SQL on this table would run it as the superuser. Check it, then change or drop it." })],
   ["nopk", "Tables without a primary key",
     `select n.nspname as s, c.relname as t from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where c.relkind in ('r', 'p') and not c.relispartition and ${advSchema("n.nspname")} and ${notExtRel("c.oid")}
@@ -3471,6 +3759,7 @@ async function mock(body) {
   try {
     await client.query("begin");
     await client.query("set local statement_timeout = '10min'");
+    await asTableOwner(client, meta.schema, meta.name);
     if (!names.length) {
       /* every column comes from its default: VALUES (DEFAULT), … on the first column */
       const first = qi(meta.columns[0].name);
@@ -3616,7 +3905,9 @@ async function missingTypesDdl(src, dst, relOid) {
       sql = `create type ${t.q} as range (subtype = ${r.f})`;
     }
     if ((await dst.query(`select to_regtype($1) is not null as ok`, [t.q])).rows[0].ok) return;
-    out.push(`create schema if not exists ${qi(t.nsp)}`, sql);
+    // only when missing: CREATE SCHEMA IF NOT EXISTS still needs CREATE on the database, which editors don't have
+    if (!(await dst.query("select 1 from pg_namespace where nspname = $1", [t.nsp])).rowCount) out.push(`create schema ${qi(t.nsp)}`);
+    out.push(sql);
   };
   for (const c of (await src.query(`select atttypid::int as t from pg_attribute where attrelid = $1 and attnum > 0 and not attisdropped order by attnum`, [relOid])).rows) await visit(c.t);
   return [...new Set(out)];
@@ -3674,6 +3965,12 @@ async function copyTable(body) {
         }
       }
     }
+    /* the rows go in as the target's owner when that isn't a superuser; a new copy of a table a non-superuser owns
+       (its CHECKs and defaults came along) is given to that owner first (DB2 hole) */
+    const srcOwner = (await src.query("select r.rolname::text as o, r.rolsuper as su from pg_class c join pg_roles r on r.oid = c.relowner where c.oid = $1", [s.oid])).rows[0];
+    if (body.mode === "create" && srcOwner && !srcOwner.su && (await dst.query("select 1 from pg_roles where rolname = $1", [srcOwner.o])).rowCount)
+      await dst.query(`alter table ${to.rel} owner to ${qi(srcOwner.o)}`);
+    await asTableOwner(dst, to.schema, to.name);
     if (body.mode === "replace") await dst.query(`truncate ${to.rel}`);
     if (body.withData || body.mode !== "create") {
       /* the columns both tables have, minus the target's generated ones */
@@ -3878,7 +4175,7 @@ async function login(req, res, ip) {
   return send(res, 200, { ok: true }, { ...SEC, "set-cookie": `dbc_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${secure}` });
 }
 
-export const closePools = () => Promise.all([main.end(), ...[...branchPools.values()].map((p) => p.end())]);
+export const closePools = () => Promise.all([main.end(), ...[...branchPools.values()].map((p) => p.end()), ...[...loginPools.values()].map((p) => p.raw.end())]);
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://x");
   try {
@@ -3905,6 +4202,9 @@ export const server = http.createServer(async (req, res) => {
     if (!auth.session) return send(res, 401, { error: auth.why }, SEC);
     const ctx = { user: auth.session.user, role: auth.session.role, session: auth.session, token: auth.token };
     return await als.run(ctx, async () => {
+      /* a dump is made by the superuser and holds every row, password hashes and session ids included (DB4) */
+      if (req.method === "GET" && (url.pathname === "/api/backup" || url.pathname === "/api/backups/file") && ctx.role !== "admin")
+        return send(res, 403, { error: "Only admins can download backups: they hold every row, password hashes included" }, SEC);
       if (req.method === "GET" && url.pathname === "/api/backup") return backup(req, res, ip, url);
       if (req.method === "GET" && url.pathname === "/api/backups/file") return backupDownload(req, res, ip, url);
       if (req.method === "GET" && url.pathname === "/api/migrations/export") return await migrationsExport(res, url);
@@ -3924,7 +4224,8 @@ export const server = http.createServer(async (req, res) => {
       const [handler, minRole] = route;
       if (rank(ctx.role) < rank(minRole)) return send(res, 403, { error: minRole === "admin" ? "Only admins can do this" : "Your account is a viewer: changes are disabled" }, SEC);
       const body = req.method === "POST" ? await readJson(req, url.pathname === "/api/import" ? MAX_IMPORT_BODY : MAX_BODY) : {};
-      const log = LOGGED[url.pathname];
+      /* changes only: a GET of a logged path (the user list, settings, branches, backups, migrations) is a read */
+      const log = req.method === "POST" ? LOGGED[url.pathname] : null;
       let out;
       try {
         await gate(url.pathname, body);

@@ -287,7 +287,16 @@ export function SortEditor(props: { meta: Meta; sort: SortKey[]; onChange: (sort
           filterable={free.length > 8}
         />
         {sort.length ? (
-          <V.Button size="sm" variant="ghost" onClick={() => onChange([])}>
+          <V.Button
+            size="sm"
+            variant="ghost"
+            onClick={(e: any) => {
+              /* the button goes away with the sort: focus the column picker beside it (F4) */
+              const box = (e.currentTarget as HTMLElement).closest(".dbc-sortfoot");
+              onChange([]);
+              requestAnimationFrame(() => box?.querySelector<HTMLElement>("button, input")?.focus());
+            }}
+          >
             Reset
           </V.Button>
         ) : null}

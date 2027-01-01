@@ -142,3 +142,25 @@
   min-width: calc(var(--space-20) * 2.25);
   justify-content: flex-start;
 }
+
+/* SA20: on a phone a role's rights wrap, and the edit/drop buttons stay pinned at the right edge of the table
+   (they were scrolled out of view with nothing showing they were there) */
+.dbc-grid td.dbc-sec-rights {
+  height: auto;
+  padding-block: var(--space-1);
+  white-space: normal;
+}
+.dbc-grid td.dbc-sec-rights .dbc-badge {
+  margin: var(--space-0\.5) var(--space-1) var(--space-0\.5) 0;
+}
+@media (max-width: 767px) {
+  .dbc-grid td.dbc-obj-act {
+    position: sticky;
+    right: 0;
+    background: var(--surface-100);
+    box-shadow: var(--shadow-sm);
+  }
+  .dbc-grid td.dbc-sec-rights {
+    min-width: calc(var(--space-20) * 2);
+  }
+}

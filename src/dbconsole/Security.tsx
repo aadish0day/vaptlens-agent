@@ -115,7 +115,7 @@ function RolesTab(p: P) {
         {d.roles.map((r) => (
           <tr key={r.name}>
             <td className="dbc-mono">{r.name}</td>
-            <td>
+            <td className="dbc-sec-rights">
               {r.superuser ? <span className="dbc-badge is-signal">superuser</span> : null}
               {[["login", r.login], ["create db", r.createdb], ["create role", r.createrole], ["replication", r.replication], ["bypass RLS", r.bypassrls]]
                 .filter((x) => x[1])

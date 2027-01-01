@@ -157,7 +157,8 @@ export function DiagramView(props: { tables: TableInfo[] }) {
   const est = useMemo(() => new Map(props.tables.map((t) => [key(t.schema, t.name), t.est])), [props.tables]);
 
   /* Fit shows everything; the first view keeps text readable (≥ 60%) and starts at the top */
-  function fit(minK = 0.2, ease = true) {
+  const MIN_K = 0.1; /* SA20: 20% left a 39-table schema wider than a phone */
+  function fit(minK = MIN_K, ease = true) {
     const el = host.current;
     if (!el || !g) return;
     const k = Math.min(1, Math.max(minK, Math.min(el.clientWidth / g.width, el.clientHeight / g.height)));
@@ -172,7 +173,7 @@ export function DiagramView(props: { tables: TableInfo[] }) {
   /* zoom around a point (screen coords inside the canvas); repeated steps build on the eased target */
   function zoomAt(f: number, cx?: number, cy?: number) {
     const el = host.current!, v = goal.current;
-    const k = Math.min(2, Math.max(0.2, v.k * f));
+    const k = Math.min(2, Math.max(MIN_K, v.k * f));
     const px = cx ?? el.clientWidth / 2, py = cy ?? el.clientHeight / 2;
     easeTo({ k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k });
   }

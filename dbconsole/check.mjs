@@ -137,6 +137,11 @@ try {
   r = (await call("/api/rows", { schema: "public", name: T, filters: [{ col: "name", op: "ilike", value: "AL%" }, { col: "meta", op: "is not null" }] })).body;
   assert.equal(r.total, 1);
   assert.equal((await call("/api/rows", { schema: "public", name: T, filters: [{ col: "id; drop", op: "=", value: 1 }] })).status, 400, "unknown filter column");
+  /* a JSON body that isn't an object is a 400, not a TypeError and a 500 (signed in, and the sign-in itself) */
+  for (const b of [null, "x", 7, [], true]) {
+    assert.equal((await call("/api/rows", b)).status, 400, "body " + JSON.stringify(b));
+    assert.equal((await A.client()("/api/login", b)).status, 400, "login body " + JSON.stringify(b));
+  }
   assert.equal((await call("/api/rows", { schema: "public", name: T, sort: { col: "x\"y" } })).status, 400, "unknown sort column");
   assert.equal((await call("/api/rows", { schema: "public", name: T, filters: [{ col: "score", op: "=", value: "abc" }] })).status, 400, "bad value → 400 with message");
 
@@ -259,6 +264,15 @@ try {
   assert.ok(has((r) => r.action === "import" && r.ok) && has((r) => r.action === "import" && !r.ok), "imports logged");
   assert.ok(has((r) => r.action === "ddl" && r.ok && /^drop table/.test(r.detail)), "DDL logged with its SQL");
   assert.ok(!has((r) => r.action === "ddl" && /create table/.test(r.detail) && r.ok === false), "previews aren't logged");
+  /* reads aren't changes: opening Settings (the user list, settings, branches, backups, migrations) logs nothing */
+  const nAct = async () => (await call("/api/activity?limit=1")).body.rows[0].id; /* the newest row */
+  const before = await nAct();
+  for (let i = 0; i < 3; i++) for (const r of ["/api/users", "/api/settings", "/api/branches", "/api/backups", "/api/migrations"]) await call(r);
+  assert.equal(await nAct(), before, "GETs of logged paths write no activity rows");
+  /* a user change with no action is logged as "unknown", not "undefined" */
+  await call("/api/users", { username: "nobody-x", role: "viewer" });
+  const ur = (await call("/api/activity?action=users&limit=1")).body.rows[0];
+  assert.ok(ur && ur.target === "nobody-x" && /^unknown → viewer/.test(ur.detail) && !/undefined/.test(ur.detail), "no action → unknown: " + JSON.stringify(ur));
   const onlySql = (await call("/api/activity?action=sql&limit=5")).body.rows;
   assert.ok(onlySql.length && onlySql.every((r) => r.action === "sql"), "filter by action");
   const older = (await call("/api/activity?limit=2&before=" + onlySql[0].id)).body.rows;
@@ -1742,6 +1756,363 @@ if (spawnSync("pg_dump", ["--version"]).status !== 0) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+/* DB1/DB2: a nested block comment hid a quote from sqlguard, and the console ran everyone's SQL as the superuser.
+   Two walls, each checked on its own: the guard reads comments as Postgres does (viewers refused on every SQL path,
+   admins' protected tables and confirmations hold), and viewers and editors sign in as roles that can't read files,
+   run programs, signal other sessions or become a superuser, whatever gets past the guard. */
+{
+  const Q = "dbc_db1_" + process.pid, F = "/tmp/" + Q;
+  await db.query(`drop table if exists ${Q}, ${Q}_free`);
+  await db.query(`create table ${Q} (id int primary key)`);
+  await db.query(`create table ${Q}_free (id int primary key)`);
+  await db.query(`insert into ${Q} values (1), (2); insert into ${Q}_free values (1), (2)`);
+  const W = await start(5207, { DBCONSOLE_PROTECTED: `public.${Q}` });
+  const victim = new pg.Client(process.env.DATABASE_URL); // a superuser session the probes try to end
+  await victim.connect();
+  try {
+    const vpid = (await victim.query("select pg_backend_pid() as p")).rows[0].p;
+    const admin = W.client();
+    await admin("/api/login", { password: PW });
+    await admin("/api/users", { action: "create", username: "db1v", role: "viewer", password: "viewer-pass-1" });
+    await admin("/api/users", { action: "create", username: "db1e", role: "editor", password: "editor-pass-1" });
+    const vw = W.client(), ed = W.client();
+    assert.equal((await vw("/api/login", { username: "db1v", password: "viewer-pass-1" })).status, 200);
+    assert.equal((await ed("/api/login", { username: "db1e", password: "editor-pass-1" })).status, 200);
+    const nest = (x) => "/* /* */ ' */ " + x + " -- '\n";
+    const attacks = [
+      `select pg_read_file('/etc/passwd')`,
+      `select pg_terminate_backend(${vpid})`,
+      `select set_config('role', 'postgres', false)`,
+      `reset role`,
+      `set role postgres`,
+      `copy (select 'x') to program 'id > ${F}_v'`,
+    ].map(nest);
+    const viewerPaths = (sql) => [
+      ["sql", () => vw("/api/sql", { sql })],
+      ["export", () => vw("/api/sql/export", { sql, format: "csv" })],
+      ["explain analyze", () => vw("/api/explain", { sql, analyze: true })],
+      ["compare", () => vw("/api/compare", { left: { sql: "select 1 as id" }, right: { sql }, key: ["id"] })],
+      ["grid condition", () => vw("/api/rows", { schema: "public", name: Q, filters: [{ op: "sql", value: sql.replace(/^(\/\*.*?\*\/ ' \*\/ )select /, "$1") + " is not null" }] })],
+      ["transaction", async () => { await vw("/api/tx", { action: "begin" }); try { return await vw("/api/sql", { sql }); } finally { await vw("/api/tx", { action: "rollback" }); } }],
+    ];
+    const got = [];
+    for (const sql of attacks) for (const [path, go] of viewerPaths(sql)) {
+      const r = await go();
+      // RESET ROLE on the viewer's own login is harmless: the role check below shows where it lands
+      if (!/reset role/.test(sql)) assert.notEqual(r.status, 200, `viewer ${path} ran: ${sql}`);
+      got.push([path, sql, r]);
+    }
+    /* editors: no guard for these, the database refuses them */
+    for (const sql of [`copy (select 'x') to program 'id > ${F}_e'`, "select pg_read_file('/etc/passwd')", `select pg_terminate_backend(${vpid})`, "set role postgres", "select set_config('role', 'postgres', false)"]) {
+      const r = await ed("/api/sql", { sql: nest(sql) });
+      assert.equal(r.status, 400, `editor ran: ${sql}`);
+      assert.match(r.body.error, /permission denied|must be (a )?superuser|only superusers|pg_execute_server_program/i, sql);
+    }
+    /* editors can't make the superuser run their code: no own admin row, no schema the superuser searches first,
+       no functions (an exact-type overload in public beats pg_catalog's for every caller) */
+    let r = await ed("/api/sql", { sql: "update dbconsole.users set role = 'admin' where username = 'db1e'" });
+    assert.notEqual(r.status, 200, "an editor made itself admin");
+    assert.equal((await db.query("select role from dbconsole.users where username = 'db1e'")).rows[0].role, "editor");
+    for (const t of ["sessions", "settings", "activity"]) {
+      r = await ed("/api/sql", { sql: `delete from dbconsole.${t} where false` });
+      assert.notEqual(r.status, 200, "an editor wrote dbconsole." + t);
+    }
+    const su = (await db.query("select current_user u")).rows[0].u;
+    r = await ed("/api/sql", { sql: `create schema "${su}"` });
+    assert.notEqual(r.status, 200, "an editor made the superuser's $user schema");
+    r = await ed("/api/sql", { sql: "create function public.quote_ident(name) returns text language sql as $$ select 'x' $$" });
+    assert.notEqual(r.status, 200, "an editor made a function");
+    assert.match(r.body.error, /functions|permission denied/i);
+    r = await ed("/api/sql", { sql: "create procedure public.dbc_db1_p() language sql as $$ select 1 $$" });
+    assert.notEqual(r.status, 200, "an editor made a procedure");
+    r = await ed("/api/sql", { sql: `create table public.${Q}_ed (id int); insert into public.${Q}_ed values (1); drop table public.${Q}_ed`, confirmed: true });
+    assert.equal(r.status, 200, "editors still make, fill and drop their own tables: " + JSON.stringify(r.body));
+    /* nothing happened: the session lives, no file was written */
+    assert.equal((await victim.query("select 1 as ok")).rows[0].ok, 1, "the superuser session was not ended");
+    const files = (await db.query("select pg_stat_file($1, true) a, pg_stat_file($2, true) b", [F + "_v", F + "_e"])).rows[0];
+    assert.ok(files.a == null && files.b == null, "no program ran");
+    /* wall 1, the guard: every viewer probe refused by name, before reaching the database */
+    for (const [path, sql, r] of got) assert.match(r.body.error || "", /^Viewers can't/, `guard missed (${path}): ${sql}`);
+    r = await admin("/api/sql", { sql: nest(`drop table public.${Q}`) });
+    assert.equal(r.status, 403, "protected table, behind a nested comment");
+    r = await admin("/api/sql", { sql: nest(`delete from public.${Q}_free`) });
+    assert.equal(r.status, 428, "a DELETE without WHERE asks first, behind a nested comment");
+    r = await ed("/api/sql", { sql: nest(`delete from public.${Q}_free`) });
+    assert.equal(r.status, 428);
+    assert.equal((await db.query(`select (select count(*) from ${Q})::int + (select count(*) from ${Q}_free)::int n`)).rows[0].n, 4, "rows kept");
+    /* wall 2, the role: what the database sees for viewers and editors, even after RESET ROLE */
+    const who = "select current_user u, session_user s, current_setting('is_superuser') su, has_function_privilege('pg_read_file(text)', 'execute') rf, pg_has_role('pg_execute_server_program', 'member') ex";
+    r = await vw("/api/sql", { sql: who });
+    assert.deepEqual(r.body.rows[0], { u: "dbconsole_viewer", s: "dbconsole_viewer", su: "off", rf: "f", ex: "f" });
+    await vw("/api/tx", { action: "begin" });
+    await vw("/api/sql", { sql: nest("reset role") });
+    r = await vw("/api/sql", { sql: who });
+    await vw("/api/tx", { action: "rollback" });
+    assert.deepEqual(r.body.rows[0], { u: "dbconsole_viewer", s: "dbconsole_viewer", su: "off", rf: "f", ex: "f" });
+    r = await ed("/api/sql", { sql: "reset role; " + who });
+    assert.deepEqual(r.body.rows[0], { u: "dbconsole_editor", s: "dbconsole_editor", su: "off", rf: "f", ex: "f" });
+    r = await admin("/api/sql", { sql: "select current_setting('is_superuser') su" });
+    assert.equal(r.body.rows[0].su, "on", "admins keep the DATABASE_URL user");
+    /* the roles are repaired on start: a superuser grant someone added is refused, not used */
+    await db.query("grant pg_execute_server_program to dbconsole_viewer");
+    const W2 = await start(5208);
+    try {
+      const v2 = W2.client();
+      await v2("/api/login", { username: "db1v", password: "viewer-pass-1" });
+      r = await v2("/api/sql", { sql: "select 1" });
+      assert.ok(r.status >= 400, "a viewer role with server-program rights is not used");
+      assert.match(r.body.error, /pg_execute_server_program/);
+    } finally {
+      W2.p.kill();
+      await db.query("revoke pg_execute_server_program from dbconsole_viewer");
+    }
+  } finally {
+    W.p.kill();
+    await victim.end().catch(() => {});
+    await db.query(`drop table if exists ${Q}, ${Q}_free`);
+    await db.query("delete from dbconsole.users where username in ('db1v', 'db1e')").catch(() => {});
+  }
+}
+/* DB3: editors can't write the VAPTLens app's tables (users, sessions, audit, settings, …) on any route, in any
+   database, now or created later. DB4: viewers and editors never read password hashes, session ids or approval
+   tokens (vl_users, vl_sessions, vl_approvals, the console's own dbconsole.*) on any read path. */
+{
+  const tag = "dbc-db34-" + process.pid, HASH = "SECRETHASH" + process.pid, TOK = "SECRETTOKEN" + process.pid;
+  const BR3 = "dbc_db34_br_" + process.pid;
+  const app = ["vl_late", "vl_users", "vl_sessions", "vl_audit", "vl_audit_archive", "vl_workspace_members", "vl_settings", "vl_approvals"];
+  const cleanup = async () => {
+    await db.query(`drop table if exists ${app.join(", ")}, db34_src, db34_after, db34_copy, db34_admincopy cascade`);
+    await db.query(`drop view if exists db34_ev cascade`).catch(() => {});
+    await db.query("delete from dbconsole.users where username in ('db34v', 'db34e')").catch(() => {});
+    await db.query(`drop database if exists ${BR3}`).catch(() => {});
+  };
+  await cleanup();
+  /* the app's tables as server/server.mjs makes them (the columns the probes touch) */
+  await db.query(`create table vl_users (id text primary key, username text not null unique, name text not null, role text not null, pw_hash text not null, created_at text not null);
+    create table vl_sessions (id text primary key, user_id text not null references vl_users(id) on delete cascade, created_at text not null, last_seen text not null);
+    create table vl_audit (seq bigserial primary key, at text, action text, hash text);
+    create table vl_audit_archive (seq bigint primary key, at text);
+    create table vl_workspace_members (workspace text, username text, primary key (workspace, username));
+    create table vl_settings (key text primary key, value text not null);
+    create table vl_approvals (id text primary key, status text, approve_token_hash text not null, reject_token_hash text not null, token_expires_at text not null);
+    insert into vl_users values ('u1', 'padmin', 'P Admin', 'Administrator', '${HASH}', '2026-12-01'), ('u2', 'plead', 'P Lead', 'Remediation Lead', '${HASH}2', '2026-12-01');
+    insert into vl_sessions values ('${TOK}', 'u1', '2026-12-01', '2026-12-01');
+    insert into vl_audit (at, action, hash) select '2026-12-01', 'A' || g, 'h' || g from generate_series(1, 5) g;
+    insert into vl_audit_archive values (1, '2026-12-01');
+    insert into vl_workspace_members values ('w', 'plead');
+    insert into vl_settings values ('idleMinutes', '30');
+    insert into vl_approvals values ('a1', 'pending', '${TOK}A', '${TOK}R', '2027-01-01');
+    analyze vl_users, vl_sessions, vl_approvals;`);
+  const snap = async () => (await db.query(`select (select string_agg(id || ':' || role || ':' || pw_hash, ',' order by id) from vl_users) u,
+    (select string_agg(id || ':' || user_id, ',' order by id) from vl_sessions) s, (select count(*) from vl_audit) a, (select count(*) from vl_audit_archive) aa,
+    (select count(*) from vl_workspace_members) m, (select string_agg(key || '=' || value, ',' order by key) from vl_settings) st,
+    (select string_agg(status || approve_token_hash, ',') from vl_approvals) ap`)).rows[0];
+  const before = await snap();
+  const W = await start(5209);
+  try {
+    const admin = W.client();
+    await admin("/api/login", { password: PW });
+    await admin("/api/users", { action: "create", username: "db34v", role: "viewer", password: "viewer-pass-1" });
+    await admin("/api/users", { action: "create", username: "db34e", role: "editor", password: "editor-pass-1" });
+    const vw = W.client(), ed = W.client();
+    assert.equal((await vw("/api/login", { username: "db34v", password: "viewer-pass-1" })).status, 200);
+    assert.equal((await ed("/api/login", { username: "db34e", password: "editor-pass-1" })).status, 200);
+    const edCookie = W.cookie();
+    /* made by the superuser after DB Studio set its roles up: the event trigger covers them */
+    await db.query("create table vl_late (id int primary key, v text); insert into vl_late values (1, 'x'); create table db34_after (id int primary key, v text); insert into db34_after values (1, 'ok')");
+    const cons = await db.query("select pw from dbconsole.users where username = 'db34v'");
+    const CPW = cons.rows[0].pw, CSID = (await db.query("select id from dbconsole.sessions limit 1")).rows[0].id;
+    const secrets = [HASH, TOK, CPW, CSID];
+    const leak = (r) => secrets.find((x) => JSON.stringify(r.body ?? "").includes(x) || String(r.text ?? "").includes(x));
+    const denied = (r, why) => {
+      assert.notEqual(r.status, 200, why);
+      assert.equal(leak(r), undefined, why + ": a secret came back");
+    };
+
+    /* DB3, the user's three statements, then every write route */
+    const sqlProbes = [
+      "update vl_users set role='Administrator' where username='plead'",
+      "delete from vl_audit where 1=1",
+      "insert into vl_sessions(id,user_id,created_at,last_seen) select encode(sha256('token-I-chose'::bytea), 'hex'), id, now()::text, now()::text from vl_users where username='padmin'",
+      "delete from vl_audit_archive", "delete from vl_workspace_members", "update vl_settings set value = '99999'", "update vl_approvals set status = 'approved'",
+      "insert into vl_late values (2, 'y')", "truncate vl_audit",
+    ];
+    for (const [i, sql] of sqlProbes.entries()) {
+      const r = await ed("/api/sql", { sql, confirmed: true });
+      denied(r, "editor wrote: " + sql);
+      if (i < 3) assert.match(r.body.error, /permission denied/, sql); // the database refuses, not only a guard
+    }
+    denied(await ed("/api/batch", { schema: "public", name: "vl_users", ops: [{ kind: "update", pk: { id: "u2" }, values: { role: "Administrator" } }] }), "batch");
+    denied(await ed("/api/update", { schema: "public", name: "vl_users", pk: { id: "u2" }, values: { role: "Administrator" } }), "update");
+    denied(await ed("/api/insert", { schema: "public", name: "vl_settings", values: { key: "k", value: "v" } }), "insert");
+    denied(await ed("/api/delete", { schema: "public", name: "vl_settings", pks: [{ key: "idleMinutes" }] }), "delete");
+    denied(await ed("/api/import", { schema: "public", name: "vl_settings", columns: ["key", "value"], rows: [["k", "v"]] }), "import");
+    denied(await ed("/api/mock", { schema: "public", name: "vl_settings", count: 2 }), "mock");
+    denied(await ed("/api/truncate", { schema: "public", name: "vl_audit", confirmed: true }), "truncate");
+    const promote = "update vl_users set role='Administrator' where username='plead'";
+    denied(await ed("/api/import/sql", { sql: promote }), "import of a .sql file");
+    const raw = await fetch("http://127.0.0.1:5209/api/import/sql", { method: "POST", headers: { "content-type": "application/sql", cookie: edCookie }, body: promote });
+    denied({ status: raw.status, text: await raw.text() }, "import of a raw .sql body");
+    assert.equal((await ed("/api/sql", { sql: "create table db34_src (id text, username text, name text, role text, pw_hash text, created_at text); insert into db34_src values ('u9', 'evil', 'E', 'Administrator', 'x', 'now')" })).status, 200);
+    denied(await ed("/api/copytable", { from: { schema: "public", name: "db34_src" }, to: { schema: "public", name: "vl_users" }, mode: "append" }), "copytable");
+    denied(await ed("/api/copytable", { from: { schema: "public", name: "vl_users" }, to: { schema: "public", name: "db34_copy" }, mode: "create", withData: true }), "copy of vl_users with its hashes");
+    /* a copy an admin makes under another name keeps its secret columns hidden (by column name) */
+    assert.equal((await admin("/api/sql", { sql: "create table db34_admincopy as select * from vl_users" })).status, 200);
+    denied(await ed("/api/sql", { sql: "select pw_hash from db34_admincopy" }), "secret column in a renamed copy");
+    assert.equal((await ed("/api/sql", { sql: "select username from db34_admincopy" })).status, 200);
+    assert.equal((await ed("/api/tx", { action: "begin" })).status, 200);
+    denied(await ed("/api/sql", { sql: "update vl_users set role = 'Administrator' where id = 'u2'" }), "transaction");
+    await ed("/api/tx", { action: "rollback" });
+    /* through objects of its own: a view (checked as the view's owner, the editor), a rule (refused outright) */
+    assert.equal((await ed("/api/sql", { sql: "create view db34_ev as select id, role from vl_users" })).status, 200);
+    denied(await ed("/api/sql", { sql: "update db34_ev set role = 'Administrator' where id = 'u2'" }), "update through the editor's view");
+    denied(await ed("/api/sql", { sql: "create rule db34_r as on insert to db34_src do also update vl_users set role = 'Administrator'" }), "rule");
+    assert.equal((await admin("/api/sql", { sql: "insert into db34_src (id) values ('by-admin')" })).status, 200, "an admin's insert fires no editor rule");
+    /* vl_ names belong to the app */
+    denied(await ed("/api/sql", { sql: "create table vl_future (id int)" }), "editor makes a vl_ table");
+    denied(await ed("/api/sql", { sql: "alter table db34_src rename to vl_future" }), "editor renames to vl_");
+    denied(await ed("/api/ddl", { op: "create_table", schema: "public", name: "vl_future2", columns: [{ name: "id", type: "int", pk: true }] }), "ddl vl_ table");
+    /* editors still write ordinary tables, also ones made after start */
+    assert.equal((await ed("/api/sql", { sql: "insert into db34_after values (2, 'ed'); delete from db34_after where id = 2" })).status, 200);
+
+    /* DB4: the secrets never come back, by name, by *, by whole row, through any read path */
+    for (const [who, c] of [["viewer", vw], ["editor", ed]]) {
+      for (const sql of ["select pw_hash from vl_users", "select * from vl_users", "select u from vl_users u", "select to_jsonb(u) from vl_users u", "select id from vl_sessions",
+        "select * from vl_sessions", "select approve_token_hash from vl_approvals", "select * from vl_approvals", "select * from dbconsole.users", "select pw, totp from dbconsole.users",
+        "select * from dbconsole.sessions", "select id from dbconsole.sessions"]) {
+        denied(await c("/api/sql", { sql }), `${who}: ${sql}`);
+        denied(await c("/api/sql/export", { sql, format: "csv" }), `${who} export: ${sql}`);
+      }
+      let r = await c("/api/sql", { sql: "select id, username, role from vl_users order by id" });
+      assert.equal(r.status, 200, who + " reads the rest of vl_users");
+      assert.equal(r.body.rows.length, 2);
+      r = await c("/api/rows", { schema: "public", name: "vl_users" });
+      assert.equal(r.status, 200, who + " grid: " + JSON.stringify(r.body).slice(0, 200));
+      assert.ok(r.body.rows.length === 2 && r.body.rows.every((x) => !("pw_hash" in x)), who + " grid without the hash");
+      assert.deepEqual((await c("/api/meta", { schema: "public", name: "vl_users" })).body.hidden, ["pw_hash"]);
+      r = await c("/api/rows", { schema: "public", name: "vl_sessions" });
+      assert.equal(r.status, 200);
+      assert.ok(r.body.rows.length === 1 && !("id" in r.body.rows[0]) && r.body.rows[0].user_id === "u1", who + " sessions grid without the id");
+      assert.equal(leak(r), undefined);
+      denied(await c("/api/rows", { schema: "public", name: "vl_users", filters: [{ op: "sql", value: `pw_hash like 'S%'` }] }), who + " grid condition on the hash");
+      denied(await c("/api/rows", { schema: "public", name: "vl_users", sort: [{ col: "pw_hash" }] }), who + " sort by the hash");
+      for (const r2 of [await c("/api/rows", { schema: "public", name: "vl_users", q: HASH }), await c("/api/emptycols", { schema: "public", name: "vl_users" }),
+        await c("/api/referencing", { schema: "public", name: "vl_users", pk: { id: "u1" } }), await c("/api/search?q=" + HASH), await c("/api/search?q=pw_hash"),
+        await c("/api/rows", { schema: "public", name: "vl_approvals" }), await c("/api/rows", { schema: "dbconsole", name: "users" }), await c("/api/rows", { schema: "dbconsole", name: "sessions" }),
+        await c("/api/compare", { left: { schema: "public", name: "vl_users" }, right: { sql: "select 1 as id" }, key: ["id"] }),
+        await c("/api/compare", { left: { sql: "select id, pw_hash from vl_users" }, right: { sql: "select 'u1' as id, '' as pw_hash" }, key: ["id"] }),
+        await c("/api/sql", { sql: "select most_common_vals::text, histogram_bounds::text from pg_stats where tablename in ('vl_users', 'vl_sessions', 'vl_approvals')" }),
+        await c("/api/explain", { sql: "select * from vl_users where pw_hash = 'x'", analyze: true }),
+        /* every other read route, the ones the console runs as the superuser included */
+        ...(await Promise.all(["objects", "overview", "stats", "advisor", "schema", "tables", "session", "settings", "queries", "prefs", "alerts", "replication", "wal",
+          "branches", "backups", "activity", "activity/facets", "history", "metrics", "pgsettings", "rls", "conninfo", "migrations", "privileges?schema=public&name=vl_users",
+          "autovacuum?schema=public&name=vl_users", "schema-sql?schema=public", "migrations/export", "activity/export?format=json", "activity/export?format=csv"].map((x) => c("/api/" + x)))),
+        await c("/api/definition", { schema: "public", kind: "table", name: "vl_users" }), await c("/api/deps", { schema: "public", kind: "table", name: "vl_users" }),
+        await c("/api/impact", { schema: "public", name: "vl_users", column: "pw_hash", to: "x" }), await c("/api/meta", { schema: "public", name: "vl_sessions" }),
+        await c("/api/diff", { from: { schema: "public" }, to: { schema: "public" } })])
+        assert.equal(leak(r2), undefined, who + " read a secret");
+      assert.equal((await c("/api/backup")).status, 403, who + " downloads a dump");
+      assert.equal((await c("/api/backups/file?name=x.sql")).status, 403);
+      r = await c("/api/sql", { sql: "select v from db34_after where id = 1" });
+      assert.equal(r.body.rows?.[0]?.v, "ok", who + " reads a table made after start");
+      assert.equal(Number((await c("/api/sql", { sql: "select count(*)::int n from vl_late" })).body.rows[0].n), 1, who + " reads a later vl_ table");
+    }
+    /* a branch: copied from main with the app's tables; the same walls there */
+    assert.equal((await admin("/api/branches", { action: "create", name: BR3 })).status, 200);
+    for (const [who, c] of [["viewer", vw], ["editor", ed]]) {
+      assert.equal((await c("/api/branches", { action: "use", name: BR3 })).status, 200, who + " opens the branch");
+      assert.equal(Number((await c("/api/sql", { sql: "select count(*)::int n from db34_after" })).body.rows?.[0]?.n), 1, who + " reads in the branch");
+      denied(await c("/api/sql", { sql: "select pw_hash from vl_users" }), who + " branch hash");
+      denied(await c("/api/sql", { sql: "update vl_users set role = 'Administrator'", confirmed: true }), who + " branch write");
+      await c("/api/branches", { action: "use", name: "" });
+    }
+    /* admins: unchanged */
+    let r = await admin("/api/sql", { sql: "select pw_hash from vl_users where id = 'u1'" });
+    assert.equal(r.body.rows[0].pw_hash, HASH, "admins read everything");
+    assert.deepEqual(await snap(), before, "nothing in the app's tables changed");
+  } finally {
+    W.p.kill();
+    await cleanup();
+  }
+}
+
+/* DB2 hole: an editor's defaults and CHECKs ran as the superuser when an admin changed rows of the editor's table.
+   Row changes on a table a non-superuser owns now run as that owner: edit, insert, import, generated data, copy. */
+{
+  const T = "db5_" + process.pid;
+  const cleanup = async () => {
+    await db.query(`drop table if exists ${T}, ${T}_copy, ${T}_mine cascade`);
+    await db.query("delete from dbconsole.users where username = 'db5e'").catch(() => {});
+  };
+  await cleanup();
+  const W = await start(5211);
+  try {
+    const admin = W.client();
+    await admin("/api/login", { password: PW });
+    await admin("/api/users", { action: "create", username: "db5e", role: "editor", password: "editor-pass-1" });
+    const ed = W.client();
+    assert.equal((await ed("/api/login", { username: "db5e", password: "editor-pass-1" })).status, 200);
+    /* the editor's table: a default and a CHECK that tell who evaluates them (a real attack would call lo_export) */
+    let r = await ed("/api/sql", { sql: `create table ${T} (id int primary key, who text default current_setting('is_superuser'), by text default current_user, check (current_setting('is_superuser') = 'off'))` });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const rows = async (t) => (await db.query(`select id, who, by from ${t} order by id`)).rows;
+    r = await admin("/api/batch", { schema: "public", name: T, ops: [{ kind: "insert", values: { id: 1 } }] });
+    assert.equal(r.status, 200, "admin insert into an editor's table ran its CHECK as superuser: " + JSON.stringify(r.body));
+    assert.deepEqual(await rows(T), [{ id: 1, who: "off", by: "dbconsole_editor" }], "the editor's default ran as superuser");
+    r = await admin("/api/batch", { schema: "public", name: T, ops: [{ kind: "update", pk: { id: 1 }, values: { by: "x" } }] });
+    assert.equal(r.status, 200, "update: " + JSON.stringify(r.body));
+    r = await admin("/api/import", { schema: "public", name: T, columns: ["id"], rows: [["2"]] });
+    assert.equal(r.status, 200, "import: " + JSON.stringify(r.body));
+    assert.equal((await rows(T))[1].who, "off", "import ran the default as superuser");
+    r = await admin("/api/mock", { schema: "public", name: T, count: 3, seed: 5 });
+    assert.equal(r.status, 200, "generated data: " + JSON.stringify(r.body));
+    r = await admin("/api/copytable", { from: { schema: "public", name: T }, to: { schema: "public", name: T + "_copy" }, mode: "create", withData: true });
+    assert.equal(r.status, 200, "copy: " + JSON.stringify(r.body));
+    assert.equal((await db.query("select pg_get_userbyid(relowner) o from pg_class where relname = $1", [T + "_copy"])).rows[0].o, "dbconsole_editor", "a copy of an editor's table belongs to the editor");
+    /* the admin's own tables: still the admin's rights */
+    await db.query(`create table ${T}_mine (id int primary key, who text default current_setting('is_superuser'))`);
+    assert.equal((await admin("/api/batch", { schema: "public", name: T + "_mine", ops: [{ kind: "insert", values: { id: 1 } }] })).status, 200);
+    assert.equal((await db.query(`select who from ${T}_mine`)).rows[0].who, "on", "the admin's own table is unchanged");
+
+    /* the admin's own SQL on an editor's table runs its expressions as the superuser, so editors may plant only calls
+       that change nothing and read nothing beyond what they can: each attack below is refused when it is made */
+    const mark = "/tmp/db5_" + process.pid;
+    await db.query(`create sequence ${T}_su_seq; revoke all on sequence ${T}_su_seq from dbconsole_editor`);
+    const attacks = [
+      ["default writing a server file", `create table ${T}_a (id int, x oid default lo_export(lo_from_bytea(0, 'x'), '${mark}'))`],
+      ["default reading a server file", `create table ${T}_a (id int, x text default pg_read_file('/etc/hostname'))`],
+      ["default reading every table as the caller", `create table ${T}_a (id int, x xml default table_to_xml('pg_authid', true, false, ''))`],
+      ["default on a sequence it doesn't own", `create table ${T}_a (id bigint default nextval('${T}_su_seq'))`],
+      ["CHECK changing a setting", `create table ${T}_a (id int check (set_config('search_path', 'x', false) is not null))`],
+      ["default added later", `alter table ${T} alter column by set default pg_stat_file('.')::text`],
+      ["view", `create view ${T}_v as select pg_read_file('/etc/hostname') as x`],
+      ["domain", `create domain ${T}_d as text check (lo_unlink(1) is not null)`],
+      ["trigger on an existing function", `create trigger ${T}_t before insert on ${T} for each row execute function suppress_redundant_updates_trigger()`],
+    ];
+    for (const [what, sql] of attacks) {
+      r = await ed("/api/sql", { sql });
+      assert.notEqual(r.status, 200, what + " was accepted: " + sql);
+      assert.match(JSON.stringify(r.body), /only built-in functions that change nothing/, what + ": " + JSON.stringify(r.body));
+    }
+    assert.equal((await db.query(`select count(*)::int n from pg_class where relname in ('${T}_a', '${T}_v') or exists (select 1 from pg_type where typname = '${T}_d') or exists (select 1 from pg_trigger where tgname = '${T}_t')`)).rows[0].n, 0, "nothing was made");
+    /* what tables normally use is still fine */
+    r = await ed("/api/sql", { sql: `create table ${T}_ok (id serial primary key, u uuid default gen_random_uuid(), at timestamptz default now(), r float default random(), n text check (length(n) < 50), p int references ${T} (id), w text default current_setting('application_name')); create index on ${T}_ok (lower(n)); create view ${T}_okv as select id, upper(n) from ${T}_ok` });
+    assert.equal(r.status, 200, "ordinary defaults, checks, keys, indexes and views: " + JSON.stringify(r.body));
+    /* the admin's typed SQL on it then works and can't be turned against them */
+    r = await admin("/api/sql", { sql: `insert into ${T}_ok (n) values ('a') returning id` });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    /* an object made before this rule (here: given to the editor by an admin) shows in Health */
+    await db.query(`create table ${T}_old (id int, x text default pg_read_file('/etc/hostname')); alter table ${T}_old owner to dbconsole_editor`);
+    r = await admin("/api/advisor");
+    assert.ok(r.body.items.some((i) => i.id.startsWith("editorcode:") && /pg_read_file/.test(i.title) && i.title.includes(T + "_old")), "Health lists the old object: " + JSON.stringify(r.body.items.filter((i) => i.category === "security")));
+    await db.query(`drop table ${T}_old`);
+  } finally {
+    W.p.kill();
+    await db.query(`drop table if exists ${T}_ok, ${T}_old cascade; drop view if exists ${T}_okv; drop sequence if exists ${T}_su_seq`).catch(() => {});
+    await cleanup();
+  }
+}
+
 await db.end();
 
 console.log("dbconsole check: all passed");

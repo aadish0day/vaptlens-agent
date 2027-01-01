@@ -354,6 +354,10 @@ function Shell(props: { session: Session; onSignOut: () => void; reload: () => P
 
   return (
     <div className="dbc-shell">
+      {/* U07: one Tab to the page instead of passing every table in the sidebar; a button, the hash is the route */}
+      <button type="button" className="dbc-skip" onClick={() => document.getElementById("dbc-main")?.focus()}>
+        Skip to main content
+      </button>
       <header className="dbc-top">
         <V.IconButton className="dbc-menu" icon="menu" label={sideOpen ? "Hide tables" : "Show tables"} pressed={sideOpen} onClick={() => setSideOpen(!sideOpen)} />
         <a className="dbc-brand" href="#/sql" aria-label="DB Studio home">
@@ -423,7 +427,7 @@ function Shell(props: { session: Session; onSignOut: () => void; reload: () => P
       </aside>
       {sideOpen ? <div className="dbc-scrim" onClick={() => setSideOpen(false)} /> : null}
 
-      <main className="dbc-main">
+      <main className="dbc-main" id="dbc-main" tabIndex={-1}>
         <AlertBanner ctx={ctx} />
         <nav className="dbc-tabstrip" aria-label="Open tabs">
           <a className="dbc-otab" href="#/sql" aria-current={view?.type === "sql" ? "page" : undefined}>

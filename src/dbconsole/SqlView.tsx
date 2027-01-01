@@ -140,6 +140,7 @@ export function SqlView(props: { ctx: Ctx }) {
   }
   async function busy<T>(kind: "run" | "explain", fn: () => Promise<T>) {
     setRunning(kind);
+    setElapsed(0); /* a new run starts at 0, not at the last run's time */
     const t0 = performance.now();
     const timer = setInterval(() => setElapsed((performance.now() - t0) / 1000), 100);
     try {
@@ -385,10 +386,19 @@ export function SqlView(props: { ctx: Ctx }) {
             setTimeoutSecs(v);
           }}
         />
-        <span className={"dbc-status" + (running ? " is-run" : error ? " is-err" : result ? " is-ok" : "")} aria-live="polite">
-          <span className="dbc-dot" />
-          {status}
-        </span>
+        {/* a query past one second is slow work: the pixel-grid loader with the same start (owner, 31 Dec) */}
+        {running && elapsed >= 1 ? (
+          <V.LoadingState
+            className="dbc-status"
+            label={running === "explain" ? "Explaining the query" : "Running the query"}
+            since={Date.now() - elapsed * 1000}
+          />
+        ) : (
+          <span className={"dbc-status" + (running ? " is-run" : error ? " is-err" : result ? " is-ok" : "")} aria-live="polite">
+            <span className="dbc-dot" />
+            {status}
+          </span>
+        )}
       </div>
       {error ? <pre className="dbc-sqlerr" role="alert">{errorText(error, out.ran)}</pre> : null}
       {!error && !plan && cur ? (

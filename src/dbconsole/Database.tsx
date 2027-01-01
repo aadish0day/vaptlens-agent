@@ -60,7 +60,14 @@ const dur = (secs: number | null) => {
   return Math.floor(secs / 86400) + " d " + Math.floor((secs % 86400) / 3600) + " h";
 };
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "never");
-export const Loading = (p: { label: string }) => <div className="dbc-center"><V.Spinner size={20} label={p.label} showLabel /></div>;
+/* run 6: rows in the shape of what is coming instead of a centred spinner, so the page doesn't jump when it lands; the
+   label stays for screen readers */
+export const Loading = (p: { label: string }) => (
+  <div className="dbc-loading" role="status">
+    <span className="vl-sr">{p.label}</span>
+    <V.Skeleton variant="rows" rows={6} />
+  </div>
+);
 export const Failed = (p: { error: string; retry: () => void }) => (
   <V.StateView kind="error" title="Couldn’t load this" action={<V.Button icon="refresh" onClick={p.retry}>Try again</V.Button>}>{p.error}</V.StateView>
 );
