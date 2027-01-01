@@ -17,6 +17,21 @@ export const SECRET_PATTERNS = [
   [/\b((?:set-)?cookie\s*:\s*)[^\r\n]+/gi, "$1[COOKIE-REDACTED]"],
   /* user:password@ in URLs and connection strings */
   [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+@/gi, "$1[SECRET-REDACTED]@"],
+  /* AI1: password hashes: crypt ($1$ $5$ $6$ $2b$ $y$ yescrypt, argon2) and pwdump LM:NT pairs */
+  [/\$(?:1|2[abxy]|5|6|7|y|gy|argon2(?:id|i|d))\$[./A-Za-z0-9$=,+-]{8,}/g, "[HASH-REDACTED]"],
+  [/\b[A-Fa-f0-9]{32}:[A-Fa-f0-9]{32}\b/g, "[HASH-REDACTED]"],
+  /* AI1: SNMP community strings: "community : public", "community string 'x'", and Nessus's list after
+     "community strings :" ("  - public\n  - private") */
+  [/\b(community\s+strings?\b[^\r\n:]{0,60}:)((?:\s*-[ \t]*[^\r\n]+)+)/gi, "$1 [SECRET-REDACTED]"],
+  [/\b((?:snmp\s+)?community(?:\s+(?:string|name))?)(\s*[:=]\s*)(["']?)([^\s"',;]{1,64})/gi, "$1$2$3[SECRET-REDACTED]"],
+  [/\b(community(?:\s+(?:string|name))?\s+)(["'])[^"'\r\n]{1,64}\2/gi, "$1$2[SECRET-REDACTED]$2"],
+  /* AI1: password 'x' / password "x" (no colon) */
+  [/\b((?:pass(?:word|wd|phrase)?|pwd|secret)\s+)(["'])[^"'\r\n]{1,128}\2/gi, "$1$2[SECRET-REDACTED]$2"],
+  /* AI1: user / password after a credential word: "credentials: admin / s3cret", "login admin/s3cret" */
+  [
+    /\b((?:credentials?|logins?|log in|logon|account|user(?:name)?\s*\/\s*password)(?:\s*[:=]\s*|\s+))([A-Za-z0-9._@\\-]{1,64})(\s*\/\s*)([^\s,;'"/]{1,64})(?=$|[\s,;.'")])/gim,
+    "$1$2$3[SECRET-REDACTED]",
+  ],
   /* password=…, api_key: "…", client_secret=… */
   [
     /\b([\w.-]*(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|credentials?)[\w.-]*)(\s*[:=]\s*)(["']?)([^\s"',;]{4,})/gi,

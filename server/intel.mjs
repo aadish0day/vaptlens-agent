@@ -1,6 +1,6 @@
 /* VAPTLens Vulnerability Intelligence Pipeline
    100% free, local-first intelligence: CISA KEV, FIRST EPSS, Exploit-DB, and NVD (with OSV fallback).
-   Works identically in Docker (PostgreSQL) and local dev (SQLite).
+   Runs on the API's PostgreSQL connection (q, tx passed to initIntel).
 */
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -698,31 +698,37 @@ export async function fetchNvd(cve) {
   let cvssVersion = null;
   let severity = null;
 
-  const m31 = vuln.metrics?.cvssMetricV31?.[0]?.cvssData;
-  const m40 = vuln.metrics?.cvssMetricV40?.[0]?.cvssData;
-  const m30 = vuln.metrics?.cvssMetricV30?.[0]?.cvssData;
-  const m2 = vuln.metrics?.cvssMetricV2?.[0]?.cvssData;
+  /* NVD's own score ("Primary") before a vendor's ("Secondary"), whichever is listed first */
+  const pick = (list) => list?.find((x) => x.type === "Primary") || list?.[0];
+  const e31 = pick(vuln.metrics?.cvssMetricV31);
+  const e40 = pick(vuln.metrics?.cvssMetricV40);
+  const e30 = pick(vuln.metrics?.cvssMetricV30);
+  const e2 = pick(vuln.metrics?.cvssMetricV2);
+  const m31 = e31?.cvssData;
+  const m40 = e40?.cvssData;
+  const m30 = e30?.cvssData;
+  const m2 = e2?.cvssData;
 
   if (m31) {
     cvssScore = m31.baseScore;
     cvssVector = m31.vectorString;
     cvssVersion = m31.version || "3.1";
-    severity = m31.baseSeverity || vuln.metrics.cvssMetricV31[0].baseSeverity;
+    severity = m31.baseSeverity || e31.baseSeverity;
   } else if (m40) {
     cvssScore = m40.baseScore;
     cvssVector = m40.vectorString;
     cvssVersion = m40.version || "4.0";
-    severity = m40.baseSeverity || vuln.metrics.cvssMetricV40[0].baseSeverity;
+    severity = m40.baseSeverity || e40.baseSeverity;
   } else if (m30) {
     cvssScore = m30.baseScore;
     cvssVector = m30.vectorString;
     cvssVersion = m30.version || "3.0";
-    severity = m30.baseSeverity || vuln.metrics.cvssMetricV30[0].baseSeverity;
+    severity = m30.baseSeverity || e30.baseSeverity;
   } else if (m2) {
     cvssScore = m2.baseScore;
     cvssVector = m2.vectorString;
     cvssVersion = m2.version || "2.0";
-    severity = vuln.metrics.cvssMetricV2[0].baseSeverity;
+    severity = e2.baseSeverity;
   }
 
   // CWEs
@@ -1037,9 +1043,19 @@ export async function triggerSync(feed = "all") {
     })
     .finally(() => {
       syncRunning = null;
+      for (const fn of syncDone) {
+        try {
+          fn(target);
+        } catch (e) {}
+      }
     });
 
   return { ok: true, message: `Sync started for ${target}` };
+}
+/* called after every feed sync finishes (the server rebuilds the derived findings: KEV/EPSS feed into their scores) */
+const syncDone = new Set();
+export function onSyncDone(fn) {
+  syncDone.add(fn);
 }
 
 /* ---------- linked source records (one CVE, each source's own ID) ---------- */
@@ -1275,7 +1291,9 @@ export async function getCveIntel(cve, opts = {}) {
   };
 }
 
-export async function lookupCves(cves) {
+/* opts.cachedOnly: what the server already holds (database, synced feeds, memory), no network call: the derived
+   findings are built from this and never wait on FIRST/OSV (derive.mjs fetches the rest in the background) */
+export async function lookupCves(cves, opts = {}) {
   if (!Array.isArray(cves)) return {};
   const validCves = Array.from(
     new Set(
@@ -1289,7 +1307,7 @@ export async function lookupCves(cves) {
 
   // 1. Batch query EPSS for CVEs not in memory cache
   const missingEpss = validCves.filter((c) => !epssCache.has(c));
-  if (missingEpss.length > 0) {
+  if (missingEpss.length > 0 && !opts.cachedOnly) {
     try {
       await queryEpss(missingEpss);
     } catch (e) {
@@ -1343,7 +1361,7 @@ export async function lookupCves(cves) {
 
   // 4. Missing CVEs: fetch missing from OSV with max concurrency 4 and 1.5s timeout
   const missingCves = validCves.filter((c) => !cachedMap.has(c));
-  if (missingCves.length > 0) {
+  if (missingCves.length > 0 && !opts.cachedOnly) {
     const concurrency = 4;
     for (let i = 0; i < missingCves.length; i += concurrency) {
       const batch = missingCves.slice(i, i + concurrency);
@@ -1375,7 +1393,8 @@ export async function lookupCves(cves) {
                   t0,
                 ],
               );
-              cachedMap.set(cve, osv);
+              cachedMap.set(cve, { ...osv, updated_at: t0 });
+              queueNvdBackgroundFetch(cve); // OSV answers fast; NVD's own record replaces it shortly after
             }
           } catch (e) {
             const isKevListed = kevCache.has(cve);
@@ -1425,6 +1444,8 @@ export async function lookupCves(cves) {
 
     results[cve] = {
       cve,
+      /* nothing held for it yet (cachedOnly): derive.mjs fetches it in the background */
+      uncached: !cached || !epssCache.has(cve),
       description: cached?.description || "",
       cvss:
         cached?.cvss_score !== null && cached?.cvss_score !== undefined

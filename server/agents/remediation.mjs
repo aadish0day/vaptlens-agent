@@ -116,6 +116,10 @@ function normalizeFinding(finding = {}) {
     scanner: finding.scanner ?? null,
     description: String(finding.description ?? finding.desc ?? "").trim(),
     solution: String(finding.solution ?? finding.fix ?? "").trim(),
+    /* the scanner's proof, links and exploit flags (D7); the proof is capped to keep the prompt small */
+    evidence: String(finding.evidence ?? "").slice(0, 2000),
+    references: (Array.isArray(finding.refs) ? finding.refs : []).slice(0, 10).map(String),
+    scanner_flags: { kev: finding.scanKev === true, exploit_available: finding.scanExploit === true },
   };
 }
 
@@ -297,6 +301,9 @@ function buildStrategyPrompts(finding, enrichment, prioritizer, strategy, feedba
     scanner: sanitizeUntrustedText(finding.scanner ?? ""),
     description: sanitizeUntrustedText(finding.description),
     solution: sanitizeUntrustedText(finding.solution),
+    evidence: sanitizeUntrustedText(finding.evidence),
+    references: finding.references.map(sanitizeUntrustedText),
+    scanner_flags: finding.scanner_flags,
   };
 
   const examples = includeFewShot
@@ -599,6 +606,7 @@ export async function runRemediationAgent(
       agent: "remediation",
       provider: "cost-gate",
       model: "threshold-skip",
+      engine: { asked: null, answered: "cost-gate/threshold-skip", template: true, why: ["risk below the AI threshold: no AI was asked"] },
       inputHash,
       output,
       passed: true,
@@ -652,11 +660,21 @@ export async function runRemediationAgent(
 
   const parsed = parseJsonResponse(response);
   const data = normalizeRemediationOutput(parsed, verifiedCves);
+  /* what really answered, not what was asked: generate() falls back to the next provider, then to a local template */
+  const answeredProvider = response?.provider || providerName;
+  const answeredModel = response?.model || modelName;
+  const template = answeredProvider === "local";
 
   return {
     agent: "remediation",
-    provider: response?.provider || providerName,
-    model: response?.model || modelName,
+    provider: answeredProvider,
+    model: answeredModel,
+    engine: {
+      asked: providerName + "/" + modelName,
+      answered: answeredProvider + "/" + answeredModel,
+      template,
+      why: template ? (Array.isArray(response?.fallbackErrors) && response.fallbackErrors.length ? response.fallbackErrors : ["no AI provider is configured"]) : undefined,
+    },
     inputHash,
     output: data,
     passed: true,

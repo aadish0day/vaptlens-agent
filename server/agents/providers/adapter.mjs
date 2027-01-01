@@ -14,7 +14,7 @@ const offlineMode = () =>
 
 export const DEFAULT_MODELS = {
   claude: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5",
-  gemini: process.env.GEMINI_MODEL || "gemini-4-hydrogen",
+  gemini: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
   openai: process.env.OPENAI_MODEL || "gpt-4o-mini",
   groq: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
   openrouter: process.env.OPENROUTER_MODEL || "z-ai/glm-5.3:free",
@@ -936,6 +936,8 @@ export async function generate({
   localFallbackHandler,
   allowLocalFallback = true,
   timeoutMs = 20000,
+  /* providers never to fall back to (a verifier must not fall back to the generator it is checking) */
+  exclude = [],
 } = {}) {
   // Agent prompts never carry raw IPs/emails, whatever path built them (instructions, feedback, data).
   system = scrubPii(system);
@@ -971,7 +973,7 @@ export async function generate({
       candidates.push(resolvedProvider);
     }
     for (const p of available) {
-      if (!candidates.includes(p)) {
+      if (!candidates.includes(p) && !(Array.isArray(exclude) && exclude.includes(p))) {
         candidates.push(p);
       }
     }
@@ -1047,6 +1049,8 @@ export async function generate({
       cached: false,
       latencyMs: Date.now() - startTime,
       fallbackFrom: resolvedProvider !== "local" ? resolvedProvider : null,
+      /* why no AI answered (each provider tried and its error): the screen says the text is a local template */
+      fallbackErrors: errors.slice(0, 10),
     };
     if (resolvedProvider === "local") {
       setCache(effectiveCacheKey, result);

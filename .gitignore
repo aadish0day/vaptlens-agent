@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# generated from src/lib/engine.ts by scripts/bundle-engine.mjs
+server/engine.bundle.mjs
 *.log
 .DS_Store
 *.swp

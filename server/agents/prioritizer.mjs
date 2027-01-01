@@ -4,7 +4,7 @@
  * to compute a 1-100 risk score, priority tier, and SSVC triage decision.
  */
 import { hashInput } from "./providers/adapter.mjs";
-import { parseVector, riskModel, ssvcOf, computeExploitable, eolText } from "./riskcore.mjs";
+import { parseVector, riskModel, ssvcOf, computeExploitable, eolText, aboutText } from "./riskcore.mjs";
 
 const EXPOSURE_MODIFIERS = {
   internet: 12,
@@ -77,13 +77,15 @@ export async function runPrioritizerAgent(
     cvss: Number(finding?.cvss) > 0 ? Number(finding.cvss) : 0,
     cves: Array.isArray(enrich.cves) ? enrich.cves : [],
     vector: finding?.vector || nvdVector || null,
-    kev: Boolean(enrich.kevListed),
+    /* the scanner's own KEV and exploit flags count, as on the finding page (D7) */
+    kev: Boolean(enrich.kevListed) || finding?.scanKev === true,
     ransomware: Boolean(enrich.kevRansomware),
     epss: Number.isFinite(Number(enrich.epssScore)) && enrich.epssScore !== null ? Number(enrich.epssScore) : null,
   };
   // a public exploit in Exploit-DB for one of its CVEs is direct evidence (same rule as the browser engine)
-  f.exploitable = computeExploitable(f) || (Array.isArray(enrich.exploits) && enrich.exploits.length > 0);
-  f.eol = eolText(f.name + " " + f.desc);
+  f.exploitable =
+    computeExploitable(f) || (Array.isArray(enrich.exploits) && enrich.exploits.length > 0) || finding?.scanExploit === true;
+  f.eol = eolText(aboutText(f));
   const asset = {
     tier: sensitivity === "critical" || sensitivity === "high" ? 1 : sensitivity === "low" ? 3 : 2,
     exposure: exposure === "internet" || exposure === "dmz" ? "internet" : "internal",
