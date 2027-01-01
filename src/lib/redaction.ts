@@ -453,6 +453,11 @@ export function createRedactor(options?: RedactorOptions): Redactor {
       }
     }
 
+    /* reference links can name internal hosts too (I18) */
+    if (Array.isArray(finding.refs)) {
+      cloned.refs = finding.refs.map((u: any) => (typeof u === "string" ? redactText(u) : u));
+    }
+
     if (typeof finding.email === "string" && finding.email.trim()) {
       const trimmed = finding.email.trim();
       cloned.email = PSEUDO_RE.test(trimmed)

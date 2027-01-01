@@ -53,7 +53,7 @@ export function days(a, b) {
 }
 
 export { computeExploitable, eolText } from "../../server/agents/riskcore.mjs";
-import { eolText } from "../../server/agents/riskcore.mjs";
+import { eolText, aboutText } from "../../server/agents/riskcore.mjs";
 /* CISA KEV subset — campaign names + CVE IDs (offline, bundled) */
 
 /* CISA KEV subset — campaign names + CVE IDs (offline, bundled) */
@@ -71,7 +71,7 @@ export function isKev(f) {
       return KEV_IDS.indexOf(c) >= 0;
     });
   /* no CVE on the finding: fall back to campaign names, but not for end-of-life / version notices */
-  var t = f.name + " " + (f.desc || "");
+  var t = aboutText(f);
   return (
     KEV_NAMES.test(t) &&
     !/end[- ]of[- ]life|unsupported version|\beol\b|detection|version info|installed/i.test(
@@ -148,7 +148,9 @@ export var EOL_VERSION_RULES = [
   /mongodb [2-5]\.\d/i,
   /redis [2-5]\.\d/i,
   /elasticsearch [1-6]\.\d/i,
-  /jquery (1\.\d+|2\.\d+|3\.[0-4])\b/i,
+  /* jQuery 1.x/2.x are end of life; 3.x is a supported line. "JQuery 1.2 < 3.5.0" is a title's affected range, not
+     the installed version (U2) */
+  /jquery (1\.\d+|2\.\d+)\b(?![\d.]*\s*<)/i,
   /angular ?js/i,
   /java (6|7|8u?\d{0,3})(\s|$)/i,
   /\.net framework [1-4]\.[0-5]/i,
@@ -167,15 +169,17 @@ export var EOL_VERSION_RULES = [
   /internet explorer/i,
 ];
 
+/* each name starts a word: a package revision such as "1.0.1f-1ubuntu0.14", "1.900.1-debian1-2.4" or "+deb9u1"
+   names no release (UX5: "ubuntu0.14" read as Ubuntu 0.14 flagged ~41,000 of the labs' package findings) */
 export var SEMVER_FLOORS = [
-  [/php[\s\/-]?v?(\d+\.\d+)/i, "8.1"],
-  [/node(?:\.js)?[\s\/-]?v?(\d+\.\d+)/i, "18.0"],
-  [/python[\s\/-]?v?(\d+\.\d+)/i, "3.9"],
-  [/ubuntu[\s\/-]?(\d+\.\d+)/i, "22.04"],
-  [/debian[\s\/-]?(\d+)(?:\.\d+)?/i, "11"],
-  [/postgres(?:ql)?[\s\/-]?v?(\d+(?:\.\d+)?)/i, "13"],
-  [/mysql[\s\/-]?v?(\d+\.\d+)/i, "8.0"],
-  [/openssl[\s\/-]?v?(\d+\.\d+)/i, "3.0"],
+  [/(?<![a-z0-9.+~])php[\s\/-]?v?(\d+\.\d+)/i, "8.1"],
+  [/(?<![a-z0-9.+~])node(?:\.js)?[\s\/-]?v?(\d+\.\d+)/i, "18.0"],
+  [/(?<![a-z0-9.+~])python[\s\/-]?v?(\d+\.\d+)/i, "3.9"],
+  [/(?<![a-z0-9.+~-])ubuntu[\s\/-]?(\d+\.\d+)/i, "22.04"],
+  [/(?<![a-z0-9.+~-])debian[\s\/-]?(\d+)(?:\.\d+)?/i, "11"],
+  [/(?<![a-z0-9.+~])postgres(?:ql)?[\s\/-]?v?(\d+(?:\.\d+)?)/i, "13"],
+  [/(?<![a-z0-9.+~])mysql[\s\/-]?v?(\d+\.\d+)/i, "8.0"],
+  [/(?<![a-z0-9.+~])openssl[\s\/-]?v?(\d+\.\d+)/i, "3.0"],
 ];
 
 export function vcmp(a, b) {
@@ -188,8 +192,13 @@ export function vcmp(a, b) {
   return 0;
 }
 
+/* EOL is about the finding's own software, so only its title counts (scanners name their EOL checks: Nessus
+   "… Unsupported Version Detection" / "SEoL", OpenVAS "… End of Life (EOL) Detection"). A CVE description names
+   affected ranges ("PHP before 7.1.2", "older, EOL versions may also be affected") and a package's description the
+   image's distro (purl "distro=debian-9.9"), so every package of an old image read as end of life (UX5: 16,701 of
+   25,476 open findings) */
 export function isEol(f) {
-  var t = f.name + " " + (f.desc || "");
+  var t = String(f.name || "");
   if (eolText(t)) return true;
   if (
     EOL_VERSION_RULES.some(function (r) {
@@ -336,6 +345,8 @@ export function subnetOf(host) {
   /* IPv4 /24 */
   var m = /^(\d+\.\d+\.\d+)\.\d+$/.exec(bare);
   if (m) return m[1] + ".0/24";
+
+  if (/\.\d+$/.test(bare) && /[a-z]/.test(bare)) return "Containers / Packages";
 
   /* Single-label hostnames (e.g. dc01, web01, host-a1b2, localhost) */
   if (bare.indexOf(".") < 0) return "Local / Hostnames";
@@ -557,6 +568,30 @@ export var PRESETS = [
       pluginId: "QID",
       name: "Title",
       solution: "Solution",
+      status: "Vuln Status",
+      description: "Threat",
+      impact: "Impact",
+      evidence: "Results",
+      cve: "CVE ID",
+    },
+  },
+  /* Tenable Vulnerability Management export: dotted headers, ";" separated. definition.severity is the plugin's
+     rating; the plain "severity" column read "Low" for every row in a real export (I16) */
+  {
+    tool: "Tenable Vulnerability Management",
+    sig: ["definition.id", "definition.name", "definition.severity", "asset.name"],
+    map: {
+      host: ["asset.ipv4", "asset.ipv4_addresses", "asset.name", "asset.host_name"],
+      pluginId: "definition.id",
+      name: "definition.name",
+      severity: "definition.severity",
+      cvss: ["definition.cvss3.base_score", "definition.cvss2.base_score"],
+      description: "definition.description",
+      solution: "definition.solution",
+      port: "port",
+      protocol: "protocol",
+      cve: "definition.cve",
+      status: "state",
     },
   },
   {
@@ -601,15 +636,18 @@ export var PRESETS = [
   },
   {
     tool: "Acunetix",
-    sig: ["Vulnerability", "CVSS3", "CWE", "CVE", "Solution", "Plugin"],
+    /* the columns of a real Vulnerabilities export (AX9); a full one is read by parseAcunetixCsv before presets */
+    sig: ["Target", "Name", "Affects", "Severity", "CVEList", "Recommendation"],
     map: {
-      host: "Host",
+      host: "Target",
       severity: "Severity",
-      cvss: "CVSS3",
-      cve: "CVE",
-      cwe: "CWE",
-      name: "Vulnerability",
-      solution: "Solution",
+      cvss: "CVSS3 Score",
+      cve: "CVEList",
+      cwe: "CWEList",
+      name: "Name",
+      url: "Affects",
+      description: "Description",
+      solution: "Recommendation",
     },
   },
   {

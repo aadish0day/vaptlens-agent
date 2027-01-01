@@ -17,21 +17,10 @@ export var ROLE_HELP = {
   "Security Auditor": "Read-only; can export reports",
 };
 
-/* same rules the server enforces (server/server.mjs passwordIssues) — shown live while typing */
-export function passwordIssues(pw, username) {
-  var out = [];
-  if (pw.length < 12) out.push("at least 12 characters");
-  if (pw.length > 256) out.push("at most 256 characters"); /* the server's limit (BUG-P03-03) */
-  if (!(/\p{Ll}/u.test(pw) && /\p{Lu}/u.test(pw)) && !/\p{Lo}/u.test(pw))
-    out.push("upper and lower case"); /* any script (B-19) */
-  if (!/\p{N}/u.test(pw) && !/[^\p{L}\p{N}]/u.test(pw))
-    out.push("a number or symbol");
-  if (username && pw.toLowerCase().indexOf(String(username).toLowerCase()) >= 0)
-    out.push("to leave out the username");
-  if (/^(password|passw0rd|letmein|qwerty|12345)/i.test(pw))
-    out.push("to be less common (it starts like a well-known password)");
-  return out;
-}
+/* the rules the server enforces when a password is set, shown live while typing */
+export { passwordIssues } from "../../server/passwords.mjs";
+/* the approver-address check the server runs on an approval request (run-4 gap C-PPRI-08) */
+export { approverWhy } from "../../server/approvers.mjs";
 
 export function passwordScore(pw) {
   var s = 0;
