@@ -3,8 +3,8 @@ services:
   web:
     build: { context: ., target: runtime }
     image: vaptlens:latest
-    # loopback only by default. To let others on your network sign in, set in .env:
-    #   BIND_ADDR=0.0.0.0  and  ALLOWED_HOSTS=<the hostname or IP they type>  (and put HTTPS in front)
+    # loopback only by default. For others on your network use HTTPS: the "https" profile below (README, "HTTPS").
+    # Plain HTTP on the network (BIND_ADDR=0.0.0.0 and ALLOWED_HOSTS=<name or IP>) sends passwords unencrypted.
     ports: ["${BIND_ADDR:-127.0.0.1}:${WEB_PORT:-8080}:80"]
     restart: unless-stopped
     read_only: true
@@ -50,6 +50,8 @@ services:
       HOST: 0.0.0.0 # inside the compose network only; no host port is published
       TRUST_PROXY: "1" # nginx sets X-Real-IP for the sign-in rate limit
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,sync}
+      VL_HOSTNAME: ${VL_HOSTNAME:-} # the HTTPS name (profile https): accepted like ALLOWED_HOSTS
+      TZ: ${TZ:-UTC} # the team's time zone: "today" for SLA ages, breaches and expiring acceptances
       COOKIE_SECURE: ${COOKIE_SECURE:-0} # set 1 once the app is served over HTTPS
       VL_OFFLINE: ${VL_OFFLINE:-1} # offline/air-gapped by default; set 0 to allow remote intel feed updates
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
@@ -77,6 +79,8 @@ services:
       VL_INTEL_AUTOSYNC: ${VL_INTEL_AUTOSYNC:-}
       N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-}
       RETEST_NOTIFY_EMAIL: ${RETEST_NOTIFY_EMAIL:-}
+      APPROVAL_NOTIFY_EMAIL: ${APPROVAL_NOTIFY_EMAIL:-}
+      N8N_OUTCOME_WEBHOOK_URL: ${N8N_OUTCOME_WEBHOOK_URL:-}
       N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-}
     healthcheck:
       test:
@@ -194,7 +198,26 @@ services:
       - ./docker/n8n/workflows:/home/node/workflows:ro
     security_opt: ["no-new-privileges:true"]
 
+  # HTTPS for the network: docker compose --profile https up -d, with VL_HOSTNAME (and VL_TLS) in .env.
+  # Caddy holds the certificate; the app stays on 127.0.0.1:8080 for this machine.
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    depends_on: [web]
+    restart: unless-stopped
+    ports: ["${HTTPS_BIND:-0.0.0.0}:443:443", "${HTTPS_BIND:-0.0.0.0}:80:80"]
+    environment:
+      VL_HOSTNAME: ${VL_HOSTNAME:-localhost} # set in .env to the name or IP people type, e.g. vaptlens.lan
+      VL_TLS: ${VL_TLS:-internal}
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    security_opt: ["no-new-privileges:true"]
+
 volumes:
+  caddy-data:
+  caddy-config:
   pg-data:
   backups:
   dbconsole-backups:

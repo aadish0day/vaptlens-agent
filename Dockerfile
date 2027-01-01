@@ -17,12 +17,15 @@ COPY . .
 EXPOSE 5173
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]
 
-# ---- API server: accounts, roles, workspaces and the audit log in PostgreSQL (or SQLite) ----
+# ---- API server: accounts, roles, workspaces and the audit log in PostgreSQL ----
 # only the server's one dependency is installed (pg, pinned to the version in package-lock.json)
 FROM node:24-alpine AS sync
 WORKDIR /app
 RUN npm install --no-save --no-audit --no-fund pg@8.23.1
-COPY --chmod=0444 server/server.mjs server/intel.mjs server/kev-bundled.json server/exploitdb-bundled.json ./
+# every file the server imports (scripts/check-image.mjs, run by npm test, checks this list)
+COPY --chmod=0444 server/server.mjs server/passwords.mjs server/approvers.mjs server/scans.mjs server/facts.mjs server/derive.mjs server/derive-worker.mjs server/intel.mjs server/screens.mjs server/fold.mjs server/zip.mjs server/csv.mjs server/shapes.mjs server/kev-bundled.json server/exploitdb-bundled.json ./
+# the engine the derive worker runs, bundled from src/lib/engine.ts by npm run build
+COPY --chmod=0444 --from=build /src/server/engine.bundle.mjs ./
 COPY --chmod=0555 server/agents ./agents
 COPY --chmod=0555 server/workflows ./workflows
 COPY --chmod=0555 scripts/backup.mjs ./scripts/backup.mjs
