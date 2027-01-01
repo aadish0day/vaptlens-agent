@@ -820,6 +820,15 @@ if (import.meta.url === "file://" + process.argv[1]) {
   assert.equal(protectedHit("drop table vl_audit_archive", P), "", "a longer name is not a match");
   assert.equal(protectedHit("select * from vl_audit", P), "");
   assert.equal(protectedHit("drop table activity", P), "dbconsole.activity");
+  /* DB1: block comments nest in Postgres; a nested one must not hide a quote that hides the rest */
+  const { sideEffectCall } = await import("./sqlguard.mjs");
+  const probe = "/* /* */ ' */ select pg_read_file('/etc/passwd') -- '";
+  assert.equal(sideEffectCall(probe), "pg_read_file");
+  assert.equal(sideEffectCall("/* /* */ ' */ copy (select 1) to program 'id' -- '"), "COPY");
+  assert.equal(sideEffectCall("/* a /* b */ c */ select 1"), null, "a nested comment alone is fine");
+  assert.equal(protectedHit("/* /* */ ' */ drop table vl_audit -- '", P), "vl_audit");
+  assert.equal(classify("/* /* */ ' */ delete from t -- '").destructive, "deletes every row");
+  assert.deepEqual(t("/* a /* ; */ ; */ select 1; select 2"), ["/* a /* ; */ ; */ select 1", "select 2"]);
   }
   console.log("ddl.mjs: all passed (DDL builder + SQL guard)");
 }

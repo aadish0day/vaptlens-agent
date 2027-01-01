@@ -95,7 +95,7 @@ export function Evidence(p) {
                 : (cur || []).concat([gone]);
               ev[1](back);
               return P.setEvidence(p.fkey, back).then(function () {
-                p.ctx.log("UNDO", "Screenshot restored on " + p.name);
+                p.ctx.log("EVIDENCE", "Screenshot restored on " + p.name);
               });
             })
             .catch(saveFailed);

@@ -1,6 +1,8 @@
+import { requirePg } from "./pg.mjs";
+requirePg("tests/verify-intel-pipeline.mjs");
 /* tests/verify-intel-pipeline.mjs — Comprehensive verification suite for
    the Local Vulnerability Intelligence Pipeline & Metasploitable Ingestion.
-   Runs directly under Node.js >= 22.13 in isolated SQLite database.
+   Runs directly under Node.js >= 22.13 on an isolated Postgres database (DATABASE_URL, set by npm test).
 */
 import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, existsSync } from "node:fs";
@@ -83,11 +85,9 @@ const core = await import(
     Buffer.from(bundle.outputFiles[0].text).toString("base64")
 );
 
-/* 2. Setup isolated SQLite test server */
-console.log("[Phase 2] Setting up isolated SQLite server instance...");
+/* 2. Server on an isolated Postgres database */
+console.log("[Phase 2] Setting up the server on an isolated Postgres database...");
 const testDir = mkdtempSync(join(tmpdir(), "vl-verify-intel-"));
-process.env.DB_PATH = join(testDir, "verify.db");
-delete process.env.DATABASE_URL;
 delete process.env.POSTGRES_URL;
 delete process.env.POSTGRES_HOST;
 process.env.VL_QUIET = "1";
@@ -358,10 +358,10 @@ await check(
 );
 
 /* -------------------------------------------------------------------------- */
-/* SECTION B: Backend Threat Intelligence Pipeline & SQLite Integration       */
+/* SECTION B: Backend Threat Intelligence Pipeline & Postgres Integration     */
 /* -------------------------------------------------------------------------- */
 console.log(
-  "\n--- Section B: Backend Threat Intelligence API & SQLite Integration ---",
+  "\n--- Section B: Backend Threat Intelligence API & Postgres Integration ---",
 );
 
 const admin = createClient();
@@ -462,7 +462,7 @@ await check(
 );
 
 await check(
-  "INTEL-04: GET /api/intel/status returns SQLite feed statistics",
+  "INTEL-04: GET /api/intel/status returns feed statistics",
   async () => {
     const res = await admin("/api/intel/status");
     assert.equal(res.status, 200);

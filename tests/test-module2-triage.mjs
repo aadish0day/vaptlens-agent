@@ -1,3 +1,5 @@
+import { requirePg } from "./pg.mjs";
+requirePg("tests/test-module2-triage.mjs");
 /**
  * tests/test-module2-triage.mjs
  *
@@ -5,7 +7,7 @@
  *   [1] Provider Adapter & Fallback (prompt-injection boundary, cross-model verifier, LRU cache, HTTP 429/500 fallback)
  *   [2] Enrichment & Prioritizer Agents (CVE verification vs unverified, contextual P0/Act vs P3/Track)
  *   [3] Evaluator & Retry Loop (hallucination catch & retry pass, retry exhaustion abstention, evaluatePromptStrategies)
- *   [4] Live Server API & RBAC over isolated SQLite (/api/scans, /api/triage/run, /api/triage, /api/triage/:runId, /api/triage/evaluate-prompts, audit chain)
+ *   [4] Live Server API & RBAC over an isolated Postgres database (/api/scans, /api/triage/run, /api/triage, /api/triage/:runId, /api/triage/evaluate-prompts, audit chain)
  *   [5] Priority UI SSR Smoke Test (ReactDOMServer.renderToStaticMarkup)
  */
 
@@ -333,6 +335,77 @@ await check("PRIO-01: Prioritizer scores internet+KEV+critical (P0/Act) much hig
  * ============================================================================ */
 console.log("\n--- Section 3: Evaluator, Retry Loop & Prompt Strategy Evaluation ---");
 
+/* the reported case: the verifier asked (groq/claude) rejects the key, the generator's own provider (gemini) would
+   answer. The check must not fall back to it, and the trace must name who really answered, never a cross-model claim */
+await check("XMODEL-01: verification records who really answered and never claims cross-model for the generator's own model", async () => {
+  const finding = { id: "x1", title: "Log4Shell", severity: "critical", cves: ["CVE-2021-44228"], asset_ref: "HOST-AAAA", port: 443, description: "JNDI lookup", solution: "Upgrade log4j" };
+  const enrich = await runEnrichmentAgent(finding, { mockIntel: SHARED_MOCK_INTEL });
+  const prio = await runPrioritizerAgent(finding, enrich, { exposure: "internet", sensitivity: "critical" });
+  const rem = {
+    agent: "remediation", provider: "gemini", model: "gemini-3.5-flash-lite", attempt: 1,
+    output: { status: "ok", summary: "Upgrade log4j-core to 2.17.1 to fix CVE-2021-44228.", steps: ["Upgrade log4j-core to 2.17.1."], verification: "log4j-core >= 2.17.1", ticketMarkdown: "Fix", citedCves: ["CVE-2021-44228"], confidence: 0.9 },
+  };
+  const ok = JSON.stringify({ passed: true, reasons: [], hallucinatedCves: [] });
+  /* only gemini (the generator) answers: no independent check happened */
+  clearAdapterCache();
+  const asked = [];
+  const onlyGemini = async ({ provider }) => {
+    asked.push(provider);
+    if (provider !== "gemini") throw new Error(provider + " HTTP 401 invalid api key");
+    return ok;
+  };
+  const e1 = await runEvaluatorAgent(finding, enrich, prio, rem, { mockIntel: SHARED_MOCK_INTEL, mockHandler: onlyGemini });
+  assert.ok(!asked.includes("gemini"), "the generator's provider must not be the verifier's fallback: " + asked.join(","));
+  assert.equal(e1.crossModel, false);
+  assert.equal(e1.engine.crossModel, false);
+  assert.equal(e1.engine.answered, null);
+  assert.match(e1.engine.note, /no independent verifier answered/);
+  assert.notEqual(e1.provider, "gemini");
+  /* the first one asked fails, another one (not the generator) answers: that one is recorded */
+  clearAdapterCache();
+  const asked2 = [];
+  const secondAnswers = async ({ provider }) => {
+    asked2.push(provider);
+    if (provider === asked2[0]) throw new Error(provider + " HTTP 401 invalid api key");
+    if (provider === "gemini") throw new Error("generator must not be asked");
+    return ok;
+  };
+  const e2 = await runEvaluatorAgent(finding, enrich, prio, rem, { mockIntel: SHARED_MOCK_INTEL, mockHandler: secondAnswers });
+  assert.ok(asked2.length >= 2, "fell back once");
+  assert.equal(e2.provider, asked2[asked2.length - 1], "the provider recorded is the one that answered");
+  assert.notEqual(e2.provider, asked2[0]);
+  assert.equal(e2.crossModel, true);
+  assert.equal(e2.engine.asked.split("/")[0], asked2[0]);
+  assert.equal(e2.engine.answered.split("/")[0], e2.provider);
+  assert.equal(e2.passed, true);
+  /* a template generator is never "cross-model checked" */
+  clearAdapterCache();
+  const e3 = await runEvaluatorAgent(finding, enrich, prio, Object.assign({}, rem, { provider: "local", model: "deterministic-fallback-v1" }), { mockIntel: SHARED_MOCK_INTEL, mockHandler: async () => ok });
+  assert.equal(e3.crossModel, false);
+});
+
+await check("XMODEL-02: remediation text from a local template says so, with why no AI answered", async () => {
+  const finding = { id: "x2", title: "Log4Shell", severity: "critical", cves: ["CVE-2021-44228"], asset_ref: "HOST-AAAA", port: 443, description: "JNDI lookup", solution: "Upgrade log4j" };
+  const enrich = await runEnrichmentAgent(finding, { mockIntel: SHARED_MOCK_INTEL });
+  const prio = await runPrioritizerAgent(finding, enrich, { exposure: "internet", sensitivity: "critical" });
+  clearAdapterCache();
+  const r = await runRemediationAgent(finding, enrich, prio, { threshold: 0, mockHandler: async ({ provider }) => { throw new Error(provider + " timed out after 90000 ms"); } });
+  assert.equal(r.provider, "local");
+  assert.equal(r.engine.template, true);
+  assert.ok(r.engine.why.length && /timed out/.test(r.engine.why[0]), JSON.stringify(r.engine));
+  clearAdapterCache();
+  const ai = await runRemediationAgent(finding, enrich, prio, {
+    threshold: 0,
+    mockHandler: async ({ provider }) => {
+      if (provider !== "openai") throw new Error(provider + " HTTP 401");
+      return JSON.stringify({ status: "ok", summary: "Upgrade log4j-core to 2.17.1 (CVE-2021-44228).", steps: ["Upgrade log4j-core to 2.17.1."], verification: "log4j-core >= 2.17.1", ticketMarkdown: "Fix", citedCves: ["CVE-2021-44228"], confidence: 0.9 });
+    },
+  });
+  assert.equal(ai.provider, "openai", "the provider that answered, not the one asked");
+  assert.equal(ai.engine.template, false);
+  assert.notEqual(ai.engine.asked.split("/")[0], "openai");
+});
+
 await check("RETRY-01: Evaluator catches fabricated CVE-2099-99999 on attempt 1, feeds back to attempt 2, and passes", async () => {
   clearAdapterCache();
   const finding = {
@@ -656,16 +729,14 @@ await check("EVAL-STRAT-01: evaluatePromptStrategies benchmarks direct vs full w
 });
 
 /* ============================================================================
- * SECTION 4: Live Server API & RBAC (server/server.mjs over isolated SQLite)
+ * SECTION 4: Live Server API & RBAC (server/server.mjs over an isolated Postgres database)
  * ============================================================================ */
 console.log("\n--- Section 4: Live Server Triage API & RBAC ---");
 
 {
   const srvDir = makeTempDir("vl-m2-srv-");
-  delete process.env.DATABASE_URL;
   delete process.env.POSTGRES_URL;
   delete process.env.POSTGRES_HOST;
-  process.env.DB_PATH = join(srvDir, "m2.db");
   process.env.VL_QUIET = "1";
   process.env.VL_TEST = "1";
   process.env.VL_OFFLINE = "1";

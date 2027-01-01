@@ -21,6 +21,7 @@ export function Root() {
     notice = useState(""),
     err = useState(""),
     errStatus = useState(0),
+    errAnswered = useRef(false),
     lastR = useRef(null);
 
   function load(r) {
@@ -56,6 +57,7 @@ export function Root() {
           });
         if (e && e.status === 401) return;
         err[1](e && e.message ? e.message : "Couldn't load the workspace.");
+        errAnswered.current = !!(e && e.data);
         errStatus[1](e && e.status ? e.status : 0);
         setPhase("down");
       },
@@ -81,6 +83,7 @@ export function Root() {
       },
       function (e) {
         err[1](e.message);
+        errAnswered.current = !!(e && e.data);
         errStatus[1](e && e.status ? e.status : 0);
         setPhase("down");
       },
@@ -128,14 +131,28 @@ export function Root() {
         }}
       />
     );
+  /* no reply, or a proxy's 5xx in front of a stopped API (no JSON): down or restarting. A reply from the server itself
+     (any status) is its own error, shown as it said it */
+  var unreachable = phase === "down" && !errAnswered.current && (!errStatus[0] || errStatus[0] >= 500);
   if (phase === "down")
     return (
       <AuthShell
-        title={errStatus[0] ? "VAPTLens couldn't load" : "Can't reach VAPTLens"}
-        sub={err[0] || "The server didn't answer."}
-        cta="Try again"
+        title={unreachable ? "Can't reach the VAPTLens server" : "VAPTLens couldn't load"}
+        sub={
+          unreachable
+            ? "It may be restarting. Trying again every 5 seconds; this page carries on by itself when it answers."
+            : err[0] || "The server didn't answer."
+        }
+        cta="Try again now"
         onSubmit={check}
       >
+        {unreachable ? <DownRetry onRetry={check} /> : null}
+        {unreachable && (errStatus[0] || err[0]) ? (
+          <details className="lock-help">
+            <summary>Details</summary>
+            <p className="lock-s">{(errStatus[0] ? "HTTP " + errStatus[0] + ": " : "") + (err[0] || "")}</p>
+          </details>
+        ) : null}
         <p className="lock-s">
           Your data is safe on the server; nothing is shown until it can be
           loaded, so nothing can be overwritten by mistake.
@@ -147,4 +164,18 @@ export function Root() {
       <V.Skeleton variant="rows" rows={3} />
     </div>
   );
+}
+
+/* while the server can't be reached, check again every 5 s (only reads: nothing is sent) */
+function DownRetry(p) {
+  useEffect(function () {
+    /* a silent probe: the screen stays put (no flash of the loading state) until the server answers */
+    var t = setInterval(function () {
+      AUTH.state().then(p.onRetry, function () {});
+    }, 5000);
+    return function () {
+      clearInterval(t);
+    };
+  }, []);
+  return null;
 }

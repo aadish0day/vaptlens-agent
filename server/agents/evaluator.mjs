@@ -229,6 +229,7 @@ export async function runEvaluatorAgent(
   const remOutput = remediationResult?.output ?? {};
   const sourceGeneratorProvider =
     generatorProvider || remediationResult?.provider || "local";
+  const sourceGeneratorModel = remediationResult?.model || "";
 
   const availableProviders =
     typeof getConfiguredProviders === "function"
@@ -362,6 +363,8 @@ export async function runEvaluatorAgent(
     typeof mockHandler === "function";
 
   let ranCritique = false;
+  /* who really checked: generate() falls back to the next provider, so the one asked may not be the one that answered */
+  let answered = null;
   if (shouldRunCritique) {
     ranCritique = true;
     const role =
@@ -387,6 +390,10 @@ export async function runEvaluatorAgent(
         finding?.description ?? finding?.desc ?? "",
       ),
       solution: sanitizeUntrustedText(finding?.solution ?? finding?.fix ?? ""),
+      /* the scanner's proof, links and exploit flags (D7) */
+      evidence: sanitizeUntrustedText(String(finding?.evidence ?? "").slice(0, 2000)),
+      references: (Array.isArray(finding?.refs) ? finding.refs : []).slice(0, 10).map(sanitizeUntrustedText),
+      scanner_flags: { kev: finding?.scanKev === true, exploit_available: finding?.scanExploit === true },
     };
 
     const instructions = [
@@ -413,7 +420,13 @@ export async function runEvaluatorAgent(
         schema: ["passed"],
         allowLocalFallback: false,
         mockHandler,
+        /* never the generator's own provider as a fallback: that would be the model checking its own work */
+        exclude: verifier.provider !== sourceGeneratorProvider ? [sourceGeneratorProvider] : [],
       });
+      answered = {
+        provider: critiqueRes?.provider || verifier.provider,
+        model: critiqueRes?.model || verifier.model,
+      };
 
       const parsed = parseJsonResponse(critiqueRes);
       if (!parsed || typeof parsed !== "object") {
@@ -447,17 +460,35 @@ export async function runEvaluatorAgent(
 
   const hallucinatedCves = Array.from(hallucinatedSet);
   const passed = hallucinatedCves.length === 0 && reasons.length === 0;
+  /* cross-model only when a model other than the generator's really answered (a template generator counts as none) */
   const crossModel = Boolean(
-    ranCritique &&
-      verifier.provider !== "local" &&
-      verifier.provider !== sourceGeneratorProvider,
+    answered &&
+      answered.provider !== "local" &&
+      sourceGeneratorProvider !== "local" &&
+      sourceGeneratorProvider !== "cost-gate" &&
+      (answered.provider !== sourceGeneratorProvider || (sourceGeneratorModel && answered.model !== sourceGeneratorModel)),
   );
+  const shown = answered || { provider: "local", model: ranCritique ? "deterministic-checks (no verifier answered)" : "deterministic-checks" };
+  const engine = {
+    asked: shouldRunCritique ? verifier.provider + "/" + verifier.model : null,
+    answered: answered ? answered.provider + "/" + answered.model : null,
+    generator: sourceGeneratorProvider + (sourceGeneratorModel ? "/" + sourceGeneratorModel : ""),
+    crossModel,
+    note: crossModel
+      ? "checked by a different model than the one that wrote it"
+      : answered
+        ? "checked by the same model that wrote it: not a cross-model check"
+        : ranCritique
+          ? "no independent verifier answered: deterministic checks only"
+          : "deterministic checks only (no second model configured)",
+  };
 
   return {
     agent: "evaluator",
-    provider: verifier.provider,
-    model: verifier.model,
+    provider: shown.provider,
+    model: shown.model,
     crossModel,
+    engine,
     inputHash,
     output: {
       passed,

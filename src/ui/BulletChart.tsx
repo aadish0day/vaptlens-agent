@@ -6,7 +6,8 @@ export function BulletChart(props) {
   var max =
     props.max || Math.max(props.value || 0, props.target || 0) * 1.25 || 1;
   var pct = function (v) {
-    return Math.max(0, Math.min(100, (100 * v) / max));
+    /* L7: a missing value is 0, not NaN */
+    return Math.max(0, Math.min(100, (100 * (+v || 0)) / max)) || 0;
   };
   var good = props.lowerIsBetter
     ? props.value <= props.target
@@ -26,7 +27,7 @@ export function BulletChart(props) {
         className="vl-bullet-track"
         role="img"
         aria-label={
-          props.label +
+          (props.label || "Value") +
           ": " +
           props.value +
           " against a target of " +

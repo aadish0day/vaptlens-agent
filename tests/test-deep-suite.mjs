@@ -1,3 +1,5 @@
+import { requirePg } from "./pg.mjs";
+requirePg("tests/test-deep-suite.mjs");
 /**
  * tests/test-deep-suite.mjs
  *
@@ -21,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { DatabaseSync } from "node:sqlite";
+import { pgSchema } from "./pg.mjs";
 import { build } from "esbuild";
 
 const tempDirs = [];
@@ -176,39 +178,13 @@ console.log("  VAPTLens Deep Invariant, Mock-Upstream, Concurrency & UI Verifica
 console.log("================================================================================");
 
 /* ============================================================================
- * SECTION 1 & 2: Isolated in-memory SQLite intel.mjs tests
+ * SECTION 1 & 2: intel.mjs tests on their own Postgres schema
  * ============================================================================ */
 process.env.VL_QUIET = "1";
 process.env.VL_TEST = "1";
 process.env.VL_OFFLINE = "1";
 
-const memDb = new DatabaseSync(":memory:");
-memDb.exec("PRAGMA journal_mode = WAL;");
-const convSql = (sql) => sql.replace(/\$(\d+)/g, "?");
-
-async function memQ(sql, params = []) {
-  const norm = convSql(sql);
-  const st = memDb.prepare(norm);
-  if (/^\s*(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER)/i.test(norm)) {
-    const info = st.run(...params);
-    return [{ changes: info.changes, n: info.changes }];
-  }
-  return st.all(...params);
-}
-
-async function memTx(fn) {
-  memDb.exec("BEGIN");
-  try {
-    const res = await fn(memQ);
-    memDb.exec("COMMIT");
-    return res;
-  } catch (e) {
-    try {
-      memDb.exec("ROLLBACK");
-    } catch (_) {}
-    throw e;
-  }
-}
+const { q: memQ, tx: memTx } = await pgSchema("intelmem");
 
 await memQ(`
   CREATE TABLE vl_cve_cache (
@@ -383,7 +359,8 @@ await check("MOCK-NVD-01: fetchNvd metric priority (v3.1 > v4.0 > v3.0 > v2.0), 
                 ],
                 metrics: {
                   cvssMetricV31: [
-                    { cvssData: { version: "3.1", baseScore: 9.1, vectorString: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", baseSeverity: "CRITICAL" } },
+                    { type: "Secondary", cvssData: { version: "3.1", baseScore: 7.5, vectorString: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H", baseSeverity: "HIGH" } },
+                    { type: "Primary", cvssData: { version: "3.1", baseScore: 9.1, vectorString: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", baseSeverity: "CRITICAL" } },
                   ],
                   cvssMetricV40: [
                     { cvssData: { version: "4.0", baseScore: 8.7, vectorString: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N", baseSeverity: "HIGH" } },
@@ -857,8 +834,6 @@ await check("ENGINE-MULTI-01: Cross-scanner ingestion across Trivy + CycloneDX +
 console.log("\n--- Section 4: HTTP API Boundaries, Concurrency & Store Client ---");
 
 const srvDir = makeTempDir("vl-deep-srv-");
-process.env.DB_PATH = join(srvDir, "deep.db");
-delete process.env.DATABASE_URL;
 delete process.env.POSTGRES_URL;
 delete process.env.POSTGRES_HOST;
 process.env.VL_OFFLINE = "1";

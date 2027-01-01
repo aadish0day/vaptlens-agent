@@ -1,3 +1,4 @@
+import { nextTask } from "./tasks";
 import {
   SEV,
   SLA_DAYS,
@@ -28,8 +29,10 @@ import {
   SSVC_TREE,
   ssvcOf,
   riskModel,
+  aboutText,
 } from "../../server/agents/riskcore.mjs";
-export { DEFAULT_CVSS, parseVector, vecAutomatable, vecTotalImpact, SSVC_TREE, ssvcOf, riskModel };
+export { DEFAULT_CVSS, parseVector, vecAutomatable, vecTotalImpact, SSVC_TREE, ssvcOf, riskModel, aboutText };
+export { FACT_LABELS, TEXT_LABELS } from "../../server/agents/riskcore.mjs";
 
 /* ---------- VAPTLens engine: lifecycle, scoring, SSVC, metrics (all in-browser) ---------- */
 export var AS_OF =
@@ -625,6 +628,35 @@ export var FAMILY_RULES = [
   [/semgrep|codeql|sarif|sonar|checkmarx|bandit|gosec|eslint/i, "sast"],
 ];
 
+/* LB1: a host name every machine has for itself. Two scans of "localhost" may be two laptops or two applications, so
+   one never proves the other's findings fixed (marking them Remediated by hand still works) */
+export function isLoopbackHost(h) {
+  var x = String(h == null ? "" : h)
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  return (
+    x === "localhost" ||
+    /\.localhost$/.test(x) ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(x) ||
+    x === "::1" ||
+    x === "0.0.0.0" ||
+    x === "0:0:0:0:0:0:0:1" ||
+    /* each developer's own Docker host */
+    x === "host.docker.internal" ||
+    x === "gateway.docker.internal"
+  );
+}
+/* what a scan has to have covered to prove a finding fixed: the host and the same scanner; for a web scanner also the
+   port (a scan of host:3000 says nothing about the application on host:8444, LB1) */
+export function coverKey(host, port, src) {
+  return familyOf(src) === "web" ? host + ":" + (port == null ? "" : String(port)) + "|" + src : host + "|" + src;
+}
+/* LB18: one scanner, one name: SARIF files name the tool by their driver ("Semgrep OSS", "Semgrep Pro", "semgrep"),
+   so the Tool filter listed it twice. The scanner identity (sourceOf) was already one; only the name is folded */
+export function canonTool(t) {
+  var s = String(t == null ? "" : t).trim();
+  return /^semgrep\b/i.test(s) ? "Semgrep" : t;
+}
 export function familyOf(tool) {
   var t = String(tool || "");
   for (var i = 0; i < FAMILY_RULES.length; i++)
@@ -664,6 +696,40 @@ export function sourceOf(tool) {
   for (var i = 0; i < SOURCE_RULES.length; i++)
     if ((SOURCE_RULES[i][0] as any).test(t)) return SOURCE_RULES[i][1];
   return t.toLowerCase();
+}
+
+/* tool names the app gives a file it didn't recognise: two different scanners' CSVs both arrive as "Custom CSV", so a
+   finding from such a file can't be proven fixed by another such file (D3); naming the tool on import fixes that */
+export function isGenericTool(tool) {
+  /* a missing tool (older saved scans) is not "unnamed": those keep the old behaviour */
+  return /^(?:custom(?: csv| json)?|csv|json|generic(?: csv| json)?|unknown|scanner)$/i.test(String(tool || "").trim());
+}
+/* hosts the parsers write when the file names no asset */
+export var PLACEHOLDER_HOSTS = ["unknown-host", "image", "sbom", "project", "application", "lockfile", "repository", "sarif"];
+/* path parts that name no project: a scan of "/src/package-lock.json" or "/workspace" in one container looks the same as
+   another project's scan in the same layout */
+var GENERIC_PART =
+  /^(?:\.{1,2}|~|[a-z]:|src|source|sources|app|apps|code|repo|repos|repository|project|projects|workspace|workspaces|work|build|scan|scans|data|sbom|sboms|tmp|temp|home|runner|github|mnt|opt|root|w|target|output|out|reports?|results?|dist|var|usr|local|image\.tar|bom\.json|sbom\.json|package-lock\.json|package\.json|yarn\.lock|pnpm-lock\.yaml|go\.mod|go\.sum|cargo\.lock|cargo\.toml|requirements\.txt|poetry\.lock|pipfile\.lock|gemfile\.lock|composer\.lock|pom\.xml|build\.gradle|gradle\.lockfile|uv\.lock|bun\.lock)$/i;
+/* A host that names no asset: a parser's stand-in (SARIF with no repository → the tool name, Trivy "image", …) or a
+   path that any project could have. No scan can prove such a finding fixed: another project's scan by the same tool
+   would "cover" it (T1). */
+export function isStandInHost(host, tools?) {
+  var h = String(host || "").trim().toLowerCase();
+  if (!h || PLACEHOLDER_HOSTS.indexOf(h) >= 0) return true;
+  if (
+    String(tools || "")
+      .split(/\s*\+\s*/)
+      .some(function (t) {
+        return t && (h === t.toLowerCase() || h === sourceOf(t));
+      })
+  )
+    return true;
+  var parts = h.split(/[\\/]+/).filter(Boolean);
+  return /[\\/]/.test(h) || GENERIC_PART.test(h)
+    ? parts.every(function (x) {
+        return GENERIC_PART.test(x);
+      })
+    : false;
 }
 
 export function sourcesOf(tools) {
@@ -706,7 +772,8 @@ export function fingerprint(x) {
     : "";
   /* the scanner's rule ID outranks the CVE list: rule IDs are stable when a scanner's CVE coverage
      grows, while a new CVE would otherwise split one finding into "fixed" + "new" */
-  if (x.pluginId) return where + "|" + x.pluginId + (web ? path : "");
+  /* a ZAP alert lists every affected page; its first page is not part of what it is (D2) */
+  if (x.pluginId) return where + "|" + x.pluginId + (web && !/^zap:/.test(x.pluginId) ? path : "");
   if (x.cves && x.cves.length)
     return where + "|" + x.cves.slice().sort().join(",") + (web ? path : "");
   return where + "|" + normName(x.name) + path;
@@ -747,6 +814,14 @@ export function enrichWith(f, env) {
       f.cvssSrc = "analyst";
     }
   }
+  /* L5: the scanner's (vendor's) rating can be far below its own CVSS score (a distro's Low on a CVSS 9.8): kept, since
+     the vendor knows its build, but said, so a 9.8 on the Low deadline is a visible choice and not a surprise */
+  if (f.cvssSrc !== "analyst" && typeof f.cvss === "number" && f.cvss > 0) {
+    var bySc = sevFromScore(f.cvss),
+      rk = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
+    if ((rk[bySc] || 0) - (rk[f.sev] || 0) >= 2) f.sevNote = "Vendor rating " + f.sev + ", CVSS " + f.cvss + " (" + bySc + ")";
+    else if (f.sevNote) delete f.sevNote;
+  }
   /* no scanner vector: borrow NVD's (vector only; score and severity stay the scanner's) so SSVC sees the real
      attack vector, e.g. AV:N/Au:N = no login needed, instead of guessing from the title */
   if (!f.vector) {
@@ -773,16 +848,20 @@ export function enrichWith(f, env) {
   f.edbCount = cv.reduce(function (n, c) {
     return n + ((intel.edb && intel.edb[c]) || 0);
   }, 0);
-  if (f.edbCount > 0) f.exploitable = true;
+  if (f.edbCount > 0 || f.scanExploit) f.exploitable = true;
   var kevHit = cv
     .map(function (c) {
       return intel.kev && intel.kev[c];
     })
     .filter(Boolean)[0];
   var kevLoaded = !!(intel.kev && intel.kevCount);
-  f.kev = !!kevHit || (!kevLoaded && isKev(f));
-  f.kevSrc = kevHit ? "CISA" : f.kev ? "bundled" : null;
-  f.kevDue = kevHit ? kevHit.due : null;
+  /* the scanner's own "CISA known exploited" flag counts even when the feed isn't loaded or lags (I18) */
+  f.kev = !!kevHit || !!f.scanKev || (!kevLoaded && isKev(f));
+  f.kevSrc = kevHit ? "CISA" : f.scanKev ? "scanner" : f.kev ? "bundled" : null;
+  /* D2: the feed's due date, else the one the scanner gave (Nessus and Grype write it); a Nessus finding imported
+     before scanKevDue existed still has it in its description ("CISA known exploited: 2022/03/17.") */
+  var kd0 = f.scanKev ? f.scanKevDue || ((/CISA known exploited: (\d{4})[\/-](\d{2})[\/-](\d{2})/.exec(f.desc || "") || []).slice(1).join("-") || null) : null;
+  f.kevDue = kevHit && kevHit.due ? kevHit.due : kd0;
   f.kevAdded = kevHit ? kevHit.added : null;
   f.ransomware = !!(kevHit && kevHit.ransom) || isRansom(f);
   var ep = cv
@@ -827,7 +906,8 @@ export function enrichWith(f, env) {
       }
     }
   }
-  var exempt = env.exempt && env.exempt(f);
+  /* Info results are inventory, not flaws to fix: no SLA breach or due date (B6) */
+  var exempt = f.sev === "info" || (env.exempt && env.exempt(f));
   f.breached = open && !exempt && f.daysLeft < 0;
   f.atRisk = open && !exempt && f.daysLeft >= 0 && f.daysLeft <= 7;
   f.tier = asset.tier;
@@ -842,7 +922,11 @@ export function enrichWith(f, env) {
   f.effort = Math.round(effortOf(f) * 10) / 10;
   f.subnet = subnetOf(f.host);
   f.team = f.team || asset.owner;
-  if (!f.owasp) f.owasp = owaspOf(f.name + " " + (f.desc || ""));
+  /* from the vulnerability's own text, never the host/scan facts in desc (CLS1); always worked out here, so findings
+     imported before (whose rows stored a category taken from the whole description) are classified again */
+  /* D11: an Info result is inventory (a version banner, the scan's own information), not a weakness: no OWASP class,
+     so none of the PCI/ISO/NIST mappings built from it */
+  f.owasp = f.sev === "info" ? undefined : owaspOf(aboutText(f));
   f.compliance = complianceOf(f);
   return f;
 }
@@ -867,8 +951,11 @@ export function enrich(f) {
 /* Two different scanners reporting the same CVE set on the same host:port are one issue. Their fingerprints differ
    (each prefers its own rule ID), so map the later source's key onto the key first seen (in batch order): the first
    key keeps its governance, and the merged finding lists both tools. Web findings keep their path-based keys, and two
-   checks from the SAME scanner stay separate. */
-export function crossSourceAliases(rows) {
+   checks from the SAME scanner stay separate. hasRecord(key, target) (ownRecord from engineEnvOf): a key holding a record
+   the target doesn't (a decision, owner, notes, ticket or evidence of its own) is never folded into it, so nothing saved
+   on it is hidden; it shows as its own finding beside the other scanner's copy (JOIN1: a CycloneDX copy decided before
+   it moved to Trivy's image name). The same VEX decision written on both copies hides nothing: they still join. */
+export function crossSourceAliases(rows, hasRecord?) {
   /* matched per CVE, not per exact CVE list: scanners list different extra CVEs for the same check (one tool's
      vsftpd backdoor carries CVE-2011-2523 only, another adds CVE-2011-0762), and an exact-list match left the
      same backdoor as several findings (B-06) */
@@ -884,7 +971,7 @@ export function crossSourceAliases(rows) {
       var g = first[where + String(c).toUpperCase()];
       if (!target && g && g.src !== src) target = alias[g.key] || g.key;
     });
-    if (target && target !== k && !alias[k]) alias[k] = target;
+    if (target && target !== k && !alias[k] && !(hasRecord && hasRecord(k, target))) alias[k] = target;
     var own = alias[k] || k;
     x.cves.forEach(function (c) {
       var ck = where + String(c).toUpperCase();
@@ -894,60 +981,12 @@ export function crossSourceAliases(rows) {
   return alias;
 }
 
-export function runEngine(raw, batches, env?) {
-  env = env || {};
-  var order = batches.slice().sort(function (a, b) {
-    return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id;
-  });
-  var bPos = {};
-  order.forEach(function (b, i) {
-    bPos[b.id] = i;
-  });
-  var keyAlias = crossSourceAliases(
-    raw
-      .filter(function (x) {
-        return x.batch in bPos;
-      })
-      .sort(function (a, b) {
-        return bPos[a.batch] - bPos[b.batch];
-      }),
-  );
-  var bById = {};
-  order.forEach(function (b) {
-    bById[b.id] = b;
-  });
-  var byBatch = {},
-    allHosts = {},
-    scope = {};
-  raw.forEach(function (x) {
-    if (!bById[x.batch]) return;
-    if (x.host) x.host = String(x.host).toLowerCase();
-    var k = x.key || fingerprint(x);
-    k = keyAlias[k] || k;
-    var bb = (byBatch[x.batch] = byBatch[x.batch] || {});
-    var ex = bb[k];
-    if (!ex)
-      bb[k] = Object.assign({}, x, {
-        key: k,
-        tools: [x.tool],
-      });
-    else {
-      if (SEV.indexOf(x.sev) < SEV.indexOf(ex.sev)) ex.sev = x.sev;
-      if ((x.cvss || 0) > (ex.cvss || 0)) {
-        ex.cvss = x.cvss;
-        if (x.vector) ex.vector = x.vector;
-      } else {
-        ex.cvss = Math.max(ex.cvss || 0, x.cvss || 0);
-        ex.vector = ex.vector || x.vector;
-      }
-      ex.cves = uniqA((ex.cves || []).concat(x.cves || []));
-      ex.cwe = uniqA((ex.cwe || []).concat(x.cwe || []));
-      if (ex.tools.indexOf(x.tool) < 0) ex.tools.push(x.tool);
-      ex.dupes = (ex.dupes || 1) + 1;
-    }
-  });
+/* which hosts each scan covered (scope) and which host + scanner pairs it can prove fixed (fscope), from each scan's
+   findings merged by key (byBatch[scan][key] = { host, tools }) and the scan's declared scope */
+export function scopesOf(order, byBatch) {
   var seenHosts = {},
     seenPairs = {},
+    scope = {},
     fscope = {};
   order.forEach(function (b) {
     var rows = Object.keys(byBatch[b.id] || {}).map(function (k) {
@@ -956,8 +995,8 @@ export function runEngine(raw, batches, env?) {
     var bf = sourcesOf(b.tools);
     var s = {},
       fs = {};
-    function mark(hh, src) {
-      var p = hh + "|" + src;
+    function mark(hh, src, port?) {
+      var p = coverKey(hh, port, src);
       fs[p] = 1;
       seenPairs[p] = 1;
     }
@@ -965,7 +1004,7 @@ export function runEngine(raw, batches, env?) {
       s[r.host] = 1;
       seenHosts[r.host] = 1;
       r.tools.forEach(function (t) {
-        mark(r.host, sourceOf(t));
+        mark(r.host, sourceOf(t), r.port);
       });
     });
     /* per-file scope when known (one upload of Nessus on A + Burp on B must not say Burp re-tested A) */
@@ -987,31 +1026,233 @@ export function runEngine(raw, batches, env?) {
           mark(hh, fm);
         });
       });
-    if (b.full) {
+    if (b.full && !b.partial) {
       Object.keys(seenHosts).forEach(function (hh) {
         s[hh] = 1;
       });
+      /* "every host you track" means machines: a code or dependency scan of one project says nothing about another */
       Object.keys(seenPairs).forEach(function (p) {
-        if (bf.indexOf(p.split("|").pop()) >= 0) fs[p] = 1;
+        var src = p.split("|").pop(),
+          fm = familyOf(src);
+        if (bf.indexOf(src) >= 0 && fm !== "sast" && fm !== "sca") fs[p] = 1;
       });
     }
     scope[b.id] = s;
-    fscope[b.id] = fs;
+    /* a partial scan (aborted, failed login, fewer checks) shows what it found but proves nothing fixed (D4) */
+    fscope[b.id] = b.partial ? {} : fs;
   });
-  function covers(bid, f) {
+  return { scope: scope, fscope: fscope };
+}
+
+/* the engine's last step for one row: enrichment, and an analyst's CVSS deciding the finding's severity */
+export function enrichRow(f, env, findings) {
+  enrichWith(f, env);
+  if (findings && findings[f.key] && f.cvssSrc === "analyst") findings[f.key].sev = f.sev;
+  return f;
+}
+/* MSF1: the same scan exported twice by one scanner (a Nessus .nessus and its CSV, both dated the day it ran): the
+   fuller row's values stand and the weaker export only fills what the fuller one left empty. A Nessus CSV's Risk column
+   is the plugin's default rating (CVSS v2 based, without a re-rating in Nessus) and it has no vector, CWE or the
+   scanner's exploit/KEV flags, so letting it win changed severities and SLA breaches and dropped those fields.
+   detailOf counts what a row says beyond its name; rows that say as much as each other keep the usual rules */
+export function detailOf(x) {
+  return (
+    (x.vector ? 1 : 0) +
+    ((x.cwe || []).length ? 1 : 0) +
+    (x.scanExploit ? 1 : 0) +
+    (x.scanKev ? 1 : 0) +
+    (x.eol ? 1 : 0) +
+    (x.seenSince ? 1 : 0) +
+    (x.cvss > 0 ? 1 : 0) +
+    ((x.cves || []).length ? 1 : 0) +
+    ((x.refs || []).length ? 1 : 0) +
+    (x.evidence ? 1 : 0)
+  );
+}
+function emptyV(v) {
+  return v == null || v === "" || (Array.isArray(v) && !v.length);
+}
+/* the fuller row as it is, with the weaker row's values only where the fuller one has none */
+function fillFrom(rich, weak) {
+  var o = Object.assign({}, rich);
+  Object.keys(weak).forEach(function (f) {
+    if (emptyV(o[f]) && !emptyV(weak[f])) o[f] = weak[f];
+  });
+  return o;
+}
+/* did scan bid re-test this finding (its host, port and scanner)? Also used by screens of a large workspace, whose
+   rows come from the server with the coverage map (fscope) */
+export function coversOf(fscope) {
+  /* called for every open finding in every later scan: the tool list's sources and the stand-in test are the same
+     strings over and over, so they're worked out once */
+  var srcMemo = {},
+    standMemo = {};
+  return function (bid, f) {
     var fs = fscope[bid] || {};
-    return sourcesOf((f.tools || [f.tool]).join(" + ")).some(function (src) {
-      return fs[f.host + "|" + src];
+    if (isLoopbackHost(f.host)) return false;
+    var tl = (f.tools || [f.tool]).join(" + "),
+      sk = f.host + "\n" + tl;
+    if (!(sk in standMemo)) standMemo[sk] = isStandInHost(f.host, tl);
+    if (standMemo[sk]) return false;
+    var srcs = srcMemo[tl] || (srcMemo[tl] = sourcesOf(tl).filter(function (src) {
+      return !isGenericTool(src);
+    }));
+    return srcs.some(function (src) {
+      return fs[coverKey(f.host, f.port, src)];
     });
-  }
+  };
+}
+export function runEngine(raw, batches, env?) {
+  var p = enginePrep(raw, batches, env);
+  p.enrich(0, p.n);
+  return p.finish();
+}
+/* the same run with the enrichment (most of the time) in slices of about sliceMs, the page free between them: an import
+   works out the engine the page will show while its save is on the way, so showing it doesn't stop the page (PERF4).
+   The steps and their order are runEngine's own, so the result is the same */
+export function runEngineAsync(raw, batches, env?, sliceMs?): Promise<any> {
+  return new Promise(function (ok, bad) {
+    var p,
+      i = 0;
+    function go() {
+      try {
+        if (!p) p = enginePrep(raw, batches, env);
+        var t0 = Date.now();
+        while (i < p.n) {
+          var to = Math.min(i + 200, p.n);
+          p.enrich(i, to);
+          i = to;
+          if (Date.now() - t0 > (sliceMs || 40)) {
+            nextTask(go);
+            return;
+          }
+        }
+        ok(p.finish());
+      } catch (e) {
+        bad(e);
+      }
+    }
+    nextTask(go);
+  });
+}
+/* the one change runEngine makes to the rows it's given (enginePrep): the host of each row of a known scan in lower
+   case. An import that skips its last engine run does this instead, so it saves the same rows (PERF4) */
+export function engineHosts(raw, batches) {
+  var ids = {};
+  batches.forEach(function (b) {
+    ids[b.id] = 1;
+  });
+  raw.forEach(function (x) {
+    if (ids[x.batch] && x.host) x.host = String(x.host).toLowerCase();
+  });
+}
+function enginePrep(raw, batches, env?) {
+  env = env || {};
+  var order = batches.slice().sort(function (a, b) {
+    return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id;
+  });
+  var bPos = {};
+  order.forEach(function (b, i) {
+    bPos[b.id] = i;
+  });
+  /* env.keyAlias / env.scopes (scale design, server shards): worked out once over every row by the caller, so the
+     engine can run on one shard of findings at a time with the same results */
+  var keyAlias =
+    env.keyAlias ||
+    crossSourceAliases(
+      raw
+        .filter(function (x) {
+          return x.batch in bPos;
+        })
+        .sort(function (a, b) {
+          return bPos[a.batch] - bPos[b.batch];
+        }),
+      env.ownRecord,
+    );
+  var bById = {};
+  order.forEach(function (b) {
+    bById[b.id] = b;
+  });
+  var byBatch = {},
+    allHosts = {},
+    scope = {};
+  raw.forEach(function (x) {
+    if (!bById[x.batch]) return;
+    if (x.host) x.host = String(x.host).toLowerCase();
+    var k = x.key || fingerprint(x);
+    k = keyAlias[k] || k;
+    var bb = (byBatch[x.batch] = byBatch[x.batch] || {});
+    var ex = bb[k];
+    /* MSF1: the same scanner twice in one scan (two exports of it): the fuller row stands */
+    var dx = ex && ex.tools.length === 1 && ex.tools[0] === canonTool(x.tool) ? detailOf(x) - detailOf(ex) : 0;
+    if (!ex)
+      bb[k] = Object.assign({}, x, {
+        key: k,
+        /* LB18: the merged copy's name only; the stored row stays as it is */
+        tools: [canonTool(x.tool)],
+      });
+    else {
+      /* the fuller row's own values (rating, score, vector, text) stand; both rows' lists, proof and flags are joined
+         below as for any two rows */
+      if (dx > 0) {
+        var ex0 = ex;
+        ex = bb[k] = fillFrom(Object.assign({}, x, { key: k, tools: ex.tools, dupes: ex.dupes, altNames: ex.altNames }), ex);
+        x = ex0;
+      } else if (dx < 0) ex = bb[k] = fillFrom(ex, x);
+      if (!dx && SEV.indexOf(x.sev) < SEV.indexOf(ex.sev)) ex.sev = x.sev;
+      if (dx) {
+        /* fillFrom left the fuller row's score and vector */
+      } else if ((x.cvss || 0) > (ex.cvss || 0)) {
+        ex.cvss = x.cvss;
+        if (x.vector) ex.vector = x.vector;
+      } else {
+        ex.cvss = Math.max(ex.cvss || 0, x.cvss || 0);
+        ex.vector = ex.vector || x.vector;
+      }
+      ex.cves = uniqA((ex.cves || []).concat(x.cves || []));
+      ex.cwe = uniqA((ex.cwe || []).concat(x.cwe || []));
+      if (ex.tools.indexOf(canonTool(x.tool)) < 0) ex.tools.push(canonTool(x.tool));
+      ex.dupes = (ex.dupes || 1) + 1;
+      /* L6: the same rule reported under another title (ZAP renamed alert 90004-2 between versions): one finding, every
+         title kept (a key per title would leave the old one "fixed" by the newer scan) */
+      if (x.name && x.name !== ex.name && (ex.altNames || []).indexOf(x.name) < 0) ex.altNames = (ex.altNames || []).concat([x.name]);
+      /* both rows' proof, links and scanner flags (I18) */
+      if (x.evidence && (ex.evidence || "").indexOf(x.evidence) < 0)
+        ex.evidence = ex.evidence ? ex.evidence + "\n\n" + x.evidence : x.evidence;
+      if (x.refs) ex.refs = uniqA((ex.refs || []).concat(x.refs));
+      if (x.scanKev) ex.scanKev = true;
+      if (x.scanKevDue && (!ex.scanKevDue || x.scanKevDue < ex.scanKevDue)) ex.scanKevDue = x.scanKevDue;
+      if (x.scanExploit) ex.scanExploit = true;
+      if (x.eol) ex.eol = true;
+      if (x.seenSince && (!ex.seenSince || x.seenSince < ex.seenSince)) ex.seenSince = x.seenSince;
+    }
+  });
+  var sc = env.scopes || scopesOf(order, byBatch);
+  scope = sc.scope;
+  var fscope = sc.fscope;
+  var covers = coversOf(fscope);
   var keys = {};
   order.forEach(function (b) {
     Object.keys(byBatch[b.id] || {}).forEach(function (k) {
       keys[k] = 1;
     });
   });
+  /* env.lite (an import of several scan dates, PERF1): rows of the latest scan only (what rules and the open list
+     read) plus each finding's first row unenriched (what VEX matches); findings, order and scopes are the full ones */
+  var lite = !!env.lite,
+    onlyB = order.length ? order[order.length - 1].id : null,
+    firsts = [];
+  /* env.summary (scale design, server): no row per scan; each finding's last row only (the one runEngine builds last for
+     it: its row in the latest scan, or its Fixed row), built once at the end. History and open periods stay in findings */
+  var summary = !!env.summary;
+  function keep(bid) {
+    return !summary && (!lite || bid === onlyB);
+  }
   var out = [],
-    findings = {};
+    findings = {},
+    /* PERF3: a finding's "Not re-scanned" rows in a run of scans differ only in id and batch, which enrichWith never
+       reads: the first is enriched, the rest are copied from it after (same values, none of the text checks again) */
+    copies = [];
   Object.keys(keys).forEach(function (k) {
     var st = null,
       first = null,
@@ -1024,13 +1265,34 @@ export function runEngine(raw, batches, env?) {
       cycles = [],
       cur = null,
       lastB = null,
-      byTool = {};
+      byTool = {},
+      tpl = null,
+      /* the last row's kind (1 occurrence, 2 fixed, 3 not re-scanned) and values, for env.summary */
+      lt = 0,
+      lB = null,
+      lOcc = null,
+      lLc = null,
+      lFirst = null,
+      lSla = null,
+      lLast = null,
+      lReopen = 0,
+      lFixedAt = null,
+      /* open periods by scan position: [from, to (-1 = still open), SLA start] */
+      periods = [];
     order.forEach(function (b) {
       var occ = (byBatch[b.id] || {})[k];
+      if (occ) tpl = null;
       if (occ) {
         /* across batches, like inside one: each scanner's latest rating in this open cycle counts and the worst
            wins (Nessus Critical then Nmap High stays Critical); a re-scan by the same tool replaces its own (BUG-P04-16) */
         if (!st || st === "fixed") byTool = {};
+        /* MSF1: the same scan exported again by the same scanner (a later batch, same date): the fuller row stands */
+        var pv = occ.tools.length === 1 ? byTool[String(occ.tools[0])] : null;
+        if (pv && pv !== occ && bById[pv.batch] && bById[pv.batch].date === b.date) {
+          var dd = detailOf(occ) - detailOf(pv);
+          if (dd < 0) occ = Object.assign(fillFrom(pv, occ), { id: occ.id, batch: occ.batch, key: occ.key, tools: occ.tools });
+          else if (dd > 0) occ = fillFrom(occ, pv);
+        }
         var mine = occ.tools.map(String);
         mine.forEach(function (t) {
           byTool[t] = occ;
@@ -1060,11 +1322,13 @@ export function runEngine(raw, batches, env?) {
         var lc;
         if (!st) {
           lc = "New";
-          first = b.date;
-          slaStart = b.date;
+          /* the scanner's own first-seen day, when it's before this scan (AG5: Acunetix first_seen) */
+          first = occ.seenSince && occ.seenSince < b.date ? occ.seenSince : b.date;
+          slaStart = first;
           cur = {
-            start: b.date,
+            start: first,
           };
+          periods.push([bPos[b.id], -1, slaStart]);
         } else if (st === "fixed") {
           lc = "Reopened";
           reopen++;
@@ -1073,34 +1337,57 @@ export function runEngine(raw, batches, env?) {
           cur = {
             start: b.date,
           };
+          periods.push([bPos[b.id], -1, slaStart]);
         } else lc = st === "reopened" ? "Reopened" : "Open";
         st = lc === "Reopened" ? "reopened" : "open";
         last = b.date;
         lastB = b.id;
-        out.push(
-          Object.assign({}, occ, {
-            id: k + "@" + b.id,
-            batch: b.id,
-            lifecycle: lc,
-            firstSeen: first,
-            slaStart: slaStart,
-            lastSeen: b.date,
-            reopenCount: reopen,
-            tool: occ.tools.join(" + "),
-          }),
-        );
+        var row =
+          keep(b.id) || (lite && lc === "New")
+            ? Object.assign({}, occ, {
+                id: k + "@" + b.id,
+                batch: b.id,
+                lifecycle: lc,
+                firstSeen: first,
+                slaStart: slaStart,
+                lastSeen: b.date,
+                reopenCount: reopen,
+                tool: occ.tools.join(" + "),
+              })
+            : null;
+        /* enrichWith never changes what vexMatches reads (key, CVEs, rule, name, host, description, tool) */
+        if (lite && lc === "New") firsts.push(row);
+        if (keep(b.id)) out.push(row);
+        lt = 1;
+        lB = b.id;
+        lOcc = occ;
+        lLc = lc;
+        lFirst = first;
+        lSla = slaStart;
+        lLast = b.date;
+        lReopen = reopen;
         hist.push([b.id, lc]);
       } else if (st && st !== "fixed") {
-        /* fixed only by a strictly later scan of the same tool family that covered the host */
-        if (b.date > last && covers(b.id, proto)) {
+        /* fixed only by a later scan (in scan order: date, then import order, so a same-day re-scan counts, D7) of
+           the same scanner that covered the host */
+        if (bPos[b.id] > bPos[lastB] && covers(b.id, proto)) {
           st = "fixed";
           fixedAt = b.date;
+          if (periods.length) periods[periods.length - 1][1] = bPos[b.id];
+          lt = 2;
+          lB = b.id;
+          lOcc = proto;
+          lFirst = first;
+          lSla = slaStart;
+          lLast = last;
+          lReopen = reopen;
+          lFixedAt = b.date;
           if (cur) {
             cur.end = b.date;
             cycles.push(cur);
             cur = null;
           }
-          out.push(
+          if (keep(b.id)) out.push(
             Object.assign({}, proto, {
               id: k + "@fixed" + b.id,
               batch: b.id,
@@ -1115,23 +1402,78 @@ export function runEngine(raw, batches, env?) {
           );
           hist.push([b.id, "Fixed"]);
         } else {
-          out.push(
-            Object.assign({}, proto, {
-              id: k + "@carry" + b.id,
-              batch: b.id,
-              lifecycle: st === "reopened" ? "Reopened" : "Open",
-              unverified: true,
-              firstSeen: first,
-              slaStart: slaStart,
-              lastSeen: last,
-              reopenCount: reopen,
-              tool: proto.tools.join(" + "),
-            }),
-          );
+          if (keep(b.id)) {
+            if (tpl) {
+              copies.push([out.length, tpl, k + "@carry" + b.id, b.id]);
+              out.push(null);
+            } else {
+              tpl = Object.assign({}, proto, {
+                id: k + "@carry" + b.id,
+                batch: b.id,
+                lifecycle: st === "reopened" ? "Reopened" : "Open",
+                unverified: true,
+                firstSeen: first,
+                slaStart: slaStart,
+                lastSeen: last,
+                reopenCount: reopen,
+                tool: proto.tools.join(" + "),
+              });
+              out.push(tpl);
+            }
+          }
+          lt = 3;
+          lB = b.id;
+          lOcc = proto;
+          lLc = st === "reopened" ? "Reopened" : "Open";
+          lFirst = first;
+          lSla = slaStart;
+          lLast = last;
+          lReopen = reopen;
           hist.push([b.id, "Not re-scanned"]);
         }
       }
     });
+    if (summary && lt === 1)
+      out.push(
+        Object.assign({}, lOcc, {
+          id: k + "@" + lB,
+          batch: lB,
+          lifecycle: lLc,
+          firstSeen: lFirst,
+          slaStart: lSla,
+          lastSeen: lLast,
+          reopenCount: lReopen,
+          tool: lOcc.tools.join(" + "),
+        }),
+      );
+    else if (summary && lt === 2)
+      out.push(
+        Object.assign({}, lOcc, {
+          id: k + "@fixed" + lB,
+          batch: lB,
+          lifecycle: "Fixed",
+          firstSeen: lFirst,
+          slaStart: lSla,
+          fixedAt: lFixedAt,
+          lastSeen: lLast,
+          reopenCount: lReopen,
+          tool: lOcc.tools.join(" + "),
+        }),
+      );
+    else if (summary && lt === 3)
+      out.push(
+        Object.assign({}, lOcc, {
+          id: k + "@carry" + lB,
+          batch: lB,
+          lifecycle: lLc,
+          unverified: true,
+          firstSeen: lFirst,
+          slaStart: lSla,
+          lastSeen: lLast,
+          reopenCount: lReopen,
+          tool: lOcc.tools.join(" + "),
+        }),
+      );
     findings[k] = {
       key: k,
       firstSeen: first,
@@ -1147,20 +1489,51 @@ export function runEngine(raw, batches, env?) {
       name: proto.name,
       tools: proto.tools,
       lastBatch: lastB,
+      periods: periods,
     };
   });
+  /* env.unenriched (with env.summary, the server): rows as built, before enrichWith; the caller keeps that copy (decisions
+     change enrichment only, so it can redo just that) and enriches with enrichRow below */
+  var enriched = !(summary && env.unenriched);
+  return {
+    n: out.length,
+    /* rows from..to-1, in order */
+    enrich: function (from, to) {
+      if (!enriched) return;
+      for (var i = from; i < to; i++) if (out[i]) enrichRow(out[i], env, findings);
+    },
+    finish: function () {
+      return engineFinish(out, copies, order, scope, fscope, covers, findings, lite ? firsts : undefined);
+    },
+  };
+}
+function engineFinish(out, copies, order, scope, fscope, covers, findings, firsts) {
+  /* same keys in the same order as the template; id and batch are the copy's. Spread from a fast-shaped copy of the
+     template keeps each copy a compact object (~0.5 KB, not ~3 KB for one built property by property) */
+  var fastTpl = new Map();
+  copies.forEach(function (c) {
+    var ft = fastTpl.get(c[1]);
+    if (!ft) fastTpl.set(c[1], (ft = { ...c[1] }));
+    var row = { ...ft };
+    row.id = c[2];
+    row.batch = c[3];
+    out[c[0]] = row;
+  });
+  /* the rows of each scan, for screens that chart every scan (PERF3: one pass, not one filter per scan) */
+  var rowsByBatch = {};
   out.forEach(function (f) {
-    enrichWith(f, env);
-    if (findings[f.key] && f.cvssSrc === "analyst") findings[f.key].sev = f.sev;
+    (rowsByBatch[f.batch] = rowsByBatch[f.batch] || []).push(f);
   });
   return {
     data: out,
+    rowsByBatch: rowsByBatch,
     order: order,
     latest: order.length ? order[order.length - 1].id : 0,
     scope: scope,
     fscope: fscope,
     covers: covers,
     findings: findings,
+    firsts: firsts,
   };
 }
 
@@ -1285,10 +1658,17 @@ export function metricsOf(eng, gov, sla?, opt?) {
   manual.forEach(function (x) {
     manualKeys[x.key] = 1;
   }); /* marked remediated, awaiting re-scan: out of the latest backlog like everywhere else */
+  /* rows by scan, once (filtering every row once per scan was 134 x 148,873 checks on a big workspace, PERF3) */
+  var rowsOfB = eng.rowsByBatch;
+  if (!rowsOfB) {
+    rowsOfB = {};
+    eng.data.forEach(function (x) {
+      (rowsOfB[x.batch] = rowsOfB[x.batch] || []).push(x);
+    });
+  }
   var flow = eng.order.map(function (b, bi) {
-    var r = eng.data.filter(function (x) {
+    var r = (rowsOfB[b.id] || []).filter(function (x) {
       return (
-        x.batch === b.id &&
         !exempt(x.key) &&
         !(b.id === latest && manualKeys[x.key])
       );
@@ -1646,6 +2026,146 @@ export var SELF_TESTS = [
     },
   ],
   [
+    "PERF3: copied Not re-scanned rows are what enrichment gives each one (it reads neither id nor batch)",
+    function () {
+      var raw = [
+        { key: "k1", batch: 1, host: "10.0.0.1", name: "Apache 2.2 end of life", sev: "high", cvss: 7.5, cves: ["CVE-2017-7679"], tool: "Nessus", desc: "Unsupported; remote code execution" },
+        { key: "k2", batch: 3, host: "10.0.0.2", name: "y", sev: "low", cvss: 2, cves: [], tool: "Nessus" },
+      ];
+      var B = [1, 2, 3, 4, 5].map(function (i) {
+        return { id: i, date: "2026-0" + i + "-01", tools: "Nessus", scope: i === 1 ? ["10.0.0.1"] : ["10.0.0.2"] };
+      });
+      /* the text checks run once per run of carry rows, not once per row: counted through an env callback */
+      var calls = 0,
+        env = { pausedDays: function (f) { if (f.key === "k1") calls++; return f.slaStart ? 1 : 0; } };
+      var e = runEngine(raw, B, env);
+      var ranPerRow = calls;
+      var carry = e.data.filter(function (x) {
+        return x.key === "k1" && x.unverified;
+      });
+      return (
+        carry.length === 4 &&
+        ranPerRow === 2 &&
+        carry.every(function (x, i) {
+          var again = enrichWith(JSON.parse(JSON.stringify(x)), env);
+          return x.batch === i + 2 && x.id === "k1@carry" + (i + 2) && JSON.stringify(again) === JSON.stringify(x) &&
+            JSON.stringify(Object.keys(x)) === JSON.stringify(Object.keys(carry[0]));
+        })
+      );
+    },
+  ],
+  [
+    "Scale: env.summary gives each finding exactly the last row runEngine builds for it, and open periods that count each scan's open rows",
+    function () {
+      /* k1 open, fixed in 3, back in 4 (reopened), not re-scanned in 5; k2 only in 2, never covered again; k3 in 5 */
+      var raw = [
+        { key: "k1", batch: 1, host: "a", name: "x", sev: "high", cvss: 7, cves: [], tool: "Nessus" },
+        { key: "k2", batch: 2, host: "b", name: "y", sev: "low", cvss: 2, cves: [], tool: "Nessus" },
+        { key: "k1", batch: 4, host: "a", name: "x", sev: "critical", cvss: 9, cves: [], tool: "Nessus" },
+        { key: "k3", batch: 5, host: "c", name: "z", sev: "medium", cvss: 5, cves: [], tool: "Nessus" },
+      ];
+      var B = [1, 2, 3, 4, 5].map(function (i) {
+        return { id: i, date: "2026-0" + i + "-01", tools: "Nessus", scope: i === 3 ? ["a"] : i === 5 ? ["c"] : [] };
+      });
+      var full = runEngine(JSON.parse(JSON.stringify(raw)), B, {});
+      var sum = runEngine(JSON.parse(JSON.stringify(raw)), B, { summary: true });
+      var last: any = {};
+      full.data.forEach(function (r) {
+        last[r.key] = r;
+      });
+      var same = sum.data.length === 3 && sum.data.every(function (r) {
+        return JSON.stringify(r) === JSON.stringify(last[r.key]);
+      });
+      var counts = B.every(function (b, p) {
+        var open = (full.rowsByBatch[b.id] || []).filter(function (x) {
+          return x.lifecycle !== "Fixed";
+        }).length;
+        var o2 = 0;
+        Object.keys(sum.findings).forEach(function (k) {
+          sum.findings[k].periods.forEach(function (q) {
+            if (q[0] <= p && (q[1] === -1 || p < q[1])) o2++;
+          });
+        });
+        return open === o2;
+      });
+      return same && counts && JSON.stringify((sum.findings as any).k1.periods) === JSON.stringify([[0, 2, "2026-01-01"], [3, -1, "2026-04-01"]]) &&
+        last.k1.unverified === true && last.k1.lifecycle === "Reopened";
+    },
+  ],
+  [
+    "LB1: a web scan proves fixes only on the port it scanned, and nothing on localhost; a network scan still covers the host",
+    function () {
+      var w = function (id, b, host, port) {
+        return { key: host + "|" + port + "|wapiti:" + id, batch: b, host: host, port: port, name: id, sev: "critical", cvss: 9, cves: [], tool: "Wapiti" };
+      };
+      var B = [1, 2].map(function (i) {
+        return { id: i, date: "2026-0" + i + "-01", tools: "Wapiti", scope: [] };
+      });
+      var state = function (raw, batches, key) {
+        var e = runEngine(raw, batches, {});
+        return e.findings[key].state;
+      };
+      /* two applications called localhost: the later scan says nothing about the first */
+      var lh = state([w("ldap", 1, "localhost", 8444), w("csp", 2, "localhost", 3000)], B, "localhost|8444|wapiti:ldap");
+      /* the same machine, another port */
+      var port = state([w("ldap", 1, "10.0.0.5", 8444), w("csp", 2, "10.0.0.5", 3000)], B, "10.0.0.5|8444|wapiti:ldap");
+      /* a re-scan of the same application that reports something else there */
+      var same = state([w("ldap", 1, "10.0.0.5", 8444), w("csp", 2, "10.0.0.5", 8444)], B, "10.0.0.5|8444|wapiti:ldap");
+      /* Nessus on the host: a closed port proves the fix */
+      var N = [1, 2].map(function (i) {
+        return { id: i, date: "2026-0" + i + "-01", tools: "Nessus", scope: ["10.0.0.6"] };
+      });
+      var net = state(
+        [{ key: "n1", batch: 1, host: "10.0.0.6", port: 8080, name: "x", sev: "high", cvss: 7, cves: [], tool: "Nessus" }, { key: "n2", batch: 2, host: "10.0.0.6", port: 22, name: "y", sev: "low", cvss: 2, cves: [], tool: "Nessus" }],
+        N,
+        "n1",
+      );
+      return lh === "open" && port === "open" && same === "fixed" && net === "fixed" && isLoopbackHost("127.0.0.1") && isLoopbackHost("[::1]") && isLoopbackHost("host.docker.internal") && !isLoopbackHost("10.0.0.1");
+    },
+  ],
+  [
+    "L4: a VEX statement for one version doesn't close a finding that names no version (another project's copy)",
+    function () {
+      var v = { cve: "CVE-2021-23337", product: "pkg:npm/lodash@4.17.20", status: "not_affected" };
+      var f = function (name, host) {
+        return { key: name, host: host, name: name, pluginId: "grype:CVE-2021-23337", cves: ["CVE-2021-23337"], tool: "Grype", desc: "" };
+      };
+      return (
+        vexMatches(v, f("lodash 4.17.20 · CVE-2021-23337", "proj-a/package-lock.json")) &&
+        !vexMatches(v, f("lodash · CVE-2021-23337", "proj-b/package-lock.json")) &&
+        !vexMatches(v, f("lodash 4.17.15 · CVE-2021-23337", "proj-c/package-lock.json")) &&
+        vexMatches({ cve: "CVE-2021-23337", product: "pkg:npm/lodash", status: "not_affected" }, f("lodash · CVE-2021-23337", "proj-b/package-lock.json"))
+      );
+    },
+  ],
+  [
+    "L5: a vendor rating far below its CVSS is kept for the SLA and said (sevNote)",
+    function () {
+      var a = enrichWith({ key: "a", host: "h", name: "openssl", sev: "low", cvss: 9.8, cves: [], tool: "Grype" }, {});
+      var b = enrichWith({ key: "b", host: "h", name: "x", sev: "high", cvss: 9.8, cves: [], tool: "Grype" }, {});
+      return a.sev === "low" && a.sevNote === "Vendor rating low, CVSS 9.8 (critical)" && !b.sevNote;
+    },
+  ],
+  [
+    "L6: one rule reported under two titles in a scan stays one finding and keeps both titles",
+    function () {
+      var r = function (name) {
+        return { key: "t|443|zap:90004-2", batch: 1, host: "t", port: "443", name: name, sev: "low", cvss: 3, cves: [], tool: "OWASP ZAP" };
+      };
+      var e = runEngine([r("Cross-Origin-Embedder-Policy Header Missing or Invalid"), r("Insufficient Site Isolation Against Spectre Vulnerability")], [{ id: 1, date: "2026-01-01", tools: "OWASP ZAP", scope: ["t"] }], {});
+      return e.data.length === 1 && e.data[0].name === "Cross-Origin-Embedder-Policy Header Missing or Invalid" && (e.data[0].altNames || [])[0] === "Insufficient Site Isolation Against Spectre Vulnerability";
+    },
+  ],
+  [
+    "LB18: one Semgrep name in the output, and the stored rows the engine reads stay byte-identical",
+    function () {
+      var raw = [{ key: "s1", batch: 1, host: "app", name: "x", sev: "high", cvss: 7, cves: [], tool: "Semgrep OSS" }];
+      var before = JSON.stringify(raw);
+      var e = runEngine(raw, [{ id: 1, date: "2026-01-01", tools: "Semgrep OSS", scope: ["app"] }], {});
+      return JSON.stringify(raw) === before && e.data[0].tool === "Semgrep";
+    },
+  ],
+  [
     "Full-scope scan without the issue marks it fixed",
     function () {
       var e = runEngine(
@@ -1822,6 +2342,22 @@ export var SELF_TESTS = [
     },
   ],
   [
+    /* UX5: a package revision isn't a release, and a CVE's affected range or a package's distro isn't the software */
+    "EOL: package revisions and description text don't make a finding end of life",
+    function () {
+      return (
+        !isEol({ name: "bash 4.3-7ubuntu1.7 · CVE-2019-18276" }) &&
+        !isEol({ name: "libjasper1 1.900.1-debian1-2.4+deb8u3 · CVE-2016-8693" }) &&
+        !isEol({ name: "tomcat9 9.0.31 · CVE-2024-50379", desc: "Older, EOL versions may also be affected." }) &&
+        !isEol({ name: "libc-bin 2.24-11+deb9u4 · CVE-2019-9169", desc: "Package: pkg:deb/debian/libc-bin@2.24-11?distro=debian-9.9" }) &&
+        !isEol({ name: "CVE-2017-11143", desc: "In PHP before 5.6.31 and 7.x before 7.1.7, a crafted value crashes" }) &&
+        isEol({ name: "Debian 9 end of life" }) &&
+        isEol({ name: "Unix Operating System Unsupported Version Detection" }) &&
+        isEol({ name: "python2.7 2.7.13-2+deb9u3 · CVE-2019-9636" })
+      );
+    },
+  ],
+  [
     "EOL: PHP 7.4 flagged, PHP 8.3 not",
     function () {
       return (
@@ -1960,6 +2496,28 @@ SELF_TESTS.push(
         return x.batch === 1;
       });
       return rows.length === 1 && rows[0].tools.length === 2;
+    },
+  ],
+  [
+    "Dedup: a finding with its own record (decision, evidence) is never folded into another scanner's copy",
+    function () {
+      function row(tool, pid) {
+        return { batch: 1, host: "img/app", port: "", name: "openssl CVE-2023-0286", sev: "high", cvss: 7.4, cves: ["CVE-2023-0286"], pluginId: pid, tool: tool };
+      }
+      var raw = [row("Trivy", "trivy:CVE-2023-0286:openssl"), row("CycloneDX", "cdx:CVE-2023-0286:openssl")];
+      var B = [{ id: 1, date: "2026-01-10" }];
+      var kc = fingerprint(raw[1]);
+      var n = function (own?) {
+        return runEngine(JSON.parse(JSON.stringify(raw)), B, own ? { ownRecord: own } : {}).data.length;
+      };
+      var aliasNone = crossSourceAliases(raw.map(function (x) { return Object.assign({ key: fingerprint(x) }, x); }));
+      return (
+        n() === 1 &&
+        aliasNone[kc] === fingerprint(raw[0]) &&
+        n(function (k, t) { return k === kc && t === fingerprint(raw[0]); }) === 2 &&
+        /* the first key keeps its record and still takes the other copy */
+        n(function (k) { return k === fingerprint(raw[0]); }) === 1
+      );
     },
   ],
   [
@@ -2112,11 +2670,16 @@ export var ATTACK_RULES = [
       return ["T1557", "Adversary-in-the-Middle", "Credential Access"];
     },
   ],
+  /* reconnaissance: tested on the finding's name only ("version" is in most descriptions), and not for software
+     that is unsupported or outdated, which is a flaw to patch, not information gathering (N15: an end-of-life
+     Debian was tagged T1592) */
   [
-    /disclosure|banner|directory listing|header|version/i,
+    /disclosure|banner|directory listing|header|version|information leak|detection|fingerprint|enumeration/i,
     function () {
       return ["T1592", "Gather Victim Host Information", "Reconnaissance"];
     },
+    "name",
+    /unsupported|end[ -]of[ -](life|support)|\beol\b|seol|no longer supported|outdated|obsolete/i,
   ],
 ];
 
@@ -2128,19 +2691,27 @@ export var ATTACK_TACTICS = [
   "Lateral Movement",
 ];
 
-export function attackOf(f, asset) {
-  var t = f.name + " " + (f.desc || ""),
-    ext = (asset ? asset.exposure : f.exposure) === "internet";
+/* which ATTACK_RULES entry a finding's text matches, or -1. The server stores it on each row (atk), because a large
+   workspace's rows reach the page without their descriptions */
+export function attackRuleOf(f) {
+  var t = aboutText(f);
   for (var i = 0; i < ATTACK_RULES.length; i++)
-    if ((ATTACK_RULES[i][0] as any).test(t)) {
-      var r = (ATTACK_RULES[i][1] as (ext: any) => string[])(ext);
-      return {
-        id: r[0],
-        name: r[1],
-        tactic: r[2],
-      };
-    }
-  return null;
+    if (
+      (ATTACK_RULES[i][0] as any).test(ATTACK_RULES[i][2] === "name" ? f.name : t) &&
+      !(ATTACK_RULES[i][3] && (ATTACK_RULES[i][3] as any).test(f.name))
+    )
+      return i;
+  return -1;
+}
+export function attackOf(f, asset) {
+  var i = f.atk != null ? f.atk : attackRuleOf(f);
+  if (i < 0) return null;
+  var r = (ATTACK_RULES[i][1] as (ext: any) => string[])((asset ? asset.exposure : f.exposure) === "internet");
+  return {
+    id: r[0],
+    name: r[1],
+    tactic: r[2],
+  };
 }
 /* Attack graph: Internet → entry hosts (initial-access findings on internet-facing hosts) → hosts reachable
    by a lateral-movement finding (internal hosts are assumed mutually reachable unless marked isolated) → crown jewels (tier 1). */
@@ -2338,17 +2909,45 @@ export function buildAttackGraph(active, assets) {
   };
 }
 
-/* Asset risk on a 0–1000 scale: union of the host's finding risks (each weighted 0.5) */
-
-/* Asset risk on a 0–1000 scale: union of the host's finding risks (each weighted 0.5) */
+/* Asset risk on a 0–1000 scale (UX3). The worst finding leads (weight 0.9) and each next-worst counts half as much,
+   so one critical outranks a thousand mediums, many mediums stay Medium, a single risk-90 finding is High (810) and
+   two are Severe (887); adding a finding never lowers it. The old union of every finding at weight 0.5 put 75 of the
+   12-lab workspace's 104 hosts at exactly 1000. The server sums the same terms (server/screens.mjs) */
+export var ASSET_TOP = 20;
+export function assetScoreOf(risks) {
+  var r = risks
+    .map(function (x) {
+      return Math.min(100, Math.max(0, +x || 0));
+    })
+    .sort(function (a, b) {
+      return b - a;
+    })
+    .slice(0, ASSET_TOP);
+  var p = 1;
+  for (var i = 0; i < r.length; i++) p *= 1 - (0.9 * r[i] * Math.pow(0.5, i)) / 100;
+  return Math.round(1000 * (1 - p));
+}
 export function assetRisk(rows) {
-  return Math.round(
-    1000 *
-      (1 -
-        rows.reduce(function (p, x) {
-          return p * (1 - (0.5 * (x.risk || 0)) / 100);
-        }, 1)),
+  return assetScoreOf(
+    rows.map(function (x) {
+      return x.risk || 0;
+    }),
   );
+}
+/* a business unit's: its hosts' scores combined the same way (worst leads, each next counts half). D4: the 0.9 is
+   already in each host's score, so it isn't applied again: a unit of one host scores what the host does */
+export function unitRisk(hostScores) {
+  var r = hostScores
+    .map(function (x) {
+      return Math.min(1000, Math.max(0, +x || 0));
+    })
+    .sort(function (a, b) {
+      return b - a;
+    })
+    .slice(0, ASSET_TOP);
+  var p = 1;
+  for (var i = 0; i < r.length; i++) p *= 1 - (r[i] * Math.pow(0.5, i)) / 1000;
+  return Math.round(1000 * (1 - p));
 }
 
 export function assetBand(s) {
@@ -2588,13 +3187,21 @@ export function reEsc(s) {
 /* does statement v apply to finding f? CVE must match; a named product must appear in the finding (host, title,
    rule or description); a versioned product must not contradict a different version named next to it */
 export function vexMatches(v, f) {
-  var vCve = String((v && v.cve) || "").toUpperCase();
+  /* a statement made for one finding (a result the scanner marked false positive) covers only that finding */
+  if (v && v.key) return v.key === f.key;
+  /* the statement's ID or one of its aliases: in the finding's CVEs, or (GHSA, GO, RUSTSEC… that scanners keep as
+     the rule ID) as a whole token of its rule or title (N17) */
+  var ids = ((v && v.ids) || [(v && v.cve) || ""]).map(function (x) {
+      return String(x).toUpperCase();
+    }),
+    fc = (f.cves || []).map(function (c) {
+      return String(c).toUpperCase();
+    }),
+    rt = (String(f.pluginId || "") + " " + String(f.name || "")).toUpperCase();
   if (
-    (f.cves || [])
-      .map(function (c) {
-        return String(c).toUpperCase();
-      })
-      .indexOf(vCve) < 0
+    !ids.some(function (id) {
+      return id && (fc.indexOf(id) >= 0 || new RegExp("(^|[^A-Z0-9-])" + reEsc(id) + "(?![A-Z0-9-])").test(rt));
+    })
   )
     return false;
   var pr = vexProduct(v.product);
@@ -2606,17 +3213,29 @@ export function vexMatches(v, f) {
         return fm === "sca" || fm === "sast";
       },
     );
-  var text = [f.host, f.name, f.pluginId, f.desc].join(" ").toLowerCase();
+  var text = [f.host, f.name, f.pluginId, f.desc].join(" ").replace(/\s+/g, " ").toLowerCase();
   var nm = new RegExp(
     "(^|[^a-z0-9_.-])" +
       reEsc(pr.name) +
-      "(?![a-z0-9_-])(?!\\.[a-z0-9])(?:[ @:/]v?(\\d[\\w.+~-]*))?",
+      "(?![a-z0-9_-])(?!\\.[a-z0-9])(?:[ @:/]v?(\\d[\\w.+~-]*(?:, \\d[\\w.+~-]*)*))?",
   );
   var hit = nm.exec(text);
   if (!hit) return false;
   if (!pr.ver) return true;
-  if (hit[2]) return hit[2].replace(/[.,;)]+$/, "") === pr.ver;
-  return text.indexOf(pr.ver) >= 0 || !/\d+\.\d+/.test(text);
+  /* a finding naming several installed versions ("lodash 4.17.15, 4.17.20", N3) stays open unless the statement
+     covers them all: one versioned statement covers one version */
+  if (hit[2])
+    return hit[2]
+      .split(", ")
+      .map(function (x) {
+        return x.replace(/[.,;)]+$/, "");
+      })
+      .every(function (x) {
+        return x === pr.ver;
+      });
+  /* L4: a statement for one version covers a finding only when that version is in it; one that names no version at all
+     may be another project's copy of the package (it closed findings in unrelated project folders) */
+  return text.indexOf(pr.ver) >= 0;
 }
 /* newest statement per CVE+product wins. Returns governance patches: {key: {vex state}} to set, {key: null} to lift */
 
@@ -2695,8 +3314,26 @@ export function applyVex(statements, findings, gov) {
   });
   return out;
 }
-/* merge new statements into the stored list (same CVE+product+status+justification = same statement) */
-
+/* results the scanner itself marked false positive (rows with `scanFp`, keyed): one statement per finding key, only
+   when every imported row of that key is marked. A finding a stored statement dismissed this way that comes back
+   live gets a newer "affected" statement, which lifts the dismissal (applyVex: newest statement per key wins) */
+export function scanFpStatements(rows, stored) {
+  var by = {};
+  (rows || []).forEach(function (x) {
+    by[x.key] = x.scanFp && by[x.key] !== false ? x.scanFp : false;
+  });
+  var last = {};
+  (stored || []).forEach(function (v) {
+    if (v && v.key && (!last[v.key] || (v.at || "") >= (last[v.key].at || ""))) last[v.key] = v;
+  });
+  var out = [];
+  Object.keys(by).forEach(function (k) {
+    if (by[k]) out.push({ cve: k, key: k, status: "not_affected", justification: by[k], product: "" });
+    else if (last[k] && /not_affected|false_positive/.test(last[k].status))
+      out.push({ cve: k, key: k, status: "affected", justification: "", detail: "Reported again without the scanner's false-positive mark", product: "" });
+  });
+  return out;
+}
 /* merge new statements into the stored list (same CVE+product+status+justification = same statement) */
 export function mergeVex(stored, incoming, at, source?) {
   var seen = {},
@@ -2733,9 +3370,91 @@ export function canonHost(h, aliases) {
   while (aliases && aliases[k] && seen++ < 5) k = aliases[k];
   return k;
 }
+/* "a → b" alias pairs as the audit log prints them: the glued spelling older versions stored (IP + hostname, kept so
+   findings saved under it still move) is left out unless it is all there is */
+export function aliasText(added) {
+  var shown = added.filter(function (s) {
+    return !/^((?:\d+\.){3}\d+)[a-z][^ ]* \u2192 \1$/i.test(s);
+  });
+  return (shown.length ? shown : added).join(", ");
+}
+
 /* rewrite rows to canonical hosts; returns { rows, map: oldKey → newKey } */
 
 /* rewrite rows to canonical hosts; returns { rows, map: oldKey → newKey } */
+/* Saved findings that an import now files under a better identity: the project named in the upload dialog instead of
+   a stand-in, the repository owner, the full OSV path (T1), a ZAP alert without its first page (D2). Move them there,
+   so status, owner, notes, tickets and history stay with the finding. New rows say what older imports used:
+   prevHost (the old host) and/or prevPluginId (the old rule ID; then the finding is matched by name too, because one
+   old rule ID covered several alerts; prevName when the name changed too, N16). A saved row moves when the same scanner reported it on the same old host and
+   port with the same rule + file + fingerprint (or old rule ID + name). When only the host changed, a saved scan that
+   came from one file (never merged) and matched one target moves all its rows on that host from that scanner: they
+   are the same project, so findings resolved since can be verified Fixed. Returns { rows, map: old key → new key }. */
+export function migrateKeys(raw, batches, rows) {
+  function idOf(x) {
+    return fingerprint(Object.assign({}, x, { host: "" }));
+  }
+  function wkOf(h, x) {
+    return String(h || "").toLowerCase() + "\n" + sourceOf(x.tool);
+  }
+  function byName(x, pid) {
+    return (x.port || "") + "\n" + pid + "\n" + normName(x.name);
+  }
+  var want = {},
+    hostOnly = {};
+  (rows || []).forEach(function (x) {
+    var h = String(x.host || "").toLowerCase(),
+      ph = String(x.prevHost || "").toLowerCase() || h,
+      pp = x.prevPluginId;
+    if (ph === h && !pp && !x.prevName) return;
+    var wk = wkOf(ph, x),
+      t = { host: h, pluginId: x.pluginId },
+      w = (want[wk] = want[wk] || {});
+    /* several new findings can share the old rule ID and name (one per input, N1): the first in the file is the target */
+    var bn = "n:" + byName(x.prevName ? { port: x.port, name: x.prevName } : x, pp),
+      /* a finding saved before the scanner had a rule ID (its key was name + page, T7) */
+      ik = "i:" + idOf(Object.assign({}, x, { name: x.prevName, pluginId: undefined, cves: [] }));
+    if (pp) w[bn] = w[bn] || t;
+    else if (ph === h) w[ik] = w[ik] || t;
+    else {
+      w["i:" + idOf(x)] = t;
+      hostOnly[wk] = 1;
+    }
+  });
+  if (!Object.keys(want).length) return { rows: raw, map: {} };
+  function targetOf(r) {
+    var w = want[wkOf(r.host, r)];
+    return w && (w["i:" + idOf(r)] || w["n:" + byName(r, r.pluginId)]);
+  }
+  var single = {};
+  (batches || []).forEach(function (b) {
+    single[b.id] = !b.merged && !!b.file && !/^\d+ files$/.test(String(b.file));
+  });
+  var whole = {};
+  raw.forEach(function (r) {
+    var wk = wkOf(r.host, r),
+      t = hostOnly[wk] && targetOf(r);
+    if (!t) return;
+    var bk = r.batch + "\n" + wk;
+    whole[bk] = bk in whole && (!whole[bk] || whole[bk].host !== t.host) ? null : t;
+  });
+  var map = {};
+  var out = raw.map(function (r) {
+    var d = targetOf(r),
+      t = d || (single[r.batch] && whole[r.batch + "\n" + wkOf(r.host, r)]);
+    if (!t) return r;
+    var n = Object.assign({}, r, { host: t.host });
+    if (d && d.pluginId) n.pluginId = d.pluginId;
+    n.key = fingerprint(n);
+    var ok = r.key || fingerprint(r);
+    if (ok === n.key && n.host === r.host) return r;
+    /* one old key covering several rows: notes and status follow the first row, the one the app showed (N1) */
+    if (ok !== n.key && !(ok in map)) map[ok] = n.key;
+    return n;
+  });
+  return { rows: out, map: map };
+}
+
 export function aliasRows(rows, aliases) {
   var map = {};
   var out = rows.map(function (x) {
@@ -3559,7 +4278,7 @@ SELF_TESTS.push(
     },
   ],
   [
-    "Two scans on the same day don't fix each other",
+    "A same-day re-scan imported later fixes what it no longer finds (D7)",
     function () {
       var e = runEngine(
         [
@@ -3602,7 +4321,7 @@ SELF_TESTS.push(
             name: "x",
             tool: "Nessus",
           })
-        ].state === "open"
+        ].state === "fixed"
       );
     },
   ],
@@ -3740,15 +4459,26 @@ SELF_TESTS.push(
     },
   ],
   [
-    "Asset risk is 0 for no findings and < 1000 for one max finding",
+    "Asset risk: 0 for none, the worst finding leads, many mediums stay Medium, never lowered by one more finding",
     function () {
+      var many = [];
+      for (var i = 0; i < 1000; i++) many.push({ risk: 50 });
+      var crit = assetRisk([{ risk: 90 }]),
+        two = assetRisk([{ risk: 90 }, { risk: 90 }]);
       return (
         assetRisk([]) === 0 &&
-        assetRisk([
-          {
-            risk: 100,
-          },
-        ]) === 500
+        assetRisk([{ risk: 100 }]) === 900 &&
+        crit === 810 &&
+        two === 887 &&
+        assetBand(two) === "Severe" &&
+        assetBand(assetRisk(many)) === "Medium" &&
+        assetRisk(many) < crit &&
+        assetRisk([{ risk: 90 }, { risk: 40 }, { risk: 95 }]) >= assetRisk([{ risk: 90 }, { risk: 95 }]) &&
+        unitRisk([]) === 0 &&
+        /* D4: a unit of one host scores what the host does; a second host only adds */
+        unitRisk([810]) === 810 &&
+        unitRisk([810, 500]) > 810 &&
+        unitRisk([810, 500]) <= 1000
       );
     },
   ],

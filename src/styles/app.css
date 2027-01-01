@@ -143,7 +143,33 @@ a {
 .page-sub {
   margin: var(--space-0\.5) 0 0;
   color: var(--ink-muted);
-  max-width: 80ch;
+  max-width: var(--measure); /* C10 (design pass): the reading measure, was 80ch (~96 characters a line) */
+}
+/* run 6: phones clamp a long description to three lines; PageSub adds "Read more" when that cuts text */
+.page-sub-more {
+  display: none;
+}
+@media (max-width: 767px) {
+  .page-sub:not(.is-open) {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .page-sub-more {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-xs);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--lens);
+    font: 500 var(--text-sm) / var(--leading-sm) var(--font-sans);
+    text-decoration: underline;
+    text-underline-offset: var(--space-0\.5);
+    cursor: pointer;
+  }
 }
 .page-actions {
   display: flex;
@@ -173,6 +199,16 @@ a {
 }
 .table-bleed {
   margin: calc(-1 * var(--inset-card));
+}
+/* run 6: .scroll-x caps width at 100%, so a bleeding list moved left but stopped --inset-card short of the right
+   edge (Asset Inventory hosts) */
+.table-bleed.scroll-x {
+  max-width: none;
+}
+/* U03b: the table bleeds up by --inset-card, over the bottom of whatever sits right above it (bulk bar with its
+   reason form, new-findings pill, advanced filter): give that one the room back */
+:is(.bulk-bar, .adv-filter, .adv-summary):has(+ .table-bleed) {
+  margin-bottom: calc(var(--inset-card) + var(--space-2));
 }
 .table-bleed .vl-table :is(th, td):first-child {
   padding-left: var(--inset-card);
@@ -363,6 +399,48 @@ a {
   color: var(--ink-muted);
   max-width: 72ch;
 }
+.detail-more {
+  max-width: 72ch;
+  min-width: 0;
+}
+.detail-more summary {
+  cursor: pointer;
+}
+/* U4: a scanner's labelled facts as fields under the description */
+.detail-facts {
+  max-width: 72ch;
+}
+.detail-facts .vl-kv-row {
+  grid-template-columns: minmax(96px, 30%) minmax(0, 1fr);
+}
+.detail-facts dd span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* run 6 / polish: a scanner fact can be a wall of URLs (vulners lists dozens); it keeps every line but scrolls in a
+   box of its own instead of pushing the rest of the finding off screen */
+.detail-facts dd {
+  max-height: calc(var(--space-20) * 2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.detail-refs {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.detail-evidence {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-200);
+  border-radius: var(--radius-sm);
+  font: 400 var(--text-sm)/1.5 var(--font-mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 60vh;
+  overflow: auto;
+}
 .vl-detail {
   grid-template-columns: minmax(0, 1fr) 300px;
 }
@@ -371,9 +449,8 @@ a {
 }
 
 /* assets */
-.asset-list {
-  min-width: 720px;
-}
+/* UX2: no forced 720 px width (it hid tier, owner and counts behind a sideways scroll at 1024); narrow lists wrap
+   to two lines instead (container query in ui.css) */
 .tier-mix {
   display: flex;
   flex-direction: column;
@@ -557,9 +634,21 @@ a {
 }
 .kcol-empty {
   margin: 0;
-  padding: var(--space-4);
+  padding: var(--space-2);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
   text-align: center;
   color: var(--ink-subtle);
+}
+.kcol-empty .vl-state {
+  padding: var(--space-3) var(--space-2);
+  gap: var(--space-1);
+}
+.kcol-empty .vl-state-title {
+  font-size: var(--text-sm);
+}
+.kcol-empty .vl-state-body {
+  font-size: var(--text-xs);
 }
 
 /* network */
@@ -710,6 +799,35 @@ a {
   margin: 0;
   max-width: 70ch;
   font: 400 var(--text-md)/var(--leading-lg) var(--font-sans);
+}
+.tech-grp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tech-grp h3 {
+  margin: var(--space-2) 0 0;
+  font: 600 var(--text-md)/var(--leading-lg) var(--font-sans);
+}
+.tech-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border);
+  break-inside: avoid;
+}
+.tech-item h4 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: 600 var(--text-base)/var(--leading-lg) var(--font-sans);
+}
+.psec .tech-meta {
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 .ledger {
   width: 100%;
@@ -980,8 +1098,9 @@ a {
   background: var(--signal);
   box-shadow: var(--shadow-focus-soft);
 }
+/* U06: the LED pulses only while a save is in flight or retrying; at rest ("Saved") it is still */
 @media (prefers-reduced-motion: no-preference) {
-  .led {
+  .st-local:is(.is-saving, .is-offline, .is-busy) .led {
     animation: led var(--duration-loop-slow) ease-in-out infinite;
   }
 }
@@ -1207,9 +1326,9 @@ body {
 }
 
 /* rail + status polish */
+/* U06 perf: no backdrop blur (it cost 50+ ms paints per frame while overlays animate); solid surfaces instead */
 .rail {
-  background: color-mix(in srgb, var(--surface-100) 92%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--surface-100);
   padding: var(--space-5) var(--space-3);
 }
 .rail-brand {
@@ -1241,8 +1360,7 @@ body {
   box-shadow: var(--shadow-popover);
 }
 .status {
-  background: color-mix(in srgb, var(--canvas) 88%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--canvas);
   padding: var(--space-1) var(--space-8);
   gap: 0;
 }
@@ -1325,6 +1443,12 @@ body {
   font: 400 var(--text-sm)/var(--leading-sm) var(--font-sans);
   color: var(--ink-muted);
 }
+/* C8 (design pass): file names as a quiet mono caption, so the scan's name and counts lead */
+.up-meta.up-files {
+  font: 400 var(--text-xs)/var(--leading-xs) var(--font-mono);
+  color: var(--ink-subtle);
+  overflow-wrap: anywhere;
+}
 .up-count {
   font: 600 var(--text-sm)/1 var(--font-mono);
   color: var(--ink);
@@ -1383,6 +1507,7 @@ body {
     width var(--duration-base) var(--ease-standard),
     height var(--duration-base) var(--ease-standard);
 }
+/* kept (design pass): after a drag-resize the widget settles to the grid size; transform can only scale, which would stretch its content */
 .react-grid-item.cssTransforms {
   transition-property: transform, width, height;
 }
@@ -1463,7 +1588,7 @@ body {
   height: var(--control-sm);
   opacity: var(--opacity-disabled);
 }
-.vl-card:hover .w-btn,
+.vl-card:hover .w-btn:not(:disabled),
 .w-btn:focus-visible {
   opacity: 1;
 }
@@ -1604,16 +1729,15 @@ select.wb-select {
   gap: var(--space-4);
   max-width: 640px;
 }
+.nodata-t {
+  margin: 0;
+  font: 600 var(--text-lg)/1.3 var(--font-sans);
+  color: var(--ink);
+}
 .dd-q {
   flex: 1 1 100%;
   font: 500 var(--text-sm)/var(--leading-md) var(--font-sans);
   color: var(--status-danger);
-}
-.ra-confirm {
-  margin-bottom: var(--space-3);
-}
-.ra-confirm .row-wrap {
-  margin-top: var(--space-2);
 }
 .st-data {
   margin-left: auto;
@@ -1698,17 +1822,83 @@ select.wb-select {
   color: var(--ink-subtle);
   text-decoration: line-through;
 }
-/* 20px box + 2px margin each side = a 24px target (WCAG 2.5.8, N-23) */
-.toc-chk {
-  width: var(--space-5);
-  height: var(--space-5);
-  margin: calc(var(--space-1) / 2);
-  accent-color: var(--signal);
+/* a 24px target (WCAG 2.5.8, N-23; U5) that draws V.Checkbox's 16px box inside a transparent 4px border (run 6:
+   the full-size native box was heavy and long lists of them dominated the Report at 390) */
+.toc-chk,
+.prio-dash input {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-grid;
+  place-content: center;
+  width: var(--control-xs);
+  height: var(--control-xs);
+  margin: 0;
   flex: none;
+  cursor: pointer;
+  border: var(--space-1) solid transparent;
+  border-radius: calc(var(--radius-sm) + var(--space-1));
+  background: var(--surface-100) padding-box;
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  transition:
+    background-color var(--duration-fast),
+    box-shadow var(--duration-fast);
+}
+:is(.toc-chk, .prio-dash input):checked {
+  background-color: var(--lens);
+  box-shadow: inset 0 0 0 1.5px var(--lens);
+}
+:is(.toc-chk, .prio-dash input):checked::after {
+  content: "";
+  width: var(--space-1);
+  height: var(--space-2);
+  border: solid var(--on-lens);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+:is(.toc-chk, .prio-dash input):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+:is(.toc-chk, .prio-dash input):disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
 }
 .toc-chk-sp {
   width: var(--space-6);
   flex: none;
+}
+/* Priority triage queue header actions (were inline styles; run 6: cramped against the title at 390) */
+.prio-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+}
+.prio-q {
+  min-width: calc(var(--space-20) * 2.25);
+  font-size: var(--text-xs);
+}
+@media (max-width: 767px) {
+  .prio-actions {
+    width: 100%;
+    margin-top: var(--space-2);
+  }
+  .prio-q {
+    flex: 1 1 100%;
+  }
+}
+/* Priority "Apply dashboard filters" (was inline styles) */
+.prio-dash {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.toc-help .toc-chk {
+  vertical-align: middle;
 }
 .toc-help {
   margin: var(--space-2) 0 0;
@@ -1895,9 +2085,9 @@ select.wb-select {
 }
 .notes li {
   padding: var(--space-2) var(--space-3);
-  border-left: 2px solid var(--border-strong);
+  border: 1px solid var(--border);
   background: var(--surface-200);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: var(--radius-sm);
 }
 .notes p {
   margin: 0 0 var(--space-0\.5);
@@ -2689,11 +2879,13 @@ select.wb-select {
   background: var(--surface-300);
   overflow: hidden;
 }
+/* the fill is full width and revealed by clip-path (--pct), so a change animates without layout */
 .camp-bar span {
   display: block;
   height: 100%;
   background: var(--status-ok);
-  transition: width var(--duration-slow) var(--ease-standard);
+  clip-path: inset(0 calc(100% - var(--pct, 0%)) 0 0);
+  transition: clip-path var(--duration-slow) var(--ease-standard);
 }
 .rule-ed {
   gap: var(--space-3);
@@ -3116,6 +3308,10 @@ select.wb-select {
   background: var(--surface-200);
   margin-bottom: var(--space-2);
 }
+/* M8: the bar sits in the flow above the table, so it appears like a menu (opacity + 4 px), not from the bottom */
+.bulk-bar {
+  animation: vl-pop var(--duration-fast) var(--ease-out);
+}
 .bulk-bar .up-count {
   margin-right: auto;
 }
@@ -3125,6 +3321,9 @@ select.wb-select {
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
+}
+.bulk-form .vl-field-error {
+  flex-basis: 100%;
 }
 .bulk-form .wb-select {
   min-width: 220px;
@@ -3183,7 +3382,8 @@ select.wb-select {
 .link-row {
   cursor: pointer;
 }
-.link-row:hover {
+.link-row:hover,
+.link-row:has(:focus-visible) {
   background: var(--surface-200);
 }
 .link-row:focus-visible {
@@ -3201,7 +3401,7 @@ select.wb-select {
   text-underline-offset: 2px;
 }
 .vl-static .vl-bar,
-.vl-static .vl-slice,
+.vl-static .vl-slice-g,
 .vl-static .vl-tm,
 .vl-static .vl-heat-cell {
   cursor: default;
@@ -3209,6 +3409,29 @@ select.wb-select {
 .kanban-col.is-drop {
   outline: 2px dashed var(--signal);
   outline-offset: -4px;
+  background: var(--signal-soft);
+}
+.kcol {
+  position: relative;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+/* F5: what a drop here does */
+.kcol-drop-hint {
+  /* over the cards, not pushing them; top set where the column is in view (Remediation.tsx) */
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  z-index: var(--z-raised);
+  box-shadow: var(--shadow-sm);
+  margin: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+  color: var(--signal);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: center;
+  animation: vl-pop var(--duration-fast) var(--ease-out);
 }
 [draggable="true"] {
   cursor: grab;
@@ -3246,6 +3469,24 @@ select.wb-select {
 }
 .vl-drawer .vl-detail {
   grid-template-columns: 1fr;
+}
+/* SA10: the drawer is wide enough for the page's two columns, so the decisions sit beside the text, not below it */
+@media (min-width: 1024px) {
+  .vl-drawer .vl-detail {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+}
+/* H1: long scanner text keeps its line breaks, wraps long URLs, and shows six lines until "Show all" */
+.vl-detail-desc {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.vl-detail-desc.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .vl-drawer .dt-grid {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -3326,6 +3567,10 @@ select.wb-select {
   display: inline-grid;
   place-items: center;
   margin-left: var(--space-1);
+}
+.inbox-drawer .vl-tabs {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
 }
 .inbox-row {
   display: grid;
@@ -3681,10 +3926,7 @@ button.vl-kpi:hover,
   border-color: var(--border-strong);
 }
 /* overlay layers + scrim */
-.vl-overlay {
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-}
+/* the scrim darkens only: a full-screen blur made every frame of the open/close animation ~66 ms (U06) */
 /* modal, drawer and overlay enter/exit are animated by motion (src/ui/motion.ts) */
 @media (prefers-reduced-motion: no-preference) {
   .vl-ms-menu,
@@ -4133,4 +4375,511 @@ html {
   .work {
     overflow: visible;
   }
+}
+
+/* ===== UI upgrade (Phase 2, 2026-12-30): frame ===== */
+/* SA1: the main action never leaves the top bar. Below 1280 px the strip drops the SCANS tile (the Data button
+   opens the same scan list) and tightens; the Upload button stays pinned at the right edge if the strip still scrolls. */
+.status > .vl-btn-primary {
+  position: sticky;
+  right: 0;
+  box-shadow: calc(var(--space-3) * -1) 0 var(--space-3) var(--canvas);
+}
+@media (max-width: 1500px) {
+  .status > .st-local + .st-item {
+    display: none;
+  }
+  .status > .st-item {
+    padding-inline: var(--space-2);
+  }
+  .status > .st-k-btn:not(.st-inbox),
+  .status .st-ai,
+  .status .st-data,
+  .status .vl-btn:not(.st-ai):not(.st-data) {
+    margin-left: var(--space-1);
+  }
+}
+/* SA9: a text button that deletes (opens a confirm) reads as destructive without the filled red */
+.up-edit.is-danger {
+  color: var(--status-danger);
+}
+.up-edit.is-danger:hover {
+  border-color: var(--status-danger);
+}
+/* SA8: standalone text buttons and card titles get a 24 px hit height */
+.link-btn:not(p .link-btn):not(span .link-btn) {
+  min-height: var(--control-xs);
+}
+.vl-kcard-title {
+  min-height: var(--control-xs);
+}
+.report-toc li a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-xs);
+}
+/* only the SLA list's two-line name (name + host); the other breach lists keep a one-line, ellipsis name */
+.breach-item .breach-name:has(> .breach-t) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0\.5);
+  padding-block: var(--space-1);
+}
+/* run 6: the finding name wraps to two lines before it is cut (SLA "Breached findings" at 1440) */
+.breach-t {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.breach-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.breach-host {
+  color: var(--ink-subtle);
+  font: 400 var(--text-xs)/1.2 var(--font-mono);
+}
+.breach-item > .breach-host {
+  flex: none;
+  max-width: 45%;
+}
+.detail-rule {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.vl-detail-main > .up-edit {
+  align-self: flex-start;
+}
+/* SA10 phone: one column; owner, status and the decisions come first (they were ~5000 px down under the text) */
+@media (max-width: 767px) {
+  .vl-drawer .vl-detail-side {
+    order: -1;
+  }
+}
+.up-notes {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--status-warn);
+  font: 500 var(--text-sm)/1.3 var(--font-sans);
+}
+.up-filedate {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-muted);
+  font: var(--text-sm)/1.3 var(--font-sans);
+}
+.up-filedate .wb-select {
+  width: auto;
+}
+/* SA4: phone navigation. Below 768 px the rail is a bottom bar (Dashboard, Board, Assets, More); More opens a sheet
+   with every screen and the account. 768-1023 keeps the top strip. */
+.rail-more,
+.more-nav {
+  display: none;
+}
+.more-nav {
+  flex-direction: column;
+  gap: var(--space-0\.5);
+}
+.vl-sheet .more-nav {
+  display: flex;
+}
+.more-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-xl);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  font: 500 var(--text-base)/1.2 var(--font-sans);
+  text-align: left;
+  text-decoration: none;
+}
+.more-item.is-on {
+  background: var(--lens-soft);
+  color: var(--ink);
+}
+.more-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+@media (max-width: 767px) {
+  .rail {
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: auto;
+    padding: 0 var(--space-2) env(safe-area-inset-bottom, 0px);
+    border-bottom: 0;
+    border-top: 1px solid var(--border);
+    overflow: visible;
+    z-index: var(--z-header);
+  }
+  .rail-brand,
+  .rail-foot,
+  .rail-item:not(.is-tab):not(.rail-more) {
+    display: none;
+  }
+  .rail-nav {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0;
+  }
+  .rail-item.is-tab,
+  .rail-more {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-1);
+    height: var(--control-xl);
+    min-height: var(--control-xl);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: 500 var(--text-xs)/1 var(--font-sans);
+  }
+  .rail-item .rail-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rail-item.is-on::before {
+    top: 0;
+    bottom: auto;
+  }
+  .console {
+    padding-bottom: calc(var(--control-xl) + env(safe-area-inset-bottom, 0px));
+  }
+  .toasts {
+    bottom: calc(var(--control-xl) + env(safe-area-inset-bottom, 0px) + var(--space-3));
+  }
+  /* the top strip: two lines instead of a strip cut mid-word; the date, intel and threat index stay on wider
+     screens and in the Data drawer */
+  .status {
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-2) var(--space-4);
+    overflow: visible;
+  }
+  .status > .st-item {
+    padding: 0;
+    border-left: 0;
+  }
+  .status > .st-date,
+  .status > .st-intel,
+  .status > .st-ti {
+    display: none;
+  }
+  /* line 1: save status and the actions; line 2: the counts */
+  .status > .st-item {
+    order: 2;
+  }
+  .status > .st-inbox {
+    margin-left: auto;
+  }
+  .status > .vl-btn,
+  .status > .st-k-btn {
+    margin-left: 0;
+  }
+  .status > .vl-btn-primary {
+    position: static;
+    box-shadow: none;
+    order: 3;
+    margin-left: auto;
+    /* icon only; "Upload scan" stays its accessible name */
+    font-size: 0;
+    gap: 0;
+    padding-inline: var(--space-3);
+  }
+}
+/* touch: every top-bar icon button gets the touch size the text buttons already have */
+@media (pointer: coarse) {
+  .status .st-k-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+}
+/* SA4, 768-1023: the top nav strip scrolls sideways; a shadow marks the side with more screens (same CSS-only
+   pattern as the tables, SA5) */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .rail {
+    background:
+      linear-gradient(to right, var(--surface-100) 30%, transparent) left / var(--space-10) 100% no-repeat local,
+      linear-gradient(to left, var(--surface-100) 30%, transparent) right / var(--space-10) 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 40%, transparent), transparent) left / var(--space-4) 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 40%, transparent), transparent) right / var(--space-4) 100% no-repeat scroll,
+      var(--surface-100);
+  }
+}
+/* SA3: phone board, one column at a time (picked above it); wider screens keep the four columns */
+.kanban-pick {
+  display: none;
+}
+@media (max-width: 767px) {
+  .kanban-pick {
+    display: block;
+    margin-bottom: var(--space-3);
+    overflow-x: auto;
+  }
+  .kanban {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: visible;
+  }
+  .kcol.is-phone-off {
+    display: none;
+  }
+}
+/* H3: the two scan lists share the row, each at least 240 px; on a phone they stack */
+.retest-pick > .pick:has(> .vl-sel) {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 480px;
+}
+/* H4: a word longer than its line (file paths, URLs, image names from scanners) breaks instead of spilling out of
+   its box. Inherited, and break-word (not anywhere) leaves min-content sizing alone, so tables and flex rows keep
+   their layout; the per-component "anywhere" rules above still apply where they were set */
+.console,
+.vl-modal,
+.vl-drawer,
+.vl-sheet {
+  overflow-wrap: break-word;
+}
+/* the report is a printed page: its tables must fit the paper (the findings ledger and Appendix B were 892 / 1012 px
+   in an 816 px body, so the PDF lost the right columns). Long hosts, paths and URLs break after their separators */
+.paper .ledger td {
+  overflow-wrap: break-word; /* long tokens carry <wbr> break points (soft() in Report.tsx) */
+}
+/* a finding can list 40 CVEs; uncapped, that column took the spare width and hosts broke every 5 letters */
+.paper .ledger .ledger-cves {
+  display: inline-block;
+  max-width: var(--ledger-list-max);
+}
+.paper .ledger td.ledger-name {
+  overflow-wrap: anywhere; /* names are prose with width to spare; a long test ID breaks only on a narrow page */
+}
+.paper .ledger .ledger-cves > span {
+  white-space: nowrap; /* a CVE ID never breaks at its hyphens */
+}
+
+/* U06: appendix findings off screen skip layout and paint until they come near the view (one appendix step re-laid
+   out the whole 8,000-node report: ~90 ms at 4x CPU). The placeholder is the mean height, so the page height and
+   scrollbar stay close to the real ones. Exports and print measure the real page, so the rule is off once the full
+   report is drawn for them (.is-full) and in print. */
+.paper:not(.is-full) .tech-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--report-item-estimate);
+}
+@media print {
+  .paper:not(.is-full) .tech-item {
+    content-visibility: visible;
+  }
+}
+
+/* rise-in for the first-run card (was shared with the "N new in the latest scan" pill, removed 31 Dec: B4) */
+@keyframes new-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* U08: pages outside the rail (Account, Administration, Audit log, Help, 403/404) */
+.admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: var(--gap-grid);
+}
+.admin-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  height: 100%;
+}
+.admin-card p {
+  flex: 1;
+  margin: 0;
+  color: var(--ink-muted);
+}
+/* C3 (design pass): muted, so amber stays for the one primary action (One Amber Rule) */
+.admin-card > .vl-icon {
+  color: var(--ink-muted);
+}
+.help-formula {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-200);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.help-page .kv dd,
+.account-page .up-help {
+  overflow-wrap: anywhere;
+}
+.error-page {
+  display: grid;
+  place-items: center;
+  min-height: 60vh;
+}
+.vl-state .page-title {
+  margin-top: var(--space-2);
+  font-size: var(--text-2xl);
+  line-height: var(--leading-2xl);
+}
+/* on the Audit log page the list is the page: no inner scroller (Show 50 more pages through it) */
+.audit-page .audit-scroll {
+  max-height: none;
+  overflow: visible;
+}
+/* run 6: on the Account page the picker uses the card's width (it sat in a narrow column, most of the card empty);
+   the header popover keeps its three columns */
+.account-page .tp-grid {
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--space-20) * 2), 1fr));
+  gap: var(--space-2);
+}
+.account-page .tp-head {
+  justify-content: flex-start;
+  gap: var(--space-4);
+}
+/* U08: first-run checklist (dashboard, administrators) */
+.first-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--inset-card);
+  margin-bottom: var(--gap-grid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-100);
+  animation: new-pill-in var(--duration-base) var(--ease-out) both;
+}
+.first-run-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.first-run-t {
+  margin: 0;
+  font: 600 var(--text-lg)/var(--leading-md) var(--font-sans);
+}
+.first-run-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.first-run-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.first-run-step {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.first-run-list li.is-done {
+  color: var(--ink-muted);
+}
+.first-run-list li.is-done .vl-icon {
+  color: var(--status-ok);
+}
+.first-run-n {
+  display: inline-grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  border-radius: var(--radius-full);
+  background: var(--signal-soft);
+  color: var(--signal);
+  font: 600 var(--text-sm)/1 var(--font-mono);
+}
+/* finding drawer: previous / next through the table it was opened from */
+.fd-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.vl-drawer-foot .fd-nav {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.vl-drawer-foot:has(.fd-nav) {
+  flex-wrap: wrap;
+}
+/* server-mode tables: an opened row's details are as wide as the card, not the scrolled table (ui.css .vl-tr-detail) */
+.big-scroll {
+  container-type: inline-size;
+}
+/* the server-mode "Top risks" card is half the page: its opened details stack in one column */
+.grid-2 .big-scroll .vl-detail {
+  grid-template-columns: 1fr;
+}
+/* C7 (design pass): the findings toolbar's view-wide actions close the row, after a rule */
+.fv-acts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--border);
+}
+@media (max-width: 767px) {
+  .fv-acts {
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}
+
+/* the dashboard's drag/resize hint, not on phone widths (no drag or resize there) */
+@media (max-width: 767px) {
+  .dash-drag-hint {
+    display: none;
+  }
+}
+/* the upload dialog's saving loader sits at the start of the footer, the buttons stay right */
+.up-saving {
+  margin-right: auto;
+}
+.detail-triage-wait {
+  margin-top: var(--space-2);
+}
+.big-wait {
+  display: flex;
+  margin-top: var(--space-2);
+}
+.dt-steps-h {
+  display: block;
+  margin-top: var(--space-4);
+}
+.dt-box .vl-tsteps {
+  margin-top: var(--space-2);
 }

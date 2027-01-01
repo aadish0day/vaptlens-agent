@@ -25,7 +25,7 @@ export function FileDropzone(props) {
       >
         <span
           style={{
-            width: (props.progress || 0) + "%",
+            ["--pct" as any]: (props.progress || 0) + "%",
           }}
         />
       </div>,
@@ -53,9 +53,9 @@ export function FileDropzone(props) {
         {s === "drag" ? "Drop to analyse" : "Drop scan files here"}
       </span>,
       <span key="h" className="vl-drop-hint">
-        Drop one or many files: CSV from 10 scanners, .nessus, OpenVAS, Burp and
-        ZAP XML/JSON, Nuclei JSONL, Nikto, Wapiti, Dependency-Check, Trivy,
-        SARIF and Nmap XML, or any CSV/JSON you map yourself.
+        {/* hint: a page that lists the formats beside the zone passes a short line (C6, design pass) */}
+        {props.hint ||
+          "Drop one or many files: CSV from 10 scanners, .nessus, OpenVAS, Burp and ZAP XML/JSON, Nuclei JSONL, Nikto, Wapiti, Dependency-Check, Trivy, SARIF and Nmap XML, or any CSV/JSON you map yourself."}
       </span>,
       s === "idle" ? (
         <Button

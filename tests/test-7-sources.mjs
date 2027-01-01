@@ -14,50 +14,12 @@ import assert from "node:assert/strict";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { unlinkSync, existsSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { requirePg, pgSchema } from "./pg.mjs";
 import * as intel from "../server/intel.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const db = new DatabaseSync(":memory:");
-db.exec("PRAGMA journal_mode = WAL;");
-
-function conv(sql) {
-  return sql.replace(/\$(\d+)/g, "?");
-}
-
-// Database adapter functions
-async function q(sql, params = []) {
-  const norm = conv(sql);
-  const st = db.prepare(norm);
-  if (/^\s*(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER)/i.test(norm)) {
-    const info = st.run(...params);
-    return [{ changes: info.changes, n: info.changes }];
-  }
-  return st.all(...params);
-}
-
-async function tx(fn) {
-  const tq = async (sql, params = []) => {
-    const norm = conv(sql);
-    const st = db.prepare(norm);
-    if (/^\s*(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER)/i.test(norm)) {
-      const info = st.run(...params);
-      return [{ changes: info.changes, n: info.changes }];
-    }
-    return st.all(...params);
-  };
-  db.exec("BEGIN");
-  try {
-    const res = await fn(tq);
-    db.exec("COMMIT");
-    return res;
-  } catch (e) {
-    try {
-      db.exec("ROLLBACK");
-    } catch (_) {}
-    throw e;
-  }
-}
+requirePg("tests/test-7-sources.mjs");
+const { q, tx, close } = await pgSchema("intel7");
 
 // 1. Setup tables
 await q(`
@@ -71,7 +33,7 @@ await q(`
 `);
 
 await q(
-  `INSERT INTO vl_intel_feeds (feed, version, count, updated_at, data) VALUES ('epss', 'test', 2, '2026-11-23', ?)`,
+  `INSERT INTO vl_intel_feeds (feed, version, count, updated_at, data) VALUES ('epss', 'test', 2, '2026-11-23', $1)`,
   [
     JSON.stringify({
       "CVE-2015-3306": { score: 0.995, percentile: 0.999 },
@@ -465,9 +427,6 @@ console.log(
   "================================================================================\n",
 );
 
-// Clean up test DB file
-try {
-  db.close();
-} catch (e) {}
+await close().catch(() => {});
 
 process.exit(failed > 0 ? 1 : 0);

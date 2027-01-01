@@ -344,11 +344,15 @@ export function startScene(scope: HTMLElement): () => void {
   var beads = beadLayout();
   var gl: WebGLRenderingContext | null = null;
   try {
-    gl = (canvas.getContext("webgl", {
+    /* failIfMajorPerformanceCaveat: no WebGL when the browser would draw it in software (blocklisted GPU, SwiftShader):
+       the raymarch then costs ~1 s a frame at 1440 px, so those visitors get the 2D fallback instead */
+    var glOpts = {
       antialias: false,
       alpha: true,
       premultipliedAlpha: true,
-    }) || canvas.getContext("experimental-webgl")) as WebGLRenderingContext;
+      failIfMajorPerformanceCaveat: true,
+    };
+    gl = (canvas.getContext("webgl", glOpts) || canvas.getContext("experimental-webgl", glOpts)) as WebGLRenderingContext;
   } catch (e) {
     gl = null;
   }
@@ -436,7 +440,32 @@ export function startScene(scope: HTMLElement): () => void {
     if (!reduce)
       spec.style.height = stage.clientHeight * (1 + (S - 1) * PER) + "px";
   }
+  /* frames at the 0.1 s cap, several in a row, mean the shader is drawn in software (blocklisted GPU, SwiftShader):
+     step down every 3 such frames instead of after 20, and at the lowest scale give the shader up for the 2D drawing.
+     One capped frame (tab switch, a stall) doesn't count; the first frame after the loop resumes is skipped. */
+  var capRun = 0,
+    floorRuns = 0;
+  function to2D() {
+    var c2 = canvas.cloneNode(false) as HTMLCanvasElement;
+    canvas.parentNode.replaceChild(c2, canvas);
+    canvas = c2;
+    gl = null;
+    ctx2 = canvas.getContext("2d");
+    resize();
+  }
   function perf(dt) {
+    if (gl && dt >= 0.1) {
+      if (++capRun >= 3) {
+        capRun = 0;
+        if (QUAL > 0.55) {
+          QUAL -= 0.2;
+          slow = 0;
+          resize();
+        } else if (++floorRuns >= 2) to2D();
+      }
+      return;
+    }
+    capRun = 0;
     if (dt > 0.034) {
       slow++;
       if (slow > 20 && QUAL > 0.55) {
@@ -559,7 +588,9 @@ export function startScene(scope: HTMLElement): () => void {
       drag += dragV;
     }
   });
-  on(canvas, "pointerdown", function (e) {
+  /* on the stage, for the canvas: the canvas element can be swapped for a 2D one (to2D) */
+  on(stage, "pointerdown", function (e) {
+    if (e.target !== canvas) return;
     dragging = true;
     lastX = e.clientX;
     canvas.classList.add("drag");
@@ -605,6 +636,7 @@ export function startScene(scope: HTMLElement): () => void {
     last = performance.now(),
     t0 = last,
     visible = true,
+    resumed = true /* the next frame's gap is a pause, not a slow frame */,
     running = false,
     rafId = 0,
     stopped = false;
@@ -616,7 +648,8 @@ export function startScene(scope: HTMLElement): () => void {
       c = sceneCoord(raw);
     var dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    perf(dt);
+    if (!resumed) perf(dt);
+    resumed = false;
     var a = 1 - Math.exp(-dt * 9);
     sc += (c - sc) * a;
     sraw += (raw - sraw) * a;
@@ -655,6 +688,7 @@ export function startScene(scope: HTMLElement): () => void {
     setPlate(Math.round(sc));
     footCoord.textContent = "Plate " + (sc + 1).toFixed(2);
     if (visible) schedule();
+    else resumed = true;
   }
   function schedule() {
     if (!running && !stopped) {
@@ -686,6 +720,8 @@ export function startScene(scope: HTMLElement): () => void {
   } else {
     io = new IntersectionObserver(function (es) {
       visible = es[0].isIntersecting;
+      /* CSS loops on the stage (the main button's light) pause with it */
+      stage.classList.toggle("lx-off", !visible);
       if (visible) schedule();
     });
     io.observe(stage);
@@ -695,11 +731,35 @@ export function startScene(scope: HTMLElement): () => void {
       schedule();
     });
     on(document, "visibilitychange", function () {
-      if (!document.hidden) schedule();
+      if (!document.hidden) {
+        resumed = true;
+        schedule();
+      }
     });
     on(window, "scroll", schedule, { passive: true });
     reveal(0);
     schedule();
+  }
+
+  /* figures below the plates: blur-fade in and roll their digits once, on entering view.
+     "in" is kept across a Pause/Play toggle so nothing replays. */
+  var bf: HTMLElement[] = [].slice.call(scope.querySelectorAll("[data-bf]"));
+  var io2: IntersectionObserver | null = null;
+  if (!reduce) {
+    io2 = new IntersectionObserver(
+      function (es) {
+        es.forEach(function (e) {
+          if (!e.isIntersecting) return;
+          e.target.classList.add("in");
+          io2.unobserve(e.target);
+        });
+      },
+      { rootMargin: "0px 0px -8% 0px" },
+    );
+    bf.forEach(function (el) {
+      el.classList.add("arm");
+      if (!el.classList.contains("in")) io2.observe(el);
+    });
   }
 
   return function stop() {
@@ -707,6 +767,20 @@ export function startScene(scope: HTMLElement): () => void {
     cancelAnimationFrame(rafId);
     clearTimeout(copyTimer);
     if (io) io.disconnect();
+    if (io2) io2.disconnect();
+    bf.forEach(function (el) {
+      el.classList.remove("arm");
+    });
+    stage.classList.remove("lx-off");
+    /* undo what reveal() wrote, so the still layout Pause motion switches to shows every plate */
+    fx.forEach(function (o) {
+      o.el.style.opacity = o.el.style.transform = o.el.style.clipPath = "";
+    });
+    frames.forEach(function (fr) {
+      fr.classList.remove("on");
+      fr.removeAttribute("aria-hidden");
+      (fr as any).inert = false;
+    });
     offs.forEach(function (off) {
       off();
     });

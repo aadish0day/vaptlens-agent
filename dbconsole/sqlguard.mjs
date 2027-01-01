@@ -17,6 +17,23 @@ function quoteEnd(s, i) {
   }
   return s.length;
 }
+// end (exclusive) of the block comment starting at i. Block comments nest in Postgres: a comment holding another
+// comment is still open after the inner one ends, and quotes inside a comment mean nothing. Ending at the first
+// star-slash let a nested comment hide a quote that then hid the rest of the statement from every check (DB1)
+function commentEnd(s, i) {
+  let depth = 0, j = i;
+  while (j < s.length) {
+    if (s[j] === "/" && s[j + 1] === "*") {
+      depth++;
+      j += 2;
+    } else if (s[j] === "*" && s[j + 1] === "/") {
+      depth--;
+      j += 2;
+      if (!depth) return j;
+    } else j++;
+  }
+  return s.length;
+}
 /* $tag$ at i (not a $n parameter, not the $ inside an identifier like a$b) */
 function dollarTag(s, i) {
   if (/[A-Za-z0-9_$]/.test(s[i - 1] || "")) return null;
@@ -42,8 +59,7 @@ export function statements(sql) {
     } else if (c === "-" && n === "-") {
       while (i < sql.length && sql[i] !== "\n") i++;
     } else if (c === "/" && n === "*") {
-      const e = sql.indexOf("*/", i + 2);
-      i = e < 0 ? sql.length : e + 2;
+      i = commentEnd(sql, i);
     } else if (c === "$") {
       const tag = dollarTag(sql, i);
       if (tag) {
@@ -81,8 +97,7 @@ function mask(s) {
       while (i < s.length && s[i] !== "\n") i++;
       out += " ";
     } else if (c === "/" && n === "*") {
-      const e = s.indexOf("*/", i + 2);
-      i = e < 0 ? s.length : e + 2;
+      i = commentEnd(s, i);
       out += " ";
     } else if (c === "$" && dollarTag(s, i)) {
       const tag = dollarTag(s, i);

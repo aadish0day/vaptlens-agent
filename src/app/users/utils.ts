@@ -54,8 +54,19 @@ export function rekey(scans, boot) {
   return scans;
 }
 
+/* drop entries that aren't objects (a null saved by an older server or an API client crashed every view, D6) */
+export function cleanScans(x) {
+  if (!x || x.v !== 2 || !Array.isArray(x.batches)) return x;
+  function obj(y) {
+    return y !== null && typeof y === "object" && !Array.isArray(y);
+  }
+  var data = Array.isArray(x.data) ? x.data.filter(obj) : [],
+    batches = x.batches.filter(obj);
+  if (data.length === (x.data || []).length && batches.length === x.batches.length) return x;
+  return Object.assign({}, x, { data: data, batches: batches, dropped: (x.data || []).length - data.length + x.batches.length - batches.length });
+}
 export function migrateScans(boot) {
-  var x = boot.scans;
+  var x = cleanScans(boot.scans);
   if (x && x.v === 2 && Array.isArray(x.batches)) return rekey(x, boot);
   var old = null;
   try {

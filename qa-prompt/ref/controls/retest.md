@@ -6,11 +6,11 @@ A row never seen in any DOM state = missing crawl state or dead UI. `{…}` = dy
 |---|---|---|---|---|---|---|
 | CsvBox.tsx:111 | V.Button | Download CSV | onClick | {onDownload} |  | variant=primary |
 | CsvBox.tsx:120 | V.Button | {…} | onClick | {onCopy} |  |  |
-| Retest.tsx:337 | V.Button | Check Due Retests | onClick | {function () { if (rtBusy[0] \|\| !canCheckRetests) return; rtBusy[1](true); APPROVALS.checkR} | restricted={!canCheckRetests} |  |
-| Retest.tsx:408 | V.Button | {…} | onClick | {function () { ctx.openUpload(); }} |  | variant=primary |
-| Retest.tsx:433 | V.SegmentedControl | Baseline | onChange | {function (val) { var m = bs.find(function (x) { return lab(x) === val; }); if (m) A[1](m.i} |  |  |
-| Retest.tsx:447 | V.SegmentedControl | Re-test | onChange | {function (val) { var m = bs.find(function (x) { return lab(x) === val; }); if (m) B[1](m.i} |  |  |
-| Retest.tsx:465 | V.Button | Swap A ↔ B | onClick | {function () { if (!ba \|\| !bb) return; A[1](bb.id); B[1](ba.id); }} |  |  |
-| Retest.tsx:524 | V.Button | {…} | onClick | {function () { cp[1](!cp[0]); }} |  | variant=ghost |
-| Retest.tsx:537 | V.Tabs |  | onChange | {tb[1]} |  |  |
-| Retest.tsx:590 | V.Modal | Audit CSV Export | onClose | {function () { cp[1](false); }} |  |  |
+| Retest.tsx:27 | V.SegmentedControl | {name} | onChange | {function (val) { var m = bs.find(function (x) { return lab(x) === val; }); if (m) set(m.id} |  |  |
+| Retest.tsx:40 | V.Select |  | onChange | {function (v) { set(v); }} |  |  |
+| Retest.tsx:417 | V.Button | Check due retests | onClick | {function () { if (rtBusy[0] \|\| !canCheckRetests) return; rtBusy[1](true); APPROVALS.checkR} | restricted={!canCheckRetests} |  |
+| Retest.tsx:488 | V.Button | {…} | onClick | {function () { ctx.openUpload(); }} |  | variant=primary |
+| Retest.tsx:525 | V.Button | Swap A ↔ B | onClick | {function () { if (!ba \|\| !bb) return; A[1](bb.id); B[1](ba.id); }} |  |  |
+| Retest.tsx:630 | V.Button | Preview, copy or download the differential results as CSV | onClick | {function () { cp[1](!cp[0]); }} |  | variant=ghost |
+| Retest.tsx:644 | V.Tabs |  | onChange | {tb[1]} |  |  |
+| Retest.tsx:697 | V.Modal | Audit CSV Export | onClose | {function () { cp[1](false); }} |  |  |

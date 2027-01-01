@@ -1,22 +1,25 @@
-import { myPrefsSeen, pausedDaysOf } from "@/app/appUtils";
+import { myPrefsSeen, slimRows, MAX_SAVE_BYTES, auditParts, govState, isRegressionOf, activeOf, engineEnvOf, govSigOf } from "@/app/appUtils";
 import { Assistant } from "@/app/assistant/Assistant";
 import { DEFAULT_RULES } from "@/app/automation/utils";
 import { ErrorBoundary } from "@/app/components/ErrorBoundary";
-import { FindingDrawer } from "@/app/components/FindingDrawer";
-import { Inbox } from "@/app/components/Inbox";
+import { FindingDrawerHost, findingStore } from "@/app/components/FindingDrawer";
+import { InboxHost, inboxStore, useUnreadNotices } from "@/app/components/Inbox";
 import { Palette } from "@/app/components/Palette";
 import { ShortcutsHelp, singleKeysOn } from "@/app/components/ShortcutsHelp";
 import { inboxItems } from "@/app/components/utils";
-import { DataDrawer } from "@/app/data/DataDrawer";
+import { DataDrawerHost, dataStore } from "@/app/data/DataDrawer";
 import {
   RO_REASON,
   VIEWS,
+  PAGES,
+  isRoute,
   fmtTime,
+  nOf,
   nowIso,
   store,
   uniq,
 } from "@/app/lib/common";
-import { libraryMatch } from "@/app/lib/export";
+import { addAliasesTo, duplicateOf, foldImportAsync, importPayloadAsync, rulePatchGov, ruleCampaigns, ticketOf, vexCounts, vexPatchGov } from "@/app/importFold";
 import { EMPTY_FILTERS, batchLabelMap } from "@/app/lib/filters";
 import { vlLabel } from "@/app/lib/integrations";
 import { ThemePicker } from "@/app/shell/ThemePicker";
@@ -31,11 +34,12 @@ import { sampleNs } from "@/app/assistant/utils";
 import { Upload } from "@/app/upload/Upload";
 import { MyPasswordModal } from "@/app/users/MyPasswordModal";
 import { UsersModal } from "@/app/users/UsersModal";
-import { migrateScans } from "@/app/users/utils";
+import { cleanScans, migrateScans } from "@/app/users/utils";
 import { Assets } from "@/app/views/assets/Assets";
 import { HostDrawer } from "@/app/views/assets/HostDrawer";
 import { AttackPaths } from "@/app/views/attack/AttackPaths";
 import { Dashboard } from "@/app/views/dashboard/Dashboard";
+import { BigDashboard, BigLoading, loadAllRows, useAllRows, useSummary } from "@/app/views/big/Big";
 import { NoData } from "@/app/views/dashboard/NoData";
 import { Governance } from "@/app/views/governance/Governance";
 import { Metrics } from "@/app/views/metrics/Metrics";
@@ -45,9 +49,14 @@ import { Remediation } from "@/app/views/remediation/Remediation";
 import { Report } from "@/app/views/report/Report";
 import { Retest } from "@/app/views/retest/Retest";
 import { Sla } from "@/app/views/sla/Sla";
+import { Account } from "@/app/views/account/Account";
+import { Admin } from "@/app/views/admin/Admin";
+import { AuditLog } from "@/app/views/audit/AuditLog";
+import { Help } from "@/app/views/help/Help";
+import { ErrorPage } from "@/app/views/errors/ErrorPage";
 import { AUTH, ROLE_HELP } from "@/lib/auth";
 import { DEFAULT_LAYOUT, DEFAULT_WIDGETS } from "@/lib/dash";
-import { SLA_DAYS, owaspOf } from "@/lib/data";
+import { SLA_DAYS } from "@/lib/data";
 import {
   AS_OF,
   SLA_DEFAULTS,
@@ -56,35 +65,176 @@ import {
   applyVex,
   assetOf,
   buildAttackGraph,
-  canonHost,
+  isStandInHost,
+  isLoopbackHost,
   fingerprint,
+  coverKey,
   localDay,
-  mergeVex,
   metricsOf,
   runEngine,
+  runEngineAsync,
   setAS_OF,
   sourcesOf,
   threatIndex,
 } from "@/lib/engine";
-import { AUDIT, AUDIT_CAP, IDB, INTEL, P, WS, api } from "@/lib/store";
+import { AUDIT, AUDIT_CAP, FINDINGS, IDB, INTEL, P, WS, api, bigRows } from "@/lib/store";
+import { nextTask } from "@/lib/tasks";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom";
 import * as V from "@/ui";
+
+/* a toast's auto-dismiss timer, kept outside App: a closure made inside App keeps that render's whole scope alive,
+   engine results included, until the timer runs (PERF1: one toast per imported date held 15 old results at once) */
+/* audit actions the server writes itself from the store diff (server.mjs DECISION_ACTIONS) */
+var SERVER_LOGGED = [
+  "ACCEPT-REQUEST", "ACCEPT-APPROVE", "ACCEPT-REJECT", "ACCEPT-RENEW", "FP-REQUEST", "FP-APPROVE", "FP-REJECT", "FP-VEX",
+  "FP-LIFTED", "REQUEST-WITHDRAWN", "REVOKE", "PATCH", "POLICY", "UNDO", "FALSE-POSITIVE", "TICKET", "SLA-PAUSE",
+  "SLA-RESUME", "CVSS", "ACCEPT", "APPROVE", "REJECT",
+];
+function expireToastLater(id, ms, setToasts, paused, lastUndo) {
+  function expire() {
+    if (paused.current) {
+      setTimeout(expire, 2000);
+      return;
+    }
+    if (lastUndo.current && lastUndo.current.id === id) lastUndo.current = null;
+    setToasts(function (x) {
+      return x.filter(function (y) {
+        return y.id !== id;
+      });
+    });
+  }
+  setTimeout(expire, ms);
+}
+
+/* SA13: the four header counts are one Tab stop ("Active", always shown); arrow keys, Home and End move between the
+   counts that are visible (SCANS hides below 1280) */
+function statArrows(e) {
+  var k = e.key;
+  if (k !== "ArrowRight" && k !== "ArrowLeft" && k !== "Home" && k !== "End") return;
+  var all = Array.prototype.slice.call(document.querySelectorAll(".status .st-btn")).filter(function (b) {
+    return b.offsetParent !== null;
+  });
+  var i = all.indexOf(e.currentTarget);
+  var j = k === "Home" ? 0 : k === "End" ? all.length - 1 : i + (k === "ArrowRight" ? 1 : -1);
+  if (all[j]) {
+    e.preventDefault();
+    all[j].focus();
+  }
+}
+
+/* SA4: the phone bar's "More" button and its sheet: every screen and the account */
+function PhoneMore(p) {
+  var open = useState(false);
+  function close() {
+    open[1](false);
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={"rail-item rail-more" + (p.tabs.indexOf(p.route) < 0 ? " is-on" : "")}
+        aria-haspopup="dialog"
+        aria-expanded={open[0]}
+        onClick={function () {
+          open[1](true);
+        }}
+      >
+        <V.Icon name="menu" size={16} />
+        <span className="rail-label">More</span>
+      </button>
+      {/* portalled: inside the fixed rail (its own stacking context) the scrim sat under the top strip */}
+      {open[0]
+        ? ReactDOM.createPortal(
+      <V.BottomSheet open={open[0]} title="All screens" onClose={close}>
+        <nav className="more-nav" aria-label="All screens">
+          {VIEWS.map(function (v) {
+            var on = v[0] === p.route;
+            return (
+              <a
+                key={v[0]}
+                href={"#" + v[0]}
+                className={"more-item" + (on ? " is-on" : "")}
+                aria-current={on ? "page" : undefined}
+                onClick={function (e) {
+                  e.preventDefault();
+                  close();
+                  p.go(v[0]);
+                }}
+              >
+                <V.Icon name={p.icons[v[0]]} size={16} />
+                {v[1]}
+              </a>
+            );
+          })}
+          <button
+            type="button"
+            className="more-item"
+            onClick={function () {
+              close();
+              p.onAccount();
+            }}
+          >
+            <V.Icon name="user" size={16} />
+            {"Account: " + p.who + " · theme · sign out"}
+          </button>
+        </nav>
+      </V.BottomSheet>,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}
+
+/* save status from the storage layer; its own state, so "Saving… / Saved" re-renders this chip, not the app and
+   every dashboard widget (twice per save before: about 140 ms at 4x CPU, F3/U06) */
+function SaveChip(p) {
+  var svs = useState({ state: "saved", answered: false });
+  useEffect(function () {
+    return P.on(function (e) {
+      if (e.type === "status")
+        svs[1](function (o) {
+          return o.state === e.state && o.answered === !!e.answered ? o : { state: e.state, answered: !!e.answered };
+        });
+    });
+  }, []);
+  var st = svs[0].state;
+  return (
+    <span
+      className={"st-local is-" + st}
+      role="status"
+      title={"Signed in as " + p.username + " (" + p.role + "). Data is kept on the VAPTLens server."}
+    >
+      <span className="led" />
+      {st === "offline"
+        ? /* the server replied with an error (LB19), or nothing / a proxy replied: it isn't there */
+          svs[0].answered
+          ? "SERVER ERROR · RETRYING"
+          : "SERVER UNREACHABLE · RETRYING"
+        : st === "busy"
+          ? "SERVER BUSY · RETRYING SOON"
+          : st === "saving"
+            ? "SAVING…"
+            : "SAVED"}
+    </span>
+  );
+}
 
 export function App(props) {
   var boot = props.boot,
     me = props.me;
   var initRoute = (location.hash || "").replace("#", "");
   if (initRoute === "matrix") initRoute = "priority";
-  var r = useState(
-    VIEWS.some(function (v) {
-      return v[0] === initRoute;
-    })
-      ? initRoute
-      : "dashboard",
-  );
+  var r = useState(isRoute(initRoute) ? initRoute : "dashboard");
   var route = r[0],
     setRoute = r[1];
+  /* scale design stage 5: { head, rows } when this workspace is shown from the server (store.ts); bigTick asks its
+     screens to load again (after a decision the server has worked in) */
+  var big = P.big;
+  var bt = useState(0),
+    bigTick = bt[0];
+  var bigSum = useSummary({ big: big, bigTick: bigTick });
   var saved0 = useMemo(function () {
     return migrateScans(boot);
   }, []);
@@ -283,12 +433,9 @@ export function App(props) {
   var hd = useState(null),
     hostDrawer = hd[0],
     setHostDrawer = hd[1];
-  var fo = useState(null),
-    findingOpen = fo[0],
-    setFindingOpen = fo[1],
+  var setFindingOpen = findingStore.set,
     kh = useState(false),
     qu = useState("Active"),
-    ib = useState(false),
     seen = useState(function () {
       var x = myPrefsSeen(boot, me);
       return typeof x === "string"
@@ -306,9 +453,7 @@ export function App(props) {
   var st = useState(false),
     settingsOpen = st[0],
     setSettingsOpen = st[1];
-  var dop = useState<any>(false),
-    dataOpen = dop[0],
-    setDataOpen = dop[1];
+  var setDataOpen = dataStore.set; /* the Data drawer's open state lives in its host (DataDrawerHost) */
   /* filters survive a reload (this browser, this user); they're a convenience, never shared */
   var fl = useState(function () {
       var x = myPrefs.filters;
@@ -350,6 +495,12 @@ export function App(props) {
     },
     [readOnly],
   );
+  /* the open finding is a module store (FindingDrawerHost): clear it when App goes (sign-out, workspace reload) */
+  useEffect(function () {
+    return function () {
+      findingStore.set(null);
+    };
+  }, []);
   useEffect(function () {
     IDB.get("intel").then(function (x) {
       if (x) setIntel(x);
@@ -516,17 +667,27 @@ export function App(props) {
       function () {},
     );
   }, []);
-  /* save status, conflicts and refusals from the storage layer */
-  var svs = useState("saved"),
-    saveState = svs[0];
+  /* conflicts and refusals from the storage layer (the save status is SaveChip's own, so a save doesn't
+     re-render the app) */
   var cf = useState([]),
     conflicts = cf[0],
     rf = useState([]),
     refusals = rf[0];
+  /* pick up other people's saves while this tab is open (D1) */
+  useEffect(function () {
+    function tick() {
+      if (document.visibilityState === "visible") P.poll();
+    }
+    var t = setInterval(tick, 15000);
+    addEventListener("focus", tick);
+    return function () {
+      clearInterval(t);
+      removeEventListener("focus", tick);
+    };
+  }, []);
   useEffect(function () {
     return P.on(function (e) {
-      if (e.type === "status") svs[1](e.state);
-      else if (e.type === "conflict")
+      if (e.type === "conflict")
         cf[1](function (x) {
           return x.indexOf(e.store) >= 0 ? x : x.concat([e.store]);
         });
@@ -534,6 +695,48 @@ export function App(props) {
         rf[1](function (x) {
           return x.concat([{ store: e.store, message: e.message }]);
         });
+      else if (e.type === "merged") {
+        /* someone else saved: show their change merged with ours (D1) */
+        var v = e.data;
+        if (e.store === "remediation") setGov(v || {});
+        else if (e.store === "assets") setAssets(v || {});
+        else if (e.store === "library") setLibrary(v || []);
+        else if (e.store === "campaigns") setCampaigns(v || []);
+        else if (e.store === "rules") setRules(v || DEFAULT_RULES);
+        else if (e.store === "goals") setGoals(v || []);
+        else if (e.store === "vex") setVexList(v || []);
+        else if (e.store === "aliases") setAliases(v || {});
+        else if (e.store === "engagement") setEngagement(v || null);
+        else if (e.store === "report") setReport(v || {});
+        else if (e.store === "policy")
+          setPolicy(function (cur) {
+            return Object.assign({}, cur, v || {});
+          });
+        else if (e.store === "scans") {
+          v = cleanScans(v);
+          var ok = v && v.v === 2 && Array.isArray(v.batches);
+          setRaw(ok ? v.data || [] : []);
+          setBatches(ok ? v.batches : []);
+          setDataDirty(!!ok);
+          if (ok)
+            batchIds.current.seq = Math.max(
+              batchIds.current.seq,
+              v.seq || 0,
+              v.batches.reduce(function (m, x) {
+                return Math.max(m, x.id);
+              }, 0),
+            );
+        }
+        if (e.conflicts)
+          toast({
+            title: "Saved alongside " + (e.by || "another user") + "'s changes",
+            message:
+              e.conflicts +
+              (e.conflicts === 1 ? " value was" : " values were") +
+              " changed by both of you; yours were kept. Everything else from both of you is saved.",
+            tone: "info",
+          });
+      }
     });
   }, []);
   var auditTotal = useRef(boot.auditTotal || (boot.audit || []).length),
@@ -652,9 +855,26 @@ export function App(props) {
     if (boot.rekeyed)
       log(
         "MIGRATE",
-        boot.rekeyed +
-          " findings re-keyed to v2 fingerprints; governance carried over",
+        nOf(boot.rekeyed, "finding") + " re-keyed to v2 fingerprints; governance carried over",
       );
+    var rn = null;
+    try {
+      rn = sessionStorage.getItem("vaptlens.restoreNote");
+      sessionStorage.removeItem("vaptlens.restoreNote");
+    } catch (e) {}
+    if (rn) toast({ title: "Backup restored", message: rn, tone: "info" });
+    var inote = null;
+    try {
+      inote = JSON.parse(sessionStorage.getItem("vaptlens.importNote") || "null");
+      sessionStorage.removeItem("vaptlens.importNote");
+    } catch (e) {}
+    if (inote) toast(inote);
+    if (saved0 && saved0.dropped)
+      toast({
+        title: saved0.dropped + " broken scan " + (saved0.dropped === 1 ? "entry was" : "entries were") + " skipped",
+        message: "They were empty, so nothing was lost. The next save removes them.",
+        tone: "info",
+      });
   }, []);
   var vw = useState(function () {
       return myPrefs.views || [];
@@ -667,16 +887,19 @@ export function App(props) {
     sortP = useState(function () {
       return myPrefs.sort || null;
     });
-  useEffect(
-    function () {
-      var mine0 = {
-        filters: filters,
-        views: views,
-        layout: dash,
-        inboxSeenAt: seen[0],
-        cols: cols[0],
-        sort: sortP[0],
-      };
+  var prefsNow = useRef(null);
+  prefsNow.current = {
+    filters: filters,
+    views: views,
+    layout: dash,
+    inboxSeenAt: seen[0],
+    cols: cols[0],
+    sort: sortP[0],
+  };
+  useEffect(savePrefs, [filters, views, dash, seen[0], cols[0], sortP[0]]);
+  function savePrefs() {
+      /* the whole entry is replaced, so a "colW" left by the removed column resize (B5, 31 Dec) goes with the next save */
+      var mine0 = Object.assign({}, prefsNow.current);
       /* merge into what's stored now (another tab may have saved another user's prefs);
          update() does the read inside the save chain so two tabs can't both merge from a stale copy */
       P.update("prefs", function (cur) {
@@ -692,39 +915,14 @@ export function App(props) {
           } catch (e) {}
         }
       });
-    },
-    [filters, views, dash, seen[0], cols[0], sortP[0]],
-  );
+  }
   useEffect(
     function () {
       if (!dataDirty) {
         P.save("scans", null);
         return;
       }
-      var slim = raw.map(function (f) {
-        return {
-          id: f.id,
-          key: f.key,
-          batch: f.batch,
-          name: f.name,
-          host: f.host,
-          port: f.port,
-          sev: f.sev,
-          cvss: f.cvss,
-          vector: f.vector,
-          cves: f.cves,
-          cwe: f.cwe,
-          pluginId: f.pluginId,
-          tool: f.tool,
-          owasp: f.owasp,
-          url: f.url,
-          desc: f.desc,
-          sol: f.sol,
-          eol: f.eol,
-          zeroday: f.zeroday,
-          lib: f.lib,
-        };
-      });
+      var slim = slimRows(raw);
       P.save("scans", {
         v: 2,
         keyV: 2,
@@ -752,11 +950,7 @@ export function App(props) {
   function applyHash(initial, st) {
     var x = location.hash.replace("#", "");
     if (x === "matrix") x = "priority";
-    if (
-      VIEWS.some(function (v) {
-        return v[0] === x;
-      })
-    ) {
+    if (isRoute(x)) {
       setRoute(x);
       setHostDrawer(null);
       setFindingOpen(null);
@@ -802,21 +996,11 @@ export function App(props) {
       return;
     }
     if (x) {
-      try {
-        history.replaceState(null, "", "#" + routeRef.current);
-      } catch (e) {}
-      /* say so instead of silently swapping the address (BUG-P01-04) */
-      toast({
-        tone: "info",
-        keep: true,
-        title: "No such page",
-        message:
-          "That link doesn't match a page in VAPTLens, so you're on " +
-          (VIEWS.find(function (v) {
-            return v[0] === routeRef.current;
-          }) || [0, routeRef.current])[1] +
-          " instead.",
-      });
+      /* U08: a page that says so, with the address left as typed (was a toast over the previous page, BUG-P01-04) */
+      setRoute("notfound");
+      setHostDrawer(null);
+      setFindingOpen(null);
+      closeModals();
     }
   }
   function pushNav(hash, extra?) {
@@ -902,10 +1086,22 @@ export function App(props) {
     function () {
       if (!settingsOpen) return;
       function k(e) {
+        var b0: any = document.querySelector(".rail-role");
         if (e.key === "Escape") {
           setSettingsOpen(false);
-          var b0: any = document.querySelector(".rail-role");
           if (b0) b0.focus();
+        }
+        /* Tab past either end of the popover closes it and goes back to its trigger (it isn't modal) */
+        if (e.key === "Tab") {
+          var all = Array.prototype.slice.call(
+            document.querySelectorAll(".settings-pop button:not([disabled]), .settings-pop [href], .settings-pop input, .settings-pop select"),
+          );
+          var edge = e.shiftKey ? all[0] : all[all.length - 1];
+          if (edge && document.activeElement === edge) {
+            e.preventDefault();
+            setSettingsOpen(false);
+            if (b0) b0.focus();
+          }
         }
       }
       function down(e) {
@@ -915,11 +1111,26 @@ export function App(props) {
         )
           setSettingsOpen(false);
       }
+      /* the popover is portalled to <body>, so Tab from the trigger never reaches it: focus moves in on open, and it
+         closes when focus leaves it (U03) */
+      function out(e) {
+        var to = e.target;
+        if (to && to.closest && !to.closest(".settings-pop") && !to.closest(".rail-role")) setSettingsOpen(false);
+      }
+      var t0 = setTimeout(function () {
+        var f: any = document.querySelector(
+          ".settings-pop button:not([disabled]), .settings-pop [href], .settings-pop input, .settings-pop select",
+        );
+        if (f) f.focus();
+      }, 0);
       document.addEventListener("keydown", k);
       document.addEventListener("mousedown", down, true);
+      document.addEventListener("focusin", out);
       return function () {
+        clearTimeout(t0);
         document.removeEventListener("keydown", k);
         document.removeEventListener("mousedown", down, true);
+        document.removeEventListener("focusin", out);
       };
     },
     [settingsOpen],
@@ -944,10 +1155,10 @@ export function App(props) {
   var firstRoute = useRef(true);
   useEffect(
     function () {
-      var v = VIEWS.find(function (x) {
+      var v = VIEWS.concat(PAGES).find(function (x) {
         return x[0] === route;
       });
-      document.title = (v ? v[1] + " · " : "") + "VAPTLens Agent";
+      document.title = (v ? v[1] + " · " : route === "notfound" ? "No such page · " : "") + "VAPTLens Agent";
       if (firstRoute.current) {
         firstRoute.current = false;
         return;
@@ -962,6 +1173,15 @@ export function App(props) {
     },
     [route],
   );
+  /* one sign-out for the account menu and the Account page */
+  function signOutNow() {
+    log("LOGOUT", me.username + " signed out");
+    setTimeout(function () {
+      signOut("Signed out.").then(function (ok) {
+        if (!ok) toast(signOutFailed);
+      });
+    }, 150);
+  }
   function go(id) {
     setRoute(id);
     setHostDrawer(null);
@@ -992,7 +1212,7 @@ export function App(props) {
     qu[1](typeof q === "string" ? q : "Active");
     if (routeRef.current !== "dashboard") go("dashboard");
     else {
-      if (findingOpen) {
+      if (findingStore.get()) {
         setFindingOpen(null);
         popOverlay("f-");
       }
@@ -1014,14 +1234,18 @@ export function App(props) {
       }
     }, 150);
   }
-  function openFinding(key) {
+  /* row: the table's own occurrence (SA10: a table filtered to an older scan opens that copy, not the latest) */
+  function openFinding(key, row?, list?) {
     if (!key) {
       setFindingOpen(null);
       popOverlay("f-");
       return;
     }
+    /* list: the rows of the table it was opened from, in its order (the drawer's previous / next) */
     setFindingOpen({
       key: key,
+      row: row,
+      list: list && list.length > 1 ? list : undefined,
     });
     pushNav("f-" + vlLabel(key), {
       host: hostRef.current,
@@ -1030,25 +1254,11 @@ export function App(props) {
 
   /* a finding marked remediated regresses when a scan imported AFTER the mark (or dated after it) still finds it */
   function isRegression(g0, fi) {
-    if (!g0 || !g0.fixedAt || !fi) return false;
-    var d = localDay(g0.fixedAt);
-    if (fi.lastSeen > d) return true;
-    if (fi.lastSeen === d) {
-      var bb = batchesRaw.find(function (x) {
-        return x.id === fi.lastBatch;
-      });
-      return !!(bb && bb.importedAt && bb.importedAt > g0.fixedAt);
-    }
-    return false;
+    return isRegressionOf(g0, fi, batchesRaw);
   }
   /* governance state helpers (accepted risk expires; an acceptance without an end date counts as expired) */
   function stateOf(key) {
-    var x = gov[key] || {};
-    if (x.state === "fp") return "fp";
-    if (x.state === "requested") return null;
-    if (x.state === "accepted")
-      return !x.until || x.until < AS_OF ? "expired" : "accepted";
-    return null;
+    return govState(gov, key);
   }
   /* measure to today's local date. Set during render (not in an effect) so the engine never runs with a stale
      "today"; a timer re-renders after midnight so an open tab rolls over. Future-dated scans never move it. */
@@ -1068,50 +1278,82 @@ export function App(props) {
   if (AS_OF !== today0) setAS_OF(today0);
   for (var sk in sla) SLA_DAYS[sk] = sla[sk];
   /* only the governance fields that change scoring re-run the engine (notes, tags and owners don't) */
-  var govSig = Object.keys(gov)
-    .map(function (k) {
-      var x = gov[k];
-      return x.state || x.validation || x.cvssVector || x.pauses
-        ? k +
-            ":" +
-            (x.state || "") +
-            ":" +
-            (x.until || "") +
-            ":" +
-            (x.validation || "") +
-            ":" +
-            (x.cvssVector || "") +
-            ":" +
-            JSON.stringify(x.pauses || "")
-        : "";
-    })
-    .filter(Boolean)
-    .sort()
-    .join("|");
+  var govSig = govSigOf(gov);
+  /* PERF4: an import works out the engine it will show (primeEngine) while it saves; used only when every input is the
+     one it was worked out from, else the engine runs here as always */
+  var primed = useRef<any>(null);
   var eng = useMemo(
     function () {
-      return runEngine(raw, batchesRaw, {
-        intel: intel,
-        assets: assets,
-        sla: sla,
-        slaFor: slaFor,
-        exempt: function (f) {
-          var s2 = stateOf(f.key);
-          return s2 === "fp" || s2 === "accepted";
-        },
-        validation: function (f) {
-          return (gov[f.key] || {}).validation || null;
-        },
-        vectorOf: function (f) {
-          return (gov[f.key] || {}).cvssVector || null;
-        },
-        pausedDays: function (f) {
-          return pausedDaysOf(gov[f.key], f.slaStart || f.firstSeen);
-        },
-      });
+      var pr = primed.current;
+      if (
+        pr &&
+        pr.raw === raw &&
+        pr.batches === batchesRaw &&
+        pr.intel === intel &&
+        pr.assets === assets &&
+        pr.sla === sla &&
+        pr.slaTier === slaTier &&
+        pr.govSig === govSig &&
+        pr.today === today0 &&
+        pr.asOf === AS_OF &&
+        pr.slaDays === JSON.stringify(SLA_DAYS) &&
+        /* P.evKeys is changed in place (evidence added, moved with a finding): its keys, not the object */
+        pr.evSig === evSigOf()
+      )
+        return pr.eng;
+      return runEngine(raw, batchesRaw, engineEnvOf(gov, { intel: intel, assets: assets, sla: sla, slaFor: slaFor, evKeys: P.evKeys }));
     },
     [raw, batchesRaw, intel, assets, sla, slaTier, govSig, today0],
   );
+  useEffect(
+    function () {
+      primed.current = null;
+    },
+    [eng],
+  );
+  function evSigOf() {
+    return Object.keys(P.evKeys || {})
+      .sort()
+      .join("\n");
+  }
+  /* the engine the page will show once an import is saved (its rows, scans, decisions and assets; the rest as now), in
+     slices so the page stays free; null when something it read changed meanwhile */
+  function primeEngine(st0, S) {
+    if (S.raw === st0.raw && S.batches === st0.batches) return Promise.resolve(null);
+    var g = S.gov !== st0.gov ? S.gov : gov,
+      a = S.assets !== st0.assets ? S.assets : assets,
+      asOf = AS_OF,
+      slaDays = JSON.stringify(SLA_DAYS),
+      evSig = evSigOf(),
+      at = { intel: intel, sla: sla, slaTier: slaTier, today: today0 };
+    return runEngineAsync(S.raw, S.batches, engineEnvOf(g, { intel: intel, assets: a, sla: sla, slaFor: slaFor, evKeys: P.evKeys }))
+      .then(function (e) {
+        if (AS_OF !== asOf || JSON.stringify(SLA_DAYS) !== slaDays || evSigOf() !== evSig) return null;
+        /* the open list and the attack graph the render builds from it next, in a task of their own */
+        return new Promise(function (ok) {
+          nextTask(ok);
+        }).then(function () {
+          var act = activeOf(e.data, e.latest, g, e.findings, S.batches);
+          return Object.assign(at, {
+            eng: e,
+            raw: S.raw,
+            batches: S.batches,
+            assets: a,
+            gov: g,
+            govSig: govSigOf(g),
+            asOf: asOf,
+            evSig: evSig,
+            slaDays: slaDays,
+            active: act,
+            attack: buildAttackGraph(act, a),
+          });
+        });
+      })
+      .catch(function () {
+        /* anything went wrong: the render works it out as always */
+        return null;
+      });
+  }
   /* risk scoring reads intel.epss / intel.kev; fill them from the server's live lookups (FIRST EPSS, synced CISA KEV)
      for every CVE in the findings, so the score agrees with the Threat intelligence panel. In memory only. */
   var intelAsked = useRef<any>({}),
@@ -1129,6 +1371,7 @@ export function App(props) {
         si[1]({
           kev: (f.kev && f.kev.count) || 0,
           kevAt: f.kev && f.kev.updated_at,
+          kevVer: f.kev && f.kev.version,
           epssAt: f.epss && f.epss.updated_at,
         });
       })
@@ -1146,10 +1389,67 @@ export function App(props) {
           }
         });
       });
-      for (var i = 0; i < want.length; i += 200) {
-        var part = want.slice(i, i + 200);
-        INTEL.lookup(part)
+      /* two requests in flight, each lane at most one per 2.1 s: the server allows 60 lookups a minute per user, and
+         a big import (16,000 CVEs) sent 80 at once, so 58 were refused and their CVEs had no intel
+         ponytail: 16,000 CVEs take a few minutes; a reload restarts the queue (answers are cached on the server) */
+      var lanes: Promise<any>[] = [Promise.resolve(), Promise.resolve()];
+      /* PERF3: answers are applied together, when every request is back or at most every 8 s: each update re-runs the
+         engine, and a big workspace got one run per 200 CVEs while it opened */
+      var buf = {},
+        flushT: any = null;
+      function flush() {
+        clearTimeout(flushT);
+        flushT = null;
+        var res = buf;
+        buf = {};
+        if (Object.keys(res).length) applyIntel(res);
+      }
+      for (var i = 0, n = 0; i < want.length; i += 200, n++) {
+        lanes[n % 2] = lanes[n % 2].then(
+          (function (part, gap) {
+            return function () {
+              return new Promise(function (ok) {
+                setTimeout(ok, gap);
+              }).then(function () {
+                return askIntel(part);
+              });
+            };
+          })(want.slice(i, i + 200), n < 2 ? 0 : 2100),
+        );
+      }
+      if (want.length) Promise.all(lanes).then(flush);
+      function askIntel(part) {
+        return INTEL.lookup(part)
           .then(function (res) {
+            Object.assign(buf, res);
+            if (!flushT) flushT = setTimeout(flush, 8000);
+          })
+          .catch(
+            (function (cves) {
+              /* a failed lookup is asked again in a minute, and the user is told once (BUG-P06-20) */
+              return function () {
+                cves.forEach(function (c) {
+                  delete intelAsked.current[c];
+                });
+                if (!intelWarned.current) {
+                  intelWarned.current = true;
+                  toast({
+                    tone: "info",
+                    title: "Threat intel lookup failed",
+                    message: "Risk scores use the data already here until it works. Trying again in a minute.",
+                  });
+                }
+                if (intelRetry < 5)
+                  setTimeout(function () {
+                    setIntelRetry(function (n) {
+                      return n + 1;
+                    });
+                  }, 60000);
+              };
+            })(part),
+          );
+      }
+      function applyIntel(res) {
             setIntel(function (cur: any) {
               var epss = Object.assign({}, cur.epss),
                 kev = Object.assign({}, cur.kev),
@@ -1179,32 +1479,11 @@ export function App(props) {
               });
               return hit ? Object.assign({}, cur, { epss: epss, kev: kev, nvd: nvd, edb: edb }) : cur;
             });
-          })
-          .catch(
-            (function (cves) {
-              /* a failed lookup is asked again in a minute, and the user is told once (BUG-P06-20) */
-              return function () {
-                cves.forEach(function (c) {
-                  delete intelAsked.current[c];
-                });
-                if (!intelWarned.current) {
-                  intelWarned.current = true;
-                  toast({
-                    tone: "info",
-                    title: "Threat intel lookup failed",
-                    message: "Risk scores use the data already here until it works. Trying again in a minute.",
-                  });
-                }
-                if (intelRetry < 5)
-                  setTimeout(function () {
-                    setIntelRetry(function (n) {
-                      return n + 1;
-                    });
-                  }, 60000);
-              };
-            })(part),
-          );
       }
+      return function () {
+        /* the workspace changed or the page closed: what came back so far still counts */
+        flush();
+      };
     },
     [raw, intelRetry],
   );
@@ -1249,20 +1528,10 @@ export function App(props) {
   }
   var active = useMemo(
     function () {
-      return data.filter(function (f) {
-        if (f.batch !== latest) return false;
-        var g0 = gov[f.key];
-        f.regressed = !!(
-          g0 &&
-          g0.fixed &&
-          isRegression(g0, eng.findings[f.key])
-        );
-        if (f.lifecycle === "Fixed") return false;
-        var s2 = stateOf(f.key);
-        if (s2 === "fp" || s2 === "accepted") return false;
-        if (g0 && g0.fixed && !f.regressed) return false;
-        return true;
-      });
+      /* PERF4: worked out by primeEngine from this same engine and governance */
+      var pr = primed.current;
+      if (pr && pr.eng === eng && pr.gov === gov && pr.active) return pr.active;
+      return activeOf(data, latest, gov, eng.findings, batchesRaw);
     },
     [data, latest, activeSig, eng],
   );
@@ -1313,241 +1582,506 @@ export function App(props) {
     setHostDrawer(ip);
     pushNav("host-" + vlLabel("host:" + ip));
   }
-  /* combine per-scanner scope of an existing scan (legacy scans: every listed tool covered every host) with a new upload's */
-  function mergeScopeBy(x, batch) {
-    var out = {};
-    if (x.scopeBy)
-      Object.keys(x.scopeBy).forEach(function (k) {
-        out[k] = x.scopeBy[k].slice();
-      });
-    else
-      sourcesOf(x.tools).forEach(function (src) {
-        out[src] = (x.scope || []).slice();
-      });
-    var add = batch.scopeBy || {};
-    if (!batch.scopeBy)
-      sourcesOf(batch.tool).forEach(function (src) {
-        add[src] = batch.scope || [];
-      });
-    Object.keys(add).forEach(function (k) {
-      out[k] = uniq((out[k] || []).concat(add[k]));
-    });
-    return out;
+  /* an upload: every scan date folded oldest first over a copy of the state (importFold), sent as one request with its
+     audit entries, shown in one update. Refused, too big, or not saved = nothing changed, the user is told and the
+     files stay in the dialog (PERF1: one import per date per render ran the whole engine each time and crashed) */
+  var impB = useState<any>(false),
+    importing = impB[0];
+  /* R1: the scan a file was already imported in, or null (importFold.duplicateOf) */
+  var dupCache = useMemo(
+    function () {
+      return {};
+    },
+    [batchesRaw, raw],
+  );
+  function dupOf(f) {
+    var b = duplicateOf(f, batchesRaw, P.big ? null : raw, dupCache);
+    return b ? (batchLabelMap(batchesRaw)[b.id] || b.label || "scan " + b.id) + " (" + b.date + ")" : null;
   }
-  /* VEX: store the statements, then set/lift VEX suppressions on the given new rows + current findings */
+  /* MSF1: a CSV export of a scan already imported from a fuller file of the same scanner and date (the .nessus): the
+     engine keeps that file's values; the upload dialog says so before import */
+  function sameScanOf(f) {
+    if (!/\.csv$/i.test(f.name || "") || !f.scanDate) return null;
+    var b = batchesRaw.find(function (x) {
+      return (
+        x.date === f.scanDate &&
+        String(x.tools || "").split(" + ").indexOf(f.tool) >= 0 &&
+        (x.files || [x.file]).some(function (n) {
+          return !/\.csv$/i.test(String(n || "").replace(/ \(.*$/, "")) && /\.\w+( \(|$)/.test(String(n || ""));
+        })
+      );
+    });
+    return b ? (batchLabelMap(batchesRaw)[b.id] || b.label || "scan " + b.id) + " (" + b.date + ")" : null;
+  }
+  /* Nessus (server/nessus.mjs; nothing unless the server has it set up for this workspace): new finished scans are
+     fetched and opened in the upload dialog, which imports them unasked. Offered once per page load, so one left for a
+     person to decide doesn't come back every few minutes */
+  var nessus = useRef<any>({ offered: {}, busy: false, error: "" }),
+    uploadBusy = useRef(false);
+  uploadBusy.current = !!uploadOpen || !!importing;
+  useEffect(
+    function () {
+      if (readOnly) return;
+      var N = nessus.current;
+      function failed(msg) {
+        if (msg !== N.error) toast({ title: "Nessus scans not fetched", message: msg, tone: "danger", keep: true });
+        N.error = msg;
+      }
+      function look() {
+        if (N.busy || uploadBusy.current) return;
+        N.busy = true;
+        var base = "/api/ws/" + encodeURIComponent(WS.current()) + "/nessus";
+        api(base)
+          .then(function (r: any) {
+            if (r.error) return failed(r.error);
+            var fresh = (r.scans || []).filter(function (s: any) {
+              return !N.offered[s.file];
+            });
+            if (!fresh.length) return;
+            /* one at a time: an export is work for the scanner; one that fails doesn't hold back the others */
+            var files: any = [],
+              got: string[] = [];
+            return fresh
+              .reduce(function (chain: Promise<any>, s: any) {
+                return chain.then(function () {
+                  return api(base + "/" + s.id, { timeout: 600000 }).then(
+                    function (x: any) {
+                      files.push(new File([x.text], s.file));
+                      got.push(s.file);
+                    },
+                    function (e: any) {
+                      failed(s.name + ": " + e.message);
+                    },
+                  );
+                });
+              }, Promise.resolve())
+              .then(function () {
+                /* someone opened the dialog meanwhile: next time */
+                if (!files.length || uploadBusy.current) return;
+                got.forEach(function (f) {
+                  N.offered[f] = true;
+                });
+                files.nessus = true;
+                setUploadOpen(files);
+              });
+          })
+          .catch(function (e: any) {
+            failed(e.message);
+          })
+          .then(function () {
+            N.busy = false;
+          });
+      }
+      look();
+      var t = setInterval(look, 5 * 60 * 1000);
+      return function () {
+        clearInterval(t);
+      };
+    },
+    [readOnly],
+  );
+  function runImport(steps, dups?) {
+    /* R1: files left out because they were imported before: said, never silent */
+    if (dups && dups.length)
+      toast({
+        title: dups.length + (dups.length > 1 ? " files were" : " file was") + " already imported, so not added again",
+        message: dups
+          .map(function (d) {
+            return d.name + " → " + d.of;
+          })
+          .join("; ")
+          .slice(0, 800),
+        tone: "info",
+        keep: true,
+      });
+    if (!steps || !steps.length) return;
+    /* scale design: a workspace shown from the server has no rows here to fold an import into (stage 4 moves imports
+       to the server); refused before anything is changed */
+    if (P.big) {
+      bigImport(steps);
+      return;
+    }
+    if (readOnly) {
+      toast({
+        title: "Security Auditors can't import",
+        tone: "danger",
+      });
+      return;
+    }
+    if (importing || !steps || !steps.length) return;
+    /* an import that takes the workspace past the size shown from the server goes up the server-mode way (in pieces,
+       folded on the server), then the page reloads in server mode. Folded here it would hold every row twice and its one
+       save would pass the 64 MB limit (36-lab run: refused after 279 s, the tab crashed two labs later) */
+    var nIn = steps.reduce(function (n, st) {
+      return n + (st.rows || []).length;
+    }, 0);
+    if (raw.length + nIn > bigRows()) {
+      impB[1]("Saving to the server…");
+      P.idle().then(function () {
+        impB[1](false);
+        bigImport(steps, true);
+      });
+      return;
+    }
+    var st0 = {
+      raw: raw,
+      batches: batchesRaw,
+      seq: batchIds.current.seq,
+      aliases: aliases,
+      vexList: vexList,
+      gov: gov,
+      campaigns: campaigns,
+      assets: assets,
+      engagement: engagement,
+      ticketSeq: ticketSeq.current,
+    };
+    /* each store as its save effect sends it, to tell our own queued saves from someone else's change */
+    var v0 = P.versions(),
+      dirty0 = dataDirty,
+      expect = {
+        scans: function () {
+          return dirty0 ? { v: 2, keyV: 2, seq: st0.seq, batches: st0.batches, data: slimRows(st0.raw) } : null;
+        },
+        remediation: function () {
+          return st0.gov;
+        },
+        vex: function () {
+          return st0.vexList;
+        },
+        aliases: function () {
+          return st0.aliases;
+        },
+        assets: function () {
+          return st0.assets;
+        },
+        campaigns: function () {
+          return st0.campaigns;
+        },
+        engagement: function () {
+          return st0.engagement;
+        },
+      };
+    impB[1](steps.length > 1 ? "Importing scan dates…" : true);
+    /* saves already queued go first; then hold others' changes until this one is saved (store.ts hold) */
+    var base = null;
+    P.idle().then(function () {
+      base = P.hold();
+      var moved = P.movedSince(v0, expect);
+      if (moved) throw { moved: moved };
+      return foldImportAsync(
+      st0,
+      steps,
+      {
+        isAdmin: isAdmin,
+        username: me.username,
+        library: library,
+        rules: rules,
+        engine: { intel: intel, sla: sla, slaFor: slaFor, evKeys: P.evKeys },
+        now: nowIso,
+      },
+      function (done, of) {
+        impB[1]("Importing scan date " + done + " of " + of + "…");
+      },
+    );
+    }).then(
+      function (res) {
+        return saveImport(steps, st0, res, base);
+      },
+      function (e) {
+        impB[1](false);
+        if (e && e.moved) {
+          toast({
+            title: "Not imported",
+            message: "Someone else changed this workspace (" + e.moved + ") while the import was being prepared. Nothing from this upload was saved; the files are still in the dialog. Import again to add them to the current data.",
+            tone: "danger",
+            keep: true,
+          });
+          return;
+        }
+        toast({ title: "Not imported", message: "Something went wrong reading the scans (" + (e && e.message) + "). Nothing was changed.", tone: "danger", keep: true });
+      },
+    ).then(function () {
+      if (base) P.release();
+    });
+  }
+  /* scale design stage 4: a workspace shown from the server has no rows here to fold into: each new scan's rows go to
+     the server in pieces and are saved there all or nothing (P.bigImport). What isn't done there yet is said, never
+     dropped silently */
+  function bigImport(steps, crossing?) {
+    if (readOnly) {
+      toast({ title: "Security Auditors can't import", tone: "danger" });
+      return;
+    }
+    if (importing) return;
+    /* merging into the latest scan, a project renamed in the dialog (prev* markers), a Windows folder written with \
+       and /, host aliases and VEX are all done by the server in the commit, older stored findings included
+       (server/fold.mjs) */
+    var nRows = steps.reduce(function (n, st) {
+        return n + (st.rows || []).length;
+      }, 0),
+      nVex = steps.reduce(function (n, st) {
+        return n + (st.vex || []).length;
+      }, 0);
+    var audit = [];
+    steps.forEach(function (st) {
+      auditParts(nRows === 0 ? "Imported a clean scan" : nOf(st.rows.length, "finding") + " from " + st.batch.file + (st.mode === "merge" ? " (asked to merge into the latest scan)" : " as " + st.batch.label + " (" + st.batch.date + ")"), null).forEach(function (x) {
+        audit.push({ action: "IMPORT", detail: x.detail });
+      });
+    });
+    impB[1](steps.length > 1 ? "Saving " + nOf(steps.length, "scan") + " to the server…" : "Saving to the server…");
+    P.bigImport(steps, audit).then(function (res) {
+      impB[1](false);
+      if (!res.ok) {
+        toast({ title: "Not imported", message: (res.message || "The server didn't take it.") + " Nothing was changed; the files are still in the dialog.", tone: "danger", keep: true });
+        return;
+      }
+      setBatches(res.head.batches);
+      batchIds.current.seq = Math.max(batchIds.current.seq, res.head.seq || 0);
+      if (res.entries && res.entries.length) {
+        auditTotal.current += res.entries.length;
+        setAudit(function (a) {
+          return res.entries.slice().reverse().concat(a).slice(0, AUDIT_CAP);
+        });
+      }
+      bt[1](function (n) {
+        return n + 1;
+      });
+      var mv = res.moved,
+        vx = res.vex;
+      var note = {
+        title: res.findings.toLocaleString() + " findings imported",
+        message:
+          "Saved on the server; its numbers update when the server has worked them in." +
+          (res.notMerged.length ? " Not merged (dated differently from the latest scan, so imported as a new scan): " + res.notMerged.join(", ") + "." : "") +
+          (mv && mv.findings
+            ? " " + nOf(mv.findings, "stored finding") + " moved to new host names or projects, with " + nOf(mv.decisions, "decision") +
+              (mv.met ? " (" + mv.met + " met a decision already there: that one was kept)" : "") +
+              ". A safety copy of the workspace before the move is in Data → Safety copies."
+            : "") +
+          (vx ? " VEX: " + nOf(vx.set, "finding") + " marked not affected" + (isAdmin ? "" : " (sent for approval)") + (vx.lifted ? ", " + vx.lifted + " reopened" : "") + "." : nVex ? " VEX statements stored; none matched a finding." : "") +
+          (crossing
+            ? " The workspace is now past " + bigRows().toLocaleString() + " findings, so it is shown from the server." +
+              (rules.some(function (r) {
+                return r.enabled !== false && r.onImport !== false;
+              })
+                ? " Automation rules weren't run on this import: they don't run on imports into a workspace this large yet."
+                : "")
+            : ""),
+        keep: !!((mv && mv.findings) || vx || res.notMerged.length || crossing),
+      };
+      /* past the size: the page reloads into server mode (rows out of the page), the result shown after it */
+      if (crossing) {
+        if (P.hasUnsaved()) {
+          toast(Object.assign({}, note, { action: { label: "Reload", onClick: function () { location.reload(); } } }));
+          return;
+        }
+        try {
+          sessionStorage.setItem("vaptlens.importNote", JSON.stringify(note));
+        } catch (e) {}
+        location.reload();
+        return;
+      }
+      toast(note);
+      setUploadOpen(false);
+    });
+  }
+  function saveImport(steps, st0, res, base) {
+    /* the engine to show is worked out while the save is prepared and sent (PERF4) */
+    var primeP = primeEngine(st0, res.st);
+    return importPayloadAsync(st0, res, (window as any).__vlSaveLimit).then(function (pl) {
+      return savePayload(steps, st0, res, base, pl, primeP);
+    });
+  }
+  function savePayload(steps, st0, res, base, pl, primeP) {
+    var S = res.st;
+    var values = pl.values,
+      audit = pl.audit,
+      over = pl.over;
+    var nFiles = steps.reduce(function (n, st) {
+      return n + ((st.batch.files || []).length || 1);
+    }, 0);
+    var what = steps.length === 1 ? steps[0].batch.file || "this file" : "these " + nOf(nFiles, "file");
+    if (over) {
+      var sz = function (n) {
+        return n >= 1048576 ? Math.ceil(n / 1048576) + " MB" : Math.ceil(n / 1024) + " KB";
+      };
+      toast({
+        title: "Not imported: too much to save",
+        message:
+          "With " +
+          what +
+          " the workspace's findings would take " +
+          sz(over) +
+          "; the server saves up to " +
+          sz(((window as any).__vlSaveLimit || MAX_SAVE_BYTES) - 65536) +
+          " in one workspace. Nothing was changed. " +
+          (st0.raw.length
+            ? "Delete old scans under Data, or import into a new workspace."
+            : steps.length > 1
+              ? "Import fewer files at a time, or export from the scanner in parts (fewer targets or images per file)."
+              : "The file is too big on its own: export it from the scanner in parts (fewer targets or images per file) and import each part."),
+        tone: "danger",
+        keep: true,
+      });
+      log("IMPORT_REFUSED", what + " · " + nOf(res.imported, "finding") + " · would take " + over + " bytes, over the save limit");
+      impB[1](false);
+      return;
+    }
+    impB[1]("Saving to the server…");
+    /* after a turn: the size check above took a while (PERF4) */
+    return new Promise(function (ok) {
+      nextTask(ok);
+    })
+      .then(function () {
+        return P.saveTogether(values, audit, base, pl.prep);
+      })
+      .then(function (r) {
+        if (!r.ok) return r;
+        return primeP.then(function (pr) {
+          primed.current = pr;
+          return r;
+        });
+      })
+      .then(function (r) {
+        impB[1](false);
+        if (!r.ok) {
+          toast({
+            title: "Not imported",
+            message:
+              (r.message || "The server didn't save it.") +
+              " Nothing from this upload was saved or changed; the files are still in the dialog, so you can try again.",
+            tone: "danger",
+            keep: true,
+          });
+          /* someone else saved meanwhile: show their change (after the hold is released) */
+          if (r.status === 409) setTimeout(P.poll, 0);
+          return;
+        }
+        /* saved: show it (the save effects then find the same values already stored and send nothing) */
+        batchIds.current.seq = S.seq;
+        ticketSeq.current = S.ticketSeq;
+        if (values.scans) {
+          setRaw(S.raw);
+          setBatches(S.batches);
+          setDataDirty(true);
+        }
+        if (values.remediation) setGov(S.gov);
+        if (values.vex) setVexList(S.vexList);
+        if (values.aliases) setAliases(S.aliases);
+        if (values.assets) setAssets(S.assets);
+        if (values.campaigns) setCampaigns(S.campaigns);
+        if (S.engagement !== st0.engagement) setEngagement(S.engagement);
+        if (r.entries && r.entries.length) {
+          auditTotal.current += r.entries.length;
+          setAudit(function (a) {
+            return r.entries.slice().reverse().concat(a).slice(0, AUDIT_CAP);
+          });
+        }
+        res.moves.forEach(moveEvidence);
+        res.toasts.forEach(function (t) {
+          toast(t);
+        });
+        if (steps.length > 1 && !res.vexOnly)
+          toast({
+            title: nOf(res.imported, "finding") + " imported",
+            message: nOf(res.scans, "scan") + " from " + nOf(nFiles, "file") + ", one per scan date, oldest first",
+          });
+        setUploadOpen(false);
+      });
+  }
   function runVex(list, newRows) {
     if (list !== vexList) setVexList(list);
     var patch = applyVex(list, data.concat(newRows || []), gov),
-      ks = Object.keys(patch),
-      set = 0,
-      lifted = 0;
-    if (ks.length)
+      rv = vexCounts(patch);
+    if (Object.keys(patch).length)
       setGov(function (o) {
-        var n = Object.assign({}, o);
-        ks.forEach(function (k) {
-          if (patch[k] === null) {
-            var c = Object.assign({}, o[k]);
-            delete c.state;
-            delete c.reason;
-            delete c.by;
-            delete c.vexId;
-            delete c.requestedState;
-            delete c.requestedBy;
-            c.vexLiftedAt = nowIso();
-            n[k] = c;
-          } else if (
-            !isAdmin &&
-            o[k] &&
-            o[k].state === "fp" &&
-            o[k].approvedBy
-          ) {
-            return;
-          } else
-            n[k] = Object.assign(
-              {},
-              o[k] || {},
-              isAdmin
-                ? patch[k]
-                : Object.assign({}, patch[k], {
-                    state: "requested",
-                    requestedState: "fp",
-                    requestedBy: me.username,
-                  }),
-              {
-                at: nowIso(),
-              },
-            );
-        });
-        return n;
+        return vexPatchGov(o, patch, isAdmin, me.username, nowIso());
       });
-    ks.forEach(function (k) {
-      if (patch[k] === null) lifted++;
-      else set++;
-    });
-    if (!isAdmin && set)
+    if (!isAdmin && rv.set)
       toast({
-        title: set + " VEX suppressions sent for approval",
+        title: rv.set + " VEX suppressions sent for approval",
         message:
           "An administrator approves false positives, including ones from VEX.",
         tone: "info",
       });
-    return {
-      set: set,
-      lifted: lifted,
-    };
+    return rv;
+  }
+  /* findings re-keyed (host alias, project named on import): evidence screenshots follow (governance and campaigns
+     move with the state, importFold.moveKeys) */
+  function moveEvidence(map) {
+    Object.keys(map).forEach(function (k) {
+      /* now, before the engine runs on the moved rows: the new key has evidence, so it isn't joined away (ownRecord) */
+      if (P.evKeys[k]) P.evKeys[map[k]] = 1;
+      P.evidence(k)
+        .then(function (a0) {
+          if (!a0 || !a0.length) return;
+          return P.evidence(map[k])
+            .then(function (b0) {
+              return P.setEvidence(map[k], (b0 || []).concat(a0));
+            })
+            .then(function () {
+              return P.setEvidence(k, []);
+            });
+        })
+        .catch(function (e) {
+          /* the copy runs before the clear, so a failure here never loses screenshots */
+          toast({
+            title: "Some evidence wasn't moved with its finding",
+            message: e.message,
+            tone: "danger",
+          });
+        });
+    });
   }
   /* add alias → canonical pairs and fold existing findings, governance and scopes onto the canonical host */
   function addAliases(pairs, why) {
-    var n = Object.assign({}, aliases),
-      added = [];
-    pairs.forEach(function (pq) {
-      var a = String(pq[0] || "")
-          .toLowerCase()
-          .trim(),
-        c = String(pq[1] || "")
-          .toLowerCase()
-          .trim();
-      if (!a || !c || a === c || n[a] === c) return;
-      if (canonHost(c, n) === a) return; /* would loop */
-      if (n[a] && why === "scan")
-        return; /* an alias someone set by hand wins over a scanner's */
-      n[a] = c;
-      added.push(a + " → " + c);
-    });
-    if (!added.length) return null;
+    /* server mode: the rows aren't here; the server moves the stored findings (after a safety copy) */
+    if (P.big) {
+      FINDINGS.alias(pairs).then(
+        function (r) {
+          if (!r.added) return;
+          if (r.entries && r.entries.length) {
+            auditTotal.current += r.entries.length;
+            setAudit(function (a) {
+              return r.entries.slice().reverse().concat(a).slice(0, AUDIT_CAP);
+            });
+          }
+          setBatches(r.head.batches);
+          bt[1](function (n) {
+            return n + 1;
+          });
+          var mv = r.moved || {};
+          toast({
+            title: "Alias saved",
+            message:
+              nOf(mv.findings || 0, "stored finding") + " moved, with " + nOf(mv.decisions || 0, "decision") +
+              (mv.met ? " (" + mv.met + " met a decision already on that host: that one was kept)" : "") +
+              ". A safety copy from before the move is in Data → Safety copies.",
+          });
+        },
+        function (e) {
+          toast({ title: "Alias not saved", message: e.message + " Nothing was changed.", tone: "danger" });
+        },
+      );
+      return Object.assign({}, aliases, Object.fromEntries(pairs.map(function (pq) { return [String(pq[0]).toLowerCase().trim(), String(pq[1]).toLowerCase().trim()]; })));
+    }
+    var S: any = { raw: raw, batches: batchesRaw, aliases: aliases, gov: gov, campaigns: campaigns, assets: assets },
+      out = { logs: [], moves: [] };
+    var n = addAliasesTo(S, pairs, why, out);
+    if (!n) return null;
     setAliases(n);
-    var r = aliasRows(raw, n),
-      map = r.map,
-      ks = Object.keys(map);
-    if (
-      r.rows.some(function (x, i) {
-        return x !== raw[i];
-      })
-    ) {
-      setRaw(r.rows);
+    if (S.raw !== raw) {
+      setRaw(S.raw);
       setDataDirty(true);
     }
-    setBatches(function (bb) {
-      return bb.map(function (b0) {
-        if (!b0.scope && !b0.scopeBy) return b0;
-        var sb = null;
-        if (b0.scopeBy) {
-          sb = {};
-          Object.keys(b0.scopeBy).forEach(function (k) {
-            sb[k] = uniq(
-              b0.scopeBy[k].map(function (hh) {
-                return canonHost(hh, n);
-              }),
-            );
-          });
-        }
-        return Object.assign({}, b0, {
-          scope: uniq(
-            (b0.scope || []).map(function (hh) {
-              return canonHost(hh, n);
-            }),
-          ),
-          scopeBy: sb || undefined,
-        });
-      });
+    setBatches(S.batches);
+    if (S.gov !== gov) setGov(S.gov);
+    if (S.campaigns !== campaigns) setCampaigns(S.campaigns);
+    if (S.assets !== assets) setAssets(S.assets);
+    out.moves.forEach(moveEvidence);
+    out.logs.forEach(function (l) {
+      log(l.action, l.detail);
     });
-    if (ks.length) {
-      /* the canonical host's own decisions win; the alias's fill gaps; notes are kept from both; old keys are remembered for ticket labels */
-      setGov(function (o) {
-        var g2 = {};
-        Object.keys(o).forEach(function (k) {
-          if (!map[k]) g2[k] = o[k];
-        });
-        Object.keys(o).forEach(function (k) {
-          var t = map[k];
-          if (!t) return;
-          var from = o[k],
-            cur = g2[t] || {};
-          var m2 = Object.assign({}, from, cur);
-          /* the canonical host's own decision is authoritative: when it has a state, none of the
-           alias's workflow fields fill gaps next to it (no half-copied approvals or requests) */
-          if (cur.state != null)
-            [
-              "requestedState",
-              "requestedBy",
-              "pendingRenewal",
-              "requestedRenewal",
-              "requestedUntil",
-              "approvedBy",
-              "approvedAt",
-              "rejectedBy",
-              "rejectedAt",
-              "rejectReason",
-              "until",
-              "reason",
-              "by",
-              "vexId",
-              "vexOverride",
-            ].forEach(function (fld) {
-              if (cur[fld] === undefined) delete m2[fld];
-            });
-          m2.notes = (cur.notes || []).concat(from.notes || []);
-          m2.oldKeys = uniq(
-            (cur.oldKeys || []).concat(from.oldKeys || [], [k]),
-          );
-          if (!m2.notes.length) delete m2.notes;
-          g2[t] = m2;
-        });
-        return g2;
-      });
-      /* move evidence screenshots with their findings */
-      ks.forEach(function (k) {
-        P.evidence(k)
-          .then(function (a0) {
-            if (!a0 || !a0.length) return;
-            return P.evidence(map[k])
-              .then(function (b0) {
-                return P.setEvidence(map[k], (b0 || []).concat(a0));
-              })
-              .then(function () {
-                return P.setEvidence(k, []);
-              });
-          })
-          .catch(function (e) {
-            /* the copy runs before the clear, so a failure here never loses screenshots */
-            toast({
-              title: "Some evidence wasn't moved to the merged host",
-              message: e.message,
-              tone: "danger",
-            });
-          });
-      });
-      setCampaigns(function (cs) {
-        return cs.map(function (c) {
-          return Object.assign({}, c, {
-            keys: uniq(
-              (c.keys || []).map(function (k) {
-                return map[k] || k;
-              }),
-            ),
-          });
-        });
-      });
-    }
-    setAssets(function (A) {
-      var B = Object.assign({}, A),
-        ch = false;
-      Object.keys(n).forEach(function (a) {
-        if (B[a]) {
-          var c = canonHost(a, n);
-          B[c] = Object.assign({}, B[a], B[c] || {});
-          delete B[a];
-          ch = true;
-        }
-      });
-      return ch ? B : A;
-    });
-    log(
-      "ALIAS",
-      (why === "scan" ? "Learned from scan: " : "Set by hand: ") +
-        added.join(", ") +
-        (ks.length ? " · " + ks.length + " findings merged" : ""),
-    );
     return n;
   }
   function clearVex() {
@@ -1607,7 +2141,7 @@ export function App(props) {
   function clearAll() {
     if (!isAdmin) return;
     setToasts([]);
-    log("DATA", "All scan data cleared (" + batchesRaw.length + " scans)");
+    log("DATA", "All scan data cleared (" + nOf(batchesRaw.length, "scan") + ")");
     setRaw([]);
     setBatches([]);
     setDataDirty(true);
@@ -1642,6 +2176,11 @@ export function App(props) {
       });
     });
     setDataDirty(true);
+    /* server mode: the rows aren't here, so there is no undo (the Data drawer asked to hold to confirm) */
+    if (P.big) {
+      toast({ title: "Deleted scan " + (bb ? bLbl : id), message: "Its findings are removed on the server." });
+      return;
+    }
     var keepRows = raw.filter(function (f) {
         return f.batch === id;
       }),
@@ -1680,7 +2219,7 @@ export function App(props) {
             ]);
           });
           setDataDirty(true);
-          log("UNDO", "Restored scan " + (keepB ? keepB.label : id));
+          log("DATA", "Restored scan " + (keepB ? keepB.label : id));
           dropToast(tid);
         },
       },
@@ -1704,7 +2243,9 @@ export function App(props) {
       raci: x.raci || "R",
       ticket: x.ticket || null,
       assigned: x.assigned != null ? x.assigned : f.lifecycle === "Open",
-      status: x.status || (f.lifecycle === "Open" ? "In Progress" : "To Do"),
+      /* W1: a finding nobody has touched is To Do (seen again by a scan isn't someone working on it); a status someone
+         saved is kept as it is */
+      status: x.status || "To Do",
       state: stateOf(f.key),
       requested: x.state === "requested",
       until: x.until,
@@ -1724,12 +2265,47 @@ export function App(props) {
       return n;
     });
   }
-  /* audit refs stay small: one key, or the first 50 of a bulk change (the count goes in the detail) */
+  /* one key, or every key of a bulk change (log sends more than 50 as parts, N14) */
   function refOf(keys) {
-    return keys.length === 1 ? keys[0] : keys.slice(0, 50);
+    return keys.length === 1 ? keys[0] : keys;
   }
   /* ref = the finding key an entry is about (hashed into the chain); it powers each finding's activity timeline */
+  /* decisions on findings and policy are written by the server from what the save changed (S1/S2): here they only
+     bring the log up to date once the save is through */
+  var auditRefresh = useRef<any>(null);
+  function refreshAudit() {
+    if (auditRefresh.current) return;
+    var ws = WS.current();
+    auditRefresh.current = setTimeout(function () {
+      P.idle()
+        .then(function () {
+          return AUDIT.list(ws);
+        })
+        .then(
+          function (r) {
+            auditRefresh.current = null;
+            if (ws !== WS.current() || !r) return;
+            auditTotal.current = r.total || r.entries.length;
+            setAudit(r.entries);
+          },
+          function () {
+            auditRefresh.current = null;
+          },
+        );
+    }, 300);
+  }
   function log(action, detail, ref?) {
+    if (SERVER_LOGGED.indexOf(action) >= 0) {
+      refreshAudit();
+      return;
+    }
+    var parts = auditParts(detail, ref);
+    if (parts.length > 1) {
+      parts.forEach(function (x) {
+        log(action, x.detail, x.ref);
+      });
+      return;
+    }
     /* the server appends the entry, stamps who/when/role and chains its hash; the log can't be edited from here */
     /* while the server is unreachable (or answers 5xx) the entry waits and is re-sent in order, like a store
        save, instead of being dropped (BUG-P13-01); the queue blocks closing the tab until it's through */
@@ -1789,22 +2365,7 @@ export function App(props) {
         ])
         .slice(-4);
     });
-    if (t.tone !== "danger" && !t.sticky) {
-      var expire = function () {
-        if (toastPaused.current) {
-          setTimeout(expire, 2000);
-          return;
-        }
-        if (lastUndo.current && lastUndo.current.id === id)
-          lastUndo.current = null;
-        setToasts(function (x) {
-          return x.filter(function (y) {
-            return y.id !== id;
-          });
-        });
-      };
-      setTimeout(expire, t.action ? 15000 : 6000);
-    }
+    if (t.tone !== "danger" && !t.sticky) expireToastLater(id, t.action ? 15000 : 6000, setToasts, toastPaused, lastUndo);
     return id;
   }
   useEffect(function () {
@@ -1848,7 +2409,7 @@ export function App(props) {
               ? cur
               : cur.concat([item]);
           });
-          log("UNDO", "Restored: " + title);
+          log("UNDELETE", "Restored: " + title);
           dropToast(id);
         },
       },
@@ -1953,7 +2514,7 @@ export function App(props) {
     });
     if (keys.length < keys0.length)
       toast({
-        title: keys0.length - keys.length + " request(s) are yours",
+        title: nOf(keys0.length - keys.length, "request") + (keys0.length - keys.length === 1 ? " is" : " are") + " yours",
         message:
           policy.sod !== false
             ? "Another administrator has to approve them (separation of duties)."
@@ -2018,12 +2579,12 @@ export function App(props) {
       },
       {
         title:
-          keys.length + (ok ? " request(s) approved" : " request(s) rejected"),
+          nOf(keys.length, "request") + (ok ? " approved" : " rejected"),
       },
       ok ? "ACCEPT-APPROVE" : "ACCEPT-REJECT",
       /* name what was decided, so the audit entry reads on its own (BUG-P05-09) */
-      keys.length +
-        " finding(s): " +
+      nOf(keys.length, "finding") +
+        ": " +
         keys
           .slice(0, 5)
           .map(function (k) {
@@ -2044,7 +2605,7 @@ export function App(props) {
   );
   function nextTicket() {
     ticketSeq.current += 1;
-    return "SEC-" + String(ticketSeq.current).padStart(4, "0");
+    return ticketOf(ticketSeq.current);
   }
   function saveIntel(patch) {
     var n = Object.assign({}, intel, patch);
@@ -2071,9 +2632,10 @@ export function App(props) {
       setGov(function (o) {
         var n = Object.assign({}, o);
         reg.forEach(function (k) {
+          /* BRD1 (owner): the saved status is kept (the Board shows the card in To Do, marked reopened); it changes
+             only when someone moves or edits the card */
           n[k] = Object.assign({}, o[k], {
             fixed: false,
-            status: "To Do",
             regressedAt: nowIso(),
             regressions: (o[k].regressions || 0) + 1,
           });
@@ -2099,11 +2661,18 @@ export function App(props) {
   );
   var attack = useMemo(
     function () {
+      var pr = primed.current;
+      if (pr && pr.active === active && pr.assets === assets && pr.attack) return pr.attack;
       return buildAttackGraph(active, assets);
     },
     [active, assets],
   );
-  function runRules(list, quiet) {
+  function runRules(list, quiet, rows?) {
+    /* server mode: the rows aren't in the page until they are asked for */
+    if (big && !rows)
+      return loadAllRows(bigTick, batchesRaw).then(function (r) {
+        runRules(list, quiet, activeOf(r.eng.data, r.eng.latest, gov, r.eng.findings, batchesRaw));
+      });
     if (readOnly) {
       if (!quiet)
         toast({
@@ -2112,7 +2681,7 @@ export function App(props) {
         });
       return;
     }
-    var res = applyRules(list || rules, active, gov, {
+    var res = applyRules(list || rules, rows || active, gov, {
       buOf: function (hh) {
         return assetOf(hh, assets).bu;
       },
@@ -2133,29 +2702,10 @@ export function App(props) {
       return res;
     }
     setGov(function (o) {
-      var n = Object.assign({}, o);
-      keys.forEach(function (k) {
-        var p = Object.assign({}, res.patches[k]);
-        if (p.ticket === "__new__") {
-          if (o[k] && o[k].ticket) delete p.ticket;
-          else p.ticket = nextTicket();
-        }
-        if (p.campaign) {
-          var cid = p.campaign;
-          delete p.campaign;
-          setCampaigns(function (cs) {
-            return cs.map(function (c) {
-              return c.id === cid && c.keys.indexOf(k) < 0
-                ? Object.assign({}, c, {
-                    keys: c.keys.concat([k]),
-                  })
-                : c;
-            });
-          });
-        }
-        n[k] = Object.assign({}, o[k] || {}, p);
-      });
-      return n;
+      return rulePatchGov(o, res.patches, nextTicket);
+    });
+    setCampaigns(function (cs) {
+      return ruleCampaigns(cs, res.patches);
     });
     log(
       "RULES",
@@ -2172,21 +2722,37 @@ export function App(props) {
     if (!quiet)
       toast({
         title: "Automation rules applied",
-        message: keys.length + " findings updated",
+        message: nOf(keys.length, "finding") + " updated",
       });
     return res;
   }
-  var rulesPending = useRef(false);
+  /* server mode: after a decision is saved and the server has redone those findings, the screens load again */
   useEffect(
     function () {
-      if (rulesPending.current) {
-        rulesPending.current = false;
-        runRules(null, false);
-      }
+      if (!big) return;
+      var t = setTimeout(function () {
+        P.idle()
+          .then(function () {
+            return FINDINGS.status(true);
+          })
+          .then(
+            function () {
+              bt[1](function (n) {
+                return n + 1;
+              });
+            },
+            function () {},
+          );
+      }, 800);
+      return function () {
+        clearTimeout(t);
+      };
     },
-    [active],
+    [gov],
   );
   var ctx: any = {
+    big: big,
+    bigTick: bigTick,
     route: route,
     data: data,
     raw: raw,
@@ -2260,9 +2826,24 @@ export function App(props) {
     setCols: cols[1],
     sortPref: sortP[0],
     setSortPref: sortP[1],
+    /* U08: the pages outside the rail and the account controls they share with the account menu */
+    goPage: function (id) {
+      go(id);
+    },
+    goPolicy: function () {
+      store("vaptlens.govTab", "Policies");
+      go("governance");
+    },
+    openMyPassword: function () {
+      mp[1](true);
+    },
+    signOutNow: signOutNow,
+    idleMinutes: AUTH.idleMinutes,
+    theme: theme,
+    setTheme: setTheme,
     inboxSeen: seen[0],
     openInbox: function () {
-      ib[1](true);
+      inboxStore.set(true);
     },
     views: views,
     setViews: setViews,
@@ -2297,7 +2878,51 @@ export function App(props) {
     [data, latest, gov, active, seen[0], me.username, isAdmin],
   );
   ctx.inbox = inbox;
-  var View = {
+  var unread = useUnreadNotices(WS.current(), (seen[0] || {}).Notifications, route);
+  /* server mode: the screens that read the server's numbers; the rest still need every finding in the page */
+  var PAGE_VIEWS = {
+    account: Account,
+    admin: Admin,
+    audit: AuditLog,
+    help: Help,
+    notfound: function (c) {
+      return <ErrorPage kind="notfound" ctx={c} />;
+    },
+  };
+  var isPage = !!PAGE_VIEWS[route];
+  /* server mode: these read the server's numbers; the other screens work on every finding, so its rows are loaded when
+     one of them is opened */
+  var BIG_VIEWS = { dashboard: BigDashboard, assets: Assets, sla: Sla, report: Report, remediation: Remediation };
+  var needRows = !!big && !isPage && !BIG_VIEWS[route];
+  var full = useAllRows(needRows, bigTick, batchesRaw);
+  var fullCtx = useMemo(
+    function () {
+      var e = needRows && full.eng;
+      if (!e) return null;
+      var act = activeOf(e.data, e.latest, gov, e.findings, batchesRaw);
+      return {
+        eng: e,
+        data: e.data,
+        latest: e.latest,
+        active: act,
+        parked: e.data.filter(function (f) {
+          var s = stateOf(f.key);
+          return f.batch === e.latest && f.lifecycle !== "Fixed" && (s === "fp" || s === "accepted");
+        }),
+        metrics: metricsOf(e, gov, sla, { slaFor: slaFor, assets: assets, isRegression: isRegression }),
+        attack: buildAttackGraph(act, assets),
+        isManFixed: function (x) {
+          var g0 = gov[x.key];
+          return !!(g0 && g0.fixed && x.batch === e.latest && !isRegression(g0, e.findings[x.key]));
+        },
+        runRules: function (list, quiet) {
+          return runRules(list, quiet, act);
+        },
+      };
+    },
+    [needRows, full.eng, gov, sla, slaTier, assets, rules, campaigns],
+  );
+  var View = isPage ? PAGE_VIEWS[route] : big && BIG_VIEWS[route] ? BIG_VIEWS[route] : {
     dashboard: Dashboard,
     assets: Assets,
     sla: Sla,
@@ -2317,6 +2942,17 @@ export function App(props) {
   var critN = active.filter(function (x) {
     return x.sev === "critical";
   }).length;
+  var activeN = active.length;
+  /* server mode: the header counts what the server counted */
+  if (big && bigSum.summary) {
+    threat = bigSum.summary.threat;
+    breachedN = bigSum.summary.breached;
+    critN = bigSum.summary.bySev.critical;
+    activeN = bigSum.summary.active;
+  }
+  /* SA4 (Choice): the phone bar's three screens. The spec's "Findings" tab is the Dashboard here (the findings table
+     lives on it); the other eight are one tap away under More */
+  var PHONE_TABS = ["dashboard", "remediation", "assets"];
   var ICON = {
     dashboard: "template",
     assets: "server",
@@ -2365,7 +3001,7 @@ export function App(props) {
               <a
                 key={v[0]}
                 href={"#" + v[0]}
-                className={"rail-item" + (on ? " is-on" : "")}
+                className={"rail-item" + (on ? " is-on" : "") + (PHONE_TABS.indexOf(v[0]) >= 0 ? " is-tab" : "")}
                 aria-current={on ? "page" : undefined}
                 onClick={function (e) {
                   e.preventDefault();
@@ -2380,12 +3016,27 @@ export function App(props) {
               </a>
             );
           })}
+          {/* SA4: below 768 px the rail is a bottom bar with three screens and "More" (CSS shows it only there).
+              Its own component, so opening the sheet doesn't re-render the app (4x CPU: 133 ms long tasks) */}
+          <PhoneMore
+            route={route}
+            go={go}
+            icons={ICON}
+            tabs={PHONE_TABS}
+            who={me.name || me.username}
+            onAccount={function () {
+              setSettingsOpen(true);
+            }}
+          />
         </nav>
         <div className="rail-foot">
           <div className="settings-wrap">
             <button
               type="button"
               className="rail-role"
+              aria-label={"Account: " + (me.name || me.username) + ", " + role}
+              title="Account, theme and sign out"
+              aria-haspopup="dialog"
               aria-expanded={settingsOpen}
               onClick={function () {
                 setSettingsOpen(!settingsOpen);
@@ -2426,10 +3077,32 @@ export function App(props) {
                       <span className="me-help up-help">{ROLE_HELP[role]}</span>
                     </div>
                     <div className="stack-tight">
+                      <V.Button
+                        size="sm"
+                        icon="user"
+                        onClick={function () {
+                          setSettingsOpen(false);
+                          go("account");
+                        }}
+                      >
+                        Your account
+                      </V.Button>
                       {isAdmin ? (
                         <V.Button
                           size="sm"
-                          icon="user"
+                          icon="settings"
+                          onClick={function () {
+                            setSettingsOpen(false);
+                            go("admin");
+                          }}
+                        >
+                          Administration
+                        </V.Button>
+                      ) : null}
+                      {isAdmin ? (
+                        <V.Button
+                          size="sm"
+                          icon="users"
                           onClick={function () {
                             setSettingsOpen(false);
                             um[1](true);
@@ -2452,14 +3125,7 @@ export function App(props) {
                         size="sm"
                         variant="ghost"
                         icon="lock"
-                        onClick={function () {
-                          log("LOGOUT", me.username + " signed out");
-                          setTimeout(function () {
-                            signOut("Signed out.").then(function (ok) {
-                              if (!ok) toast(signOutFailed);
-                            });
-                          }, 150);
-                        }}
+                        onClick={signOutNow}
                       >
                         Sign out
                       </V.Button>
@@ -2488,40 +3154,27 @@ export function App(props) {
       </aside>
       <div className="work">
         <header className="status" aria-label="Workspace status">
-          <span
-            className={"st-local is-" + saveState}
-            role="status"
-            title={
-              "Signed in as " +
-              me.username +
-              " (" +
-              role +
-              "). Data is kept on the VAPTLens server."
-            }
-          >
-            <span className="led" />
-            {saveState === "offline"
-              ? "SERVER UNREACHABLE · RETRYING"
-              : saveState === "busy"
-                ? "SERVER BUSY · RETRYING SOON"
-                : saveState === "saving"
-                ? "SAVING…"
-                : "SAVED"}
-          </span>
+          <SaveChip username={me.username} role={role} />
           <button
             type="button"
             className="st-item st-btn"
+            tabIndex={-1}
+            onKeyDown={statArrows}
             title="Open the scan list"
             onClick={function () {
               setDataOpen("Scans");
             }}
           >
             <span className="st-k">SCANS</span>
-            <b>{batches.length}</b>
+            <b>
+              <V.ValueRoll value={batches.length} />
+            </b>
           </button>
           <button
             type="button"
             className="st-item st-btn"
+            tabIndex={0}
+            onKeyDown={statArrows}
             title="Show all active findings"
             onClick={function () {
               setFilters(EMPTY_FILTERS);
@@ -2529,11 +3182,15 @@ export function App(props) {
             }}
           >
             <span className="st-k">ACTIVE</span>
-            <b>{active.length}</b>
+            <b>
+              <V.ValueRoll value={activeN} />
+            </b>
           </button>
           <button
             type="button"
             className="st-item st-btn"
+            tabIndex={-1}
+            onKeyDown={statArrows}
             title="Show critical findings"
             onClick={function () {
               setFilters(
@@ -2547,11 +3204,15 @@ export function App(props) {
             }}
           >
             <span className="st-k">CRITICAL</span>
-            <b className="st-crit">{critN}</b>
+            <b className={critN ? "st-crit" : undefined}>
+              <V.ValueRoll value={critN} />
+            </b>
           </button>
           <button
             type="button"
             className="st-item st-btn"
+            tabIndex={-1}
+            onKeyDown={statArrows}
             title="Show findings past their SLA"
             onClick={function () {
               setFilters(
@@ -2565,7 +3226,9 @@ export function App(props) {
             }}
           >
             <span className="st-k">SLA BREACHED</span>
-            <b className="st-crit">{breachedN}</b>
+            <b className={breachedN ? "st-crit" : undefined}>
+              <V.ValueRoll value={breachedN} />
+            </b>
           </button>
           <span
             className="st-item st-ti"
@@ -2593,27 +3256,40 @@ export function App(props) {
             title={
               "Threat-intel feeds" +
               (srvIntel
-                ? ": server KEV " + srvIntel.kev + " entries" + (srvIntel.kevAt ? " (synced " + String(srvIntel.kevAt).slice(0, 10) + ")" : "") + ", EPSS looked up live"
+                ? ": server KEV " +
+                  srvIntel.kev +
+                  " entries" +
+                  (srvIntel.kevVer === "bundled"
+                    ? " (the small bundled list, never synced: sync it in Data)"
+                    : srvIntel.kevAt
+                      ? " (synced " + String(srvIntel.kevAt).slice(0, 10) + ")"
+                      : "") +
+                  ", EPSS looked up live"
                 : " loaded in this browser")
             }
           >
             <span className="st-k">INTEL</span>
             <b>
-              {(intel.kevCount || (srvIntel && srvIntel.kev > 100) ? "KEV" : "KEV·b") +
+              {/* the bundled list (45 CVEs, never synced) or a feed over 14 days old says so (B8) */
+              (intel.kevCount
+                ? "KEV"
+                : srvIntel && srvIntel.kev > 100 && srvIntel.kevVer !== "bundled" && !(srvIntel.kevAt && Date.now() - Date.parse(srvIntel.kevAt) > 14 * 864e5)
+                  ? "KEV"
+                  : "KEV (old)") +
                 " " +
                 (intel.epssCount || (srvIntel && srvIntel.epssAt) ? "EPSS" : "—")}
             </b>
           </span>
           {(function () {
-            var n0 = inbox.badge;
+            var n0 = inbox.badge + unread;
             return (
               <button
                 type="button"
                 className={"st-k-btn st-inbox" + (n0 ? " has-new" : "")}
-                title="Inbox: approvals, mentions, your requests, SLA due soon"
+                title="Inbox: approvals, notifications, mentions, your requests, SLA due soon"
                 aria-label={"Inbox" + (n0 ? ", " + n0 + " new" : "")}
                 onClick={function () {
-                  ib[1](true);
+                  inboxStore.set(true);
                 }}
               >
                 <V.Icon name="message" size={13} />
@@ -2774,7 +3450,13 @@ export function App(props) {
               </div>
             }
           >
-            {batches.length ? <View {...ctx} /> : <NoData {...ctx} />}
+            {needRows && !fullCtx ? (
+              <BigLoading route={route} big={big} err={full.err} />
+            ) : batches.length || isPage ? (
+              <View {...ctx} {...(needRows ? fullCtx : null)} />
+            ) : (
+              <NoData {...ctx} />
+            )}
           </ErrorBoundary>
         </main>
       </div>
@@ -2795,52 +3477,37 @@ export function App(props) {
           )}
         />
       ) : null}
-      {findingOpen ? (
-        <FindingDrawer
-          ctx={ctx}
-          open={findingOpen}
-          onClose={function () {
-            openFinding(null);
-          }}
-        />
-      ) : null}
+      <FindingDrawerHost
+        ctx={ctx}
+        onClose={function () {
+          openFinding(null);
+        }}
+      />
       {kh[0] ? (
         <ShortcutsHelp
           onClose={function () {
             kh[1](false);
           }}
-        />
-      ) : null}
-      {ib[0] ? (
-        <Inbox
-          ctx={ctx}
-          items={inbox}
-          onClose={function (viewed) {
-            ib[1](false);
-            var n0 = Object.assign({}, seen[0]),
-              t0 = nowIso();
-            (viewed || []).forEach(function (t) {
-              n0[t] = t0;
-            });
-            seen[1](n0);
+          onHelp={function () {
+            kh[1](false);
+            go("help");
           }}
         />
       ) : null}
-      {dataOpen ? (
-        <DataDrawer
-          {...Object.assign(
-            {
-              onClose: function () {
-                setDataOpen(false);
-              },
-            },
-            ctx,
-            {
-              tab: dataOpen,
-            },
-          )}
-        />
-      ) : null}
+      <InboxHost
+        ctx={ctx}
+        items={inbox}
+        unread={unread}
+        onClose={function (viewed) {
+          var n0 = Object.assign({}, seen[0]),
+            t0 = nowIso();
+          (viewed || []).forEach(function (t) {
+            n0[t] = t0;
+          });
+          seen[1](n0);
+        }}
+      />
+      <DataDrawerHost ctx={ctx} />
       {assistant ? (
         <Assistant
           ctx={ctx}
@@ -2854,6 +3521,9 @@ export function App(props) {
         <Palette
           ctx={ctx}
           views={VIEWS}
+          pages={PAGES.filter(function (x) {
+            return x[0] !== "admin" || isAdmin;
+          })}
           onClose={function () {
             pal[1](false);
           }}
@@ -2902,6 +3572,7 @@ export function App(props) {
       {uploadOpen ? (
         <Upload
           initialFiles={Array.isArray(uploadOpen) ? uploadOpen : null}
+          auto={!!(uploadOpen as any).nessus}
           latestLabel={
             batches.length
               ? batchLabelMap(batches)[batches[batches.length - 1].id] ||
@@ -2909,223 +3580,35 @@ export function App(props) {
               : ""
           }
           hasBatches={batches.length > 0}
+          openKeys={(function () {
+            /* open findings per host + scanner, so the dialog can warn before a weaker scan closes most of them (D4) */
+            var m = {};
+            data.forEach(function (f) {
+              if (f.batch !== latest || f.lifecycle === "Fixed" || isStandInHost(f.host, f.tool) || isLoopbackHost(f.host)) return;
+              sourcesOf(f.tool).forEach(function (src) {
+                var ck = coverKey(f.host, f.port, src);
+                (m[ck] = m[ck] || []).push(f.key);
+              });
+            });
+            return m;
+          })()}
+          knownHosts={uniq(
+            raw
+              .filter(function (x) {
+                return !isStandInHost(x.host, x.tool);
+              })
+              .map(function (x) {
+                return x.host;
+              }),
+          )}
           library={library}
           onClose={function () {
             setUploadOpen(false);
           }}
-          onImport={function (batch, rows, mode, vex, foundAliases) {
-            if (readOnly) {
-              toast({
-                title: "Security Auditors can't import",
-                tone: "danger",
-              });
-              return;
-            }
-            var merge = mode === "merge" && batches.length > 0;
-            var latestB = batchesRaw.find(function (x) {
-              return x.id === latest;
-            });
-            /* merging keeps the target scan's date; a file from another day becomes its own scan so ages and SLAs stay honest */
-            if (merge && latestB && batch.date && batch.date !== latestB.date) {
-              merge = false;
-              toast({
-                title: "Imported as a new scan",
-                message:
-                  "The file is dated " +
-                  batch.date +
-                  " but the latest scan is " +
-                  latestB.date +
-                  ", so it wasn't merged.",
-                tone: "info",
-              });
-            }
-            /* host aliases the scanners reported (FQDN/NetBIOS → IP): fold existing data, then this import */
-            var amap = aliases;
-            if (foundAliases && foundAliases.length)
-              amap = addAliases(foundAliases, "scan") || aliases;
-            rows = rows.map(function (x) {
-              var c = canonHost(x.host, amap);
-              return c === String(x.host || "").toLowerCase()
-                ? x
-                : Object.assign({}, x, {
-                    host: c,
-                  });
-            });
-            var sb0 = {};
-            Object.keys(batch.scopeBy || {}).forEach(function (src) {
-              sb0[src] = uniq(
-                batch.scopeBy[src].map(function (hh) {
-                  return canonHost(hh, amap);
-                }),
-              );
-            });
-            batch = Object.assign({}, batch, {
-              scope: uniq(
-                (batch.scope || []).map(function (hh) {
-                  return canonHost(hh, amap);
-                }),
-              ),
-              scopeBy: batch.scopeBy ? sb0 : undefined,
-            });
-            if (vex && vex.length && !rows.length) {
-              var rv0 = runVex(mergeVex(vexList, vex, nowIso()), []);
-              setUploadOpen(false);
-              toast({
-                title: "VEX applied",
-                message:
-                  rv0.set +
-                  " findings marked not affected" +
-                  (rv0.lifted ? ", " + rv0.lifted + " reopened" : "") +
-                  " from " +
-                  vex.length +
-                  " statements. They're kept and applied to future scans too.",
-              });
-              log(
-                "VEX",
-                vex.length +
-                  " statements stored · " +
-                  rv0.set +
-                  " not affected · " +
-                  rv0.lifted +
-                  " lifted",
-              );
-              return;
-            }
-            var id = merge ? latest : ++batchIds.current.seq;
-            batchIds.current.used[id] = 1;
-            var maxId = id;
-            id = merge ? latest : id;
-            var stamp = Date.now().toString(36);
-            var rowsR = rows.map(function (x, i) {
-              var lib = libraryMatch(library, x.name);
-              var o = Object.assign({}, x, {
-                id: "u" + stamp + "-" + i,
-                key: fingerprint(x),
-                batch: id,
-                owasp: x.owasp || owaspOf(x.name + " " + x.desc),
-              });
-              if (lib) {
-                o.lib = lib.id;
-                if (lib.desc) o.desc = lib.desc;
-                if (lib.sol) o.sol = lib.sol;
-                if (lib.sev) o.sev = lib.sev;
-              }
-              return o;
-            });
-            if (merge)
-              setBatches(function (bb) {
-                return bb.map(function (x) {
-                  return x.id === latest
-                    ? Object.assign({}, x, {
-                        importedAt: nowIso(),
-                        tools: uniq(
-                          x.tools.split(" + ").concat(batch.tool.split(" + ")),
-                        ).join(" + "),
-                        scope: uniq((x.scope || []).concat(batch.scope || [])),
-                        scopeBy: mergeScopeBy(x, batch),
-                        full: x.full || batch.full,
-                      })
-                    : x;
-                });
-              });
-            else
-              setBatches(function (bb) {
-                return bb.concat([
-                  {
-                    id: id,
-                    label: batch.label,
-                    date: batch.date,
-                    tools: batch.tool,
-                    file: batch.file,
-                    scope: batch.scope,
-                    scopeBy: batch.scopeBy,
-                    full: batch.full,
-                    importedAt: nowIso(),
-                    importedBy: me.username,
-                  },
-                ]);
-              });
-            setRaw(function (dd) {
-              return dd.concat(rowsR);
-            });
-            setDataDirty(true);
-            if (engagement && engagement.status === "Approved") {
-              setEngagement(function (cur) {
-                if (!cur || cur.status !== "Approved") return cur;
-                return Object.assign({}, cur, {
-                  status: "In review",
-                  approvedAt: "",
-                  approvedBy: "",
-                });
-              });
-              log(
-                "REPORT",
-                "New scan data after approval — report back to In review",
-              );
-            }
-            /* stored VEX statements (plus any in this upload) apply to the new findings too */
-            var vl =
-              vex && vex.length ? mergeVex(vexList, vex, nowIso()) : vexList;
-            if (vl.length) {
-              var rv = runVex(vl, rowsR);
-              if (vex && vex.length)
-                log("VEX", vex.length + " statements stored");
-              if (rv.set || rv.lifted)
-                log(
-                  "VEX",
-                  rv.set +
-                    " findings marked not affected · " +
-                    rv.lifted +
-                    " lifted",
-                );
-            }
-            if (
-              rules.some(function (r) {
-                return r.enabled !== false && r.onImport !== false;
-              })
-            )
-              rulesPending.current = true;
-            /* collect all unique CVEs from imported findings and enrich in the background */
-            var allCves: string[] = [];
-            rowsR.forEach(function (x) {
-              if (Array.isArray(x.cves)) {
-                x.cves.forEach(function (c) {
-                  if (c && allCves.indexOf(c) < 0) allCves.push(c);
-                });
-              }
-            });
-            if (allCves.length) {
-              for (var ci = 0; ci < allCves.length; ci += 100) {
-                (function (chunk) {
-                  try {
-                    INTEL.lookup(chunk).catch(function (err) {
-                      console.warn("Background CVE intel lookup failed:", err);
-                    });
-                  } catch (err) {
-                    console.warn("Background CVE intel lookup invocation error:", err);
-                  }
-                })(allCves.slice(ci, ci + 100));
-              }
-            }
-            setUploadOpen(false);
-            log(
-              "IMPORT",
-              rows.length +
-                " findings from " +
-                batch.file +
-                (merge ? " merged into latest scan" : " as " + batch.label),
-            );
-            toast({
-              title: rows.length + " findings imported",
-              message:
-                batch.file +
-                " · " +
-                batch.tool +
-                (merge
-                  ? " · merged into the latest scan"
-                  : " · scan dated " + batch.date),
-            });
-          }}
+          onImport={runImport}
+          dupOf={dupOf}
+          sameScanOf={sameScanOf}
+          saving={importing}
         />
       ) : null}
       {/* each toast is its own status/alert region; the container isn't, so nothing is announced twice */}

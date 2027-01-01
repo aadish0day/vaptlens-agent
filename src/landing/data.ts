@@ -34,3 +34,11 @@ export var KERN: Record<number, number> = { 0: -0.1, 1: -0.03, 3: -0.02 };
 
 export var INSTALL_CMD =
   "cp .env.example .env   # then set POSTGRES_PASSWORD\ndocker compose up --build";
+
+/* figures already stated on the page, shown as number tickers below the plates */
+export var FIGURES: [number, string][] = [
+  [20, "scanner formats, parsed in your browser"],
+  [17, "findings in the bundled sample export"],
+  [5, "SLA clocks, from 14 to 360 days"],
+  [4, "compliance frameworks mapped"],
+];

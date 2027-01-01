@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { cx } from "@/ui/core";
 import { motion } from "motion/react";
 import { GLIDE, NONE, useReduced } from "@/ui/motion";
@@ -11,6 +11,24 @@ export function Tabs(props) {
   var reduced = useReduced();
   var layoutId = React.useId();
   var btnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  /* run 6: a tab row wider than its box scrolls; fade the edge that has more tabs past it, so it shows it scrolls */
+  var listRef = useRef<HTMLDivElement | null>(null);
+  useEffect(function () {
+    var el = listRef.current;
+    if (!el) return;
+    function mark() {
+      var more = el.scrollWidth - el.clientWidth;
+      el.setAttribute("data-more", more <= 1 ? "" : (el.scrollLeft > 1 ? "start " : "") + (el.scrollLeft < more - 1 ? "end" : ""));
+    }
+    mark();
+    el.addEventListener("scroll", mark, { passive: true });
+    var ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(mark) : null;
+    if (ro) ro.observe(el);
+    return function () {
+      el.removeEventListener("scroll", mark);
+      if (ro) ro.disconnect();
+    };
+  }, [tabs.length]);
 
   function select(lbl) {
     st[1](lbl);
@@ -47,6 +65,7 @@ export function Tabs(props) {
 
   return (
     <div
+      ref={listRef}
       className="vl-tabs"
       role="tablist"
       aria-label={props.label}

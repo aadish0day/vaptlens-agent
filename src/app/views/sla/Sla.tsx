@@ -1,178 +1,48 @@
-import { AuditTrail } from "@/app/components/AuditTrail";
+import { nOf } from "@/app/lib/common";
 import { PageHead } from "@/app/components/PageHead";
 import { openRow } from "@/app/components/utils";
-import { RO_REASON, SEV_LABEL, count } from "@/app/lib/common";
-import { saveFile, toCsv } from "@/app/lib/export";
+import { RO_REASON, SEV_LABEL, count, hostLabel } from "@/app/lib/common";
 import { EMPTY_FILTERS, batchLabelMap } from "@/app/lib/filters";
 import { SlaMatrix } from "@/app/views/metrics/SlaMatrix";
 import { SlaCalendar } from "@/app/views/sla/SlaCalendar";
-import { slaRange } from "@/app/views/sla/utils";
+import { slaNumbers, slaNumbersBig } from "@/app/views/sla/utils";
+import { BigWait, useBigScreen, useBigList } from "@/app/views/big/Big";
 import { SEV, SLA_DAYS, days } from "@/lib/data";
-import { AS_OF, SLA_DEFAULTS, localDay } from "@/lib/engine";
-import { AUDIT } from "@/lib/store";
-import React, { useEffect, useState } from "react";
+import { AS_OF, SLA_DEFAULTS } from "@/lib/engine";
+import { FINDINGS } from "@/lib/store";
+import React, { useState } from "react";
 import * as V from "@/ui";
 
 export function Sla(ctx) {
   var a = ctx.active,
-    se = useState(null),
-    vr = useState(null),
-    auditLen = (ctx.audit && ctx.audit.length) || 0,
-    auditHead =
-      auditLen && ctx.audit[0]
-        ? ctx.audit[0].hash || ctx.audit[0].at || auditLen
-        : "";
-  useEffect(
-    function () {
-      vr[1](null);
-    },
-    [auditLen, auditHead],
-  );
-  var bd = {};
-  ["critical", "high", "medium", "low", "info"].forEach(function (s) {
-    bd[s] = count(a, function (x) {
-      return x.sev === s && x.breached;
-    });
-  });
-  var proj = ["critical", "high", "medium", "low", "info"]
-    .map(function (s) {
-      var r = a.filter(function (x) {
-        return x.sev === s;
-      });
-      return {
-        severity: s,
-        sla: slaRange(r, s, ctx),
-        active: r.length,
-        breached: count(r, function (x) {
-          return x.breached;
-        }),
-        atRisk: count(r, function (x) {
-          return x.atRisk;
-        }),
-        avgDays: r.length
-          ? Math.round(
-              r.reduce(function (t, x) {
-                return t + x.daysLeft;
-              }, 0) / r.length,
-            )
-          : 0,
-      };
-    })
-    .filter(function (x) {
-      return x.active;
-    });
+    se = useState(null);
+  /* server mode: the same numbers from the server (FINDINGS.screen("sla")) and the short lists a page at a time */
+  var bigSla = useBigScreen(ctx, "sla");
+  var bigBreached = useBigList(ctx, ctx.big ? { breached: 1, sort: "sla", limit: 50 } : null);
+  var N = ctx.big ? slaNumbersBig(ctx, bigSla.data, bigBreached) : slaNumbers(ctx);
+  var bd = N.bd,
+    proj = N.proj,
+    months = N.months,
+    raci = N.raci,
+    breachedList = N.breachedList,
+    breachedN = N.breachedN,
+    unassignedCrit = N.unassignedCrit,
+    unassignedN = N.unassignedN,
+    aging = N.aging,
+    traj = N.traj;
   var batchLabels = batchLabelMap(ctx.batches);
-  /* the trend uses the same rules as today's number: exempt findings excluded, tier SLA, KEV due dates */
-  var months = ctx.batches.map(function (b) {
-    var r = ctx.data.filter(function (x) {
-      var s2 = ctx.stateOf(x.key);
-      return (
-        x.batch === b.id &&
-        x.lifecycle !== "Fixed" &&
-        s2 !== "fp" &&
-        s2 !== "accepted" &&
-        !ctx.isManFixed(x)
-      );
-    });
-    var br = count(r, function (x) {
-      var start0 = x.slaStart || x.firstSeen;
-      var lim = x.slaDays != null ? x.slaDays : SLA_DAYS[x.sev];
-      return (
-        days(start0, b.date) > lim ||
-        (x.kevDue && (!start0 || start0 <= x.kevDue) && x.kevDue < b.date)
-      );
-    });
-    var lbl = (batchLabels[b.id] || b.label || "").replace(" 20", " ’");
-    return {
-      id: b.id,
-      label: lbl,
-      pct: r.length ? Math.round((100 * (r.length - br)) / r.length) : 100,
-    };
-  });
-  var cur = a.length
-    ? Math.round(
-        (100 *
-          (a.length -
-            count(a, function (x) {
-              return x.breached;
-            }))) /
-          a.length,
-      )
-    : 100;
-  if (months.length) months[months.length - 1].pct = cur;
-  var raci = {};
-  a.forEach(function (x) {
-    var gg = ctx.g(x);
-    raci[gg.team] = raci[gg.team] || {};
-    raci[gg.team][gg.raci] = (raci[gg.team][gg.raci] || 0) + 1;
-    if (gg.team !== "SecOps") {
-      raci["SecOps"] = raci["SecOps"] || {};
-      if (x.sev === "critical") raci["SecOps"].A = (raci["SecOps"].A || 0) + 1;
-      else raci["SecOps"].I = (raci["SecOps"].I || 0) + 1;
-    }
-  });
-  var breachedList = a
-    .filter(function (x) {
-      return x.breached;
-    })
-    .sort(function (p, q) {
-      return p.daysLeft - q.daysLeft;
-    });
-  var unassignedCrit = a.filter(function (x) {
-    return x.sev === "critical" && !ctx.g(x).assigned;
-  });
-  var aging = [
-    ["0–30 days", 0, 30, "var(--heat-2)"],
-    ["31–90 days", 31, 90, "var(--heat-3)"],
-    ["91–180 days", 91, 180, "var(--heat-4)"],
-    ["180+ days", 181, 99999, "var(--heat-5)"],
-  ].map(function (bk) {
-    return {
-      label: bk[0],
-      color: bk[3],
-      values: ctx.batches.map(function (b) {
-        return count(ctx.data, function (x) {
-          var age = days(x.slaStart || x.firstSeen, b.date),
-            s2 = ctx.stateOf(x.key);
-          return (
-            x.batch === b.id &&
-            x.lifecycle !== "Fixed" &&
-            s2 !== "fp" &&
-            s2 !== "accepted" &&
-            !ctx.isManFixed(x) &&
-            age >= (bk[1] as number) &&
-            age <= (bk[2] as number)
-          );
-        });
-      }),
-    };
-  });
-  var traj = [
-    ["CISA KEV", "kev", "var(--threat-kev)"],
-    ["Zero-day", "zeroday", "var(--threat-zeroday)"],
-    ["Ransomware", "ransomware", "var(--threat-ransomware)"],
-    ["Exploitable", "exploitable", "var(--chart-2)"],
-  ].map(function (t) {
-    return {
-      label: t[0],
-      color: t[2],
-      dashed: t[1] === "ransomware",
-      values: ctx.batches.map(function (b) {
-        return count(ctx.data, function (x) {
-          var s2 = ctx.stateOf(x.key);
-          return (
-            x.batch === b.id &&
-            x.lifecycle !== "Fixed" &&
-            s2 !== "fp" &&
-            s2 !== "accepted" &&
-            !ctx.isManFixed(x) &&
-            x[t[1]]
-          );
-        });
-      }),
-    };
-  });
   function dispatch() {
+    if (!ctx.big) return dispatchRows(unassignedCrit);
+    FINDINGS.list({ sev: "critical", unassigned: 1, light: 1 }).then(
+      function (r) {
+        dispatchRows(r.rows || []);
+      },
+      function (er) {
+        ctx.toast({ title: "Couldn't load the unassigned criticals", message: er.message, tone: "danger" });
+      },
+    );
+  }
+  function dispatchRows(unassignedCrit) {
     var asg = {},
       teams = {},
       uniqTeams = [];
@@ -216,7 +86,7 @@ export function Sla(ctx) {
         };
       },
       {
-        title: unassignedCrit.length + " tickets dispatched",
+        title: nOf(unassignedCrit.length, "ticket") + " dispatched",
         message:
           "Unassigned Critical findings → " +
           (uniqTeams.length === 1 ? uniqTeams[0] : "owner teams"),
@@ -225,15 +95,20 @@ export function Sla(ctx) {
       detail,
     );
   }
+  if (ctx.big && !bigSla.data && !bigSla.error) return <BigWait title="SLA & RACI" />;
   return (
     <div className="page">
       <PageHead
         title={"SLA & RACI"}
         sub={
           "SLA windows: " +
-          SEV.map(function (s) {
-            return SEV_LABEL[s] + " " + ctx.sla[s] + "d";
-          }).join(" · ") +
+          SEV.filter(function (s) {
+            return s !== "info";
+          })
+            .map(function (s) {
+              return SEV_LABEL[s] + " " + ctx.sla[s] + "d";
+            })
+            .join(" · ") +
           (Object.keys(ctx.slaTier || {}).some(function (t) {
             return Object.keys(ctx.slaTier[t] || {}).length;
           })
@@ -241,7 +116,7 @@ export function Sla(ctx) {
             : "") +
           ". The clock starts at first detection (or at reopening) and is measured to " +
           AS_OF +
-          ". Accepted risks and false positives are exempt."
+          ". Info findings, accepted risks and false positives have no SLA."
         }
         actions={[
           <V.Button
@@ -264,12 +139,14 @@ export function Sla(ctx) {
             icon="ticket"
             restricted={ctx.readOnly}
             restrictedReason={RO_REASON}
-            disabled={!ctx.readOnly && !unassignedCrit.length}
+            disabled={!ctx.readOnly && !unassignedN}
             onClick={dispatch}
           >
-            {unassignedCrit.length
-              ? "Dispatch " + unassignedCrit.length + " critical tickets"
-              : "No unassigned criticals"}
+            {unassignedN
+              ? "Raise tickets for " +
+                unassignedN +
+                (unassignedN === 1 ? " unassigned critical" : " unassigned criticals")
+              : "Every critical has an owner"}
           </V.Button>,
         ]}
       />
@@ -371,11 +248,12 @@ export function Sla(ctx) {
           draggable={false}
         >
           {months.length ? (
-            <V.SlaTrend months={months} />
+            /* W3: not the Metrics "SLA compliance" (fixes on time + open breaches); this is open findings still in time */
+            <V.SlaTrend months={months} label="Latest scan" />
           ) : (
             <V.EmptyState
               title="No scans yet."
-              hint="Import a scan to see SLA compliance per scan."
+              hint="Import a scan to see how many open findings are within SLA per scan."
             />
           )}
         </V.WidgetCard>
@@ -383,7 +261,7 @@ export function Sla(ctx) {
           title="Breached findings"
           draggable={false}
           actions={
-            breachedList.length > 50 ? (
+            breachedN > 50 ? (
               <V.Button
                 size="sm"
                 variant="ghost"
@@ -398,12 +276,12 @@ export function Sla(ctx) {
                   ctx.showFindings();
                 }}
               >
-                {"View all " + breachedList.length + " in Findings"}
+                {"View all " + breachedN + " in Findings"}
               </V.Button>
             ) : null
           }
         >
-          {breachedList.length ? (
+          {breachedN ? (
             <>
               <div
                 className="stack"
@@ -420,16 +298,20 @@ export function Sla(ctx) {
                       )}
                     >
                       <V.SeverityBadge severity={x.sev} />
-                      <span className="breach-name">{x.name}</span>
+                      {/* H2 + H7: host:port tells look-alike rows apart; full text on hover */}
+                      <span className="breach-name" title={x.name + " · " + hostLabel(x)}>
+                        <span className="breach-t">{x.name}</span>
+                        <span className="breach-host">{hostLabel(x)}</span>
+                      </span>
                       <V.SlaPill status="breached" days={-x.daysLeft} />
                     </div>
                   );
                 })}
               </div>
-              {breachedList.length > 50 ? (
+              {breachedN > 50 ? (
                 <p className="up-help">
                   {"Showing top 50 of " +
-                    breachedList.length +
+                    breachedN +
                     " overdue findings."}
                 </p>
               ) : null}
@@ -465,88 +347,23 @@ export function Sla(ctx) {
             />
           </div>
         </V.WidgetCard>
-        <V.WidgetCard
-          title="Governance audit trail"
-          draggable={false}
-          actions={[
-            <V.Button
-              key="x"
-              size="sm"
-              variant="ghost"
-              icon="download"
-              onClick={function () {
-                saveFile(
-                  ctx,
-                  "vaptlens-audit-log-" + localDay() + ".csv",
-                  toCsv(
-                    [
-                      [
-                        "at",
-                        "user",
-                        "role",
-                        "action",
-                        "detail",
-                        "ref_json",
-                        "prev_hash",
-                        "hash",
-                      ],
-                    ].concat(
-                      ctx.audit
-                        .slice()
-                        .reverse()
-                        .map(function (x) {
-                          return [
-                            x.at,
-                            x.user || "",
-                            x.role,
-                            x.action,
-                            x.detail,
-                            x.ref ? JSON.stringify(x.ref) : "",
-                            x.prev || "",
-                            x.hash || "",
-                          ];
-                        }),
-                    ),
-                  ),
-                );
-              }}
-            >
-              Export CSV
-            </V.Button>,
-            <V.Button
-              key="v"
-              size="sm"
-              variant="ghost"
-              icon="shield-check"
-              onClick={function () {
-                AUDIT.verify().then(vr[1], function (e) {
-                  ctx.toast({
-                    title: "Couldn't verify the audit log",
-                    message: e.message,
-                    tone: "danger",
-                  });
-                });
-              }}
-            >
-              {vr[0]
-                ? vr[0].ok
-                  ? "Chain intact · " + vr[0].n
-                  : "Tampered at #" + vr[0].at
-                : "Verify chain"}
-            </V.Button>,
-          ]}
-        >
-          {ctx.audit.length ? (
-            <AuditTrail ctx={ctx} />
-          ) : (
-            <V.EmptyState
-              title="No governance actions yet."
-              hint="Assignments, tickets and status changes are logged here (last 500)."
-            />
-          )}
+        {/* U08: the audit log has its own page (Audit log, from the account menu, the palette and Administration) */}
+        <V.WidgetCard title="Governance audit trail" draggable={false}>
+          <div className="stack-tight">
+            <p className="up-help">
+              {ctx.audit.length
+                ? nOf(ctx.audit.length, "entry", "entries") + " loaded. Search, filter, verify the chain and export on the Audit log page."
+                : "Assignments, tickets and status changes are logged; read them on the Audit log page."}
+            </p>
+            <span>
+              <V.Button size="sm" icon="shield-check" onClick={function () { ctx.goPage("audit"); }}>
+                Open the audit log
+              </V.Button>
+            </span>
+          </div>
         </V.WidgetCard>
       </section>
-      <SlaCalendar ctx={ctx} />
+      <SlaCalendar ctx={ctx} big={bigSla.data} />
       <section className="grid-2">
         <V.WidgetCard title="Vulnerability aging by scan" draggable={false}>
           <div className="vl-static">

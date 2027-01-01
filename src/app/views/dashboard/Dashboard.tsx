@@ -1,28 +1,28 @@
 import { PageHead } from "@/app/components/PageHead";
+import { FirstRun } from "@/app/views/dashboard/FirstRun";
 import { SearchBox } from "@/app/components/SearchBox";
 import {
   SEV_LABEL,
   count,
-  cvssTxt,
   hostLabel,
   tagsOf,
   uniq,
+  toolName,
 } from "@/app/lib/common";
 import {
   canvasToPdfBlob,
   captureCanvas,
   saveFile,
   slug,
-  toCsv,
 } from "@/app/lib/export";
 import { EMPTY_FILTERS, biCtx } from "@/app/lib/filters";
 import { SavedViews } from "@/app/views/dashboard/SavedViews";
 import { byPosition, inGridOrder, packLayout } from "@/app/views/dashboard/layout";
 import { WidgetBody } from "@/app/views/dashboard/WidgetBody";
 import { WidgetBuilder } from "@/app/views/dashboard/WidgetBuilder";
-import { GRID, autoTitle, exposureItems } from "@/app/views/dashboard/utils";
+import { GRID, autoTitle, exposureItems, filteredCsv, historyRows } from "@/app/views/dashboard/utils";
 import { Findings } from "@/app/views/findings/Findings";
-import { addDays, applyFilters } from "@/app/views/findings/utils";
+import { applyFilters } from "@/app/views/findings/utils";
 import {
   CHART_LABEL,
   DEFAULT_LAYOUT,
@@ -32,7 +32,7 @@ import {
   TEMPLATE_THUMB,
 } from "@/lib/dash";
 import { AS_OF } from "@/lib/engine";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as V from "@/ui";
 
 /* V-DSH-09: the Auditor keeps its own layout (drag, resize: saved to its prefs) but doesn't build or remove widgets */
@@ -43,22 +43,39 @@ export function Dashboard(ctx) {
   var f = ctx.filters,
     setF = ctx.setFilters,
     bi = biCtx(ctx);
+  /* F4: a removed chip (or Clear all) takes its button away: focus the chip now at that place, else the first
+     slicer control, instead of <body> */
+  var chipsRef = useRef(null),
+    chipAt = useRef(-1),
+    slicerRef = useRef(null);
+  useEffect(function () {
+    if (chipAt.current < 0) return;
+    var i = chipAt.current,
+      a = document.activeElement;
+    chipAt.current = -1;
+    if (a && a !== document.body) return;
+    var bs = chipsRef.current ? chipsRef.current.querySelectorAll("button") : [],
+      t = bs[Math.min(i, bs.length - 1)] || (slicerRef.current && slicerRef.current.querySelector("input, button"));
+    if (t) t.focus();
+  });
   function set(k, v) {
     var o = Object.assign({}, f);
     o[k] = v;
     setF(o);
   }
+  /* one field, or several at once ({ host, severity }: a heatmap cell, D6) */
   function setCross(field, val) {
-    var c = Object.assign({}, f.cross);
-    if (val == null) delete c[field];
-    else c[field] = val;
+    var c = Object.assign({}, f.cross),
+      m = typeof field === "object" ? field : { [field]: val };
+    Object.keys(m).forEach(function (k) {
+      if (m[k] == null) delete c[k];
+      else c[k] = m[k];
+    });
     set("cross", c);
   }
   var rows = applyFilters(ctx.active, f, bi);
   var hist = applyFilters(
-    ctx.data.filter(function (x) {
-      return x.lifecycle !== "Fixed";
-    }),
+    historyRows(ctx),
     f,
     bi,
     null,
@@ -328,6 +345,8 @@ export function Dashboard(ctx) {
     return prev;
   }
   var Grid = GRID();
+  /* the first widget can't move earlier: its button is disabled, not dead */
+  var firstWidget = (ctx.dash.layout.slice().sort(byPosition)[0] || {}).i;
   var dated = uniq(
     ctx.batches.map(function (b) {
       return b.date;
@@ -342,17 +361,27 @@ export function Dashboard(ctx) {
     <div className="page">
       <PageHead
         title="Dashboard"
-        sub={
-          "Latest scan: " +
-          latestLabel +
-          (latestBatch && latestBatch.date ? " (" + latestBatch.date + ")" : "") +
-          (latestBatch &&
-          latestBatch.tools &&
-          latestLabel.indexOf(latestBatch.tools) < 0
-            ? " · " + latestBatch.tools
-            : "") +
-          ". Drag widgets by their header, resize from the corner, click any chart mark to filter."
-        }
+        sub={(function () {
+          /* SA15: no second copy of the date when the label already has it; a long tool list is cut to three
+             with the full list on hover (also listed per scan in the Data drawer) */
+          var d = latestBatch && latestBatch.date;
+          var tl =
+            latestBatch && latestBatch.tools && latestLabel.indexOf(latestBatch.tools) < 0
+              ? uniq(String(latestBatch.tools).split(/\s*\+\s*/).map(toolName))
+              : [];
+          return (
+            <>
+              {"Latest scan: " + latestLabel + (d && latestLabel.indexOf(d) < 0 ? " (" + d + ")" : "")}
+              {tl.length ? (
+                <span title={tl.length > 3 ? tl.join(", ") : undefined}>
+                  {" · " + tl.slice(0, 3).join(", ") + (tl.length > 3 ? " and " + (tl.length - 3) + " more tools" : "")}
+                </span>
+              ) : null}
+              {/* desktop only: phones can't drag or resize widgets */}
+              <span className="dash-drag-hint">{". Drag widgets by their header, resize from the corner, click any chart mark to filter."}</span>
+            </>
+          );
+        })()}
         actions={[
           <V.Button
             key="g"
@@ -474,45 +503,7 @@ export function Dashboard(ctx) {
                   saveFile(
                     ctx,
                     "vaptlens-findings-filtered.csv",
-                    toCsv(
-                      [
-                        [
-                          "severity",
-                          "finding",
-                          "host",
-                          "port",
-                          "cvss",
-                          "risk",
-                          "lifecycle",
-                          "tool",
-                          "cves",
-                          "first_seen",
-                          "sla_due",
-                          "sla_state",
-                          "fixed_at",
-                        ],
-                      ].concat(
-                        rows.map(function (x) {
-                          /* ISO dates (BUG-P10-02): the same in every time zone and locale */
-                          var open = x.lifecycle !== "Fixed";
-                          return [
-                            SEV_LABEL[x.sev],
-                            x.name,
-                            x.host,
-                            x.port,
-                            cvssTxt(x),
-                            x.risk,
-                            x.lifecycle,
-                            x.tool,
-                            x.cves.join(" "),
-                            String(x.firstSeen || "").slice(0, 10),
-                            open && x.firstSeen ? addDays(AS_OF, x.daysLeft || 0) : "",
-                            !open ? "closed" : x.breached ? "breached" : x.atRisk ? "due soon" : "on track",
-                            String(x.fixedAt || "").slice(0, 10),
-                          ];
-                        }),
-                      ),
-                    ),
+                    filteredCsv(rows, ctx),
                   );
                 },
               },
@@ -543,8 +534,10 @@ export function Dashboard(ctx) {
           />,
         ]}
       />
+      <FirstRun ctx={ctx} />
       <section className="grid-2 breach-row">
-        <V.WidgetCard title="Top critical breach risks" draggable={false}>
+        {/* D10: it lists exploitable, KEV and zero-day findings only (breach, above), so the title says so */}
+        <V.WidgetCard title="Highest-risk exploitable findings" draggable={false}>
           {breach.length ? (
             <V.BreachList
               onSelect={function (it, i) {
@@ -554,7 +547,9 @@ export function Dashboard(ctx) {
                 return {
                   title: x.name,
                   host: hostLabel(x),
+                  cve: (x.cves || [])[0],
                   risk: x.risk,
+                  severity: x.sev,
                   tags: tagsOf(x)
                     .filter(function (t) {
                       return t !== "exploitable" && t !== "breached";
@@ -574,7 +569,7 @@ export function Dashboard(ctx) {
           />
         </V.WidgetCard>
       </section>
-      <section className="slicer">
+      <section className="slicer" ref={slicerRef}>
         <div className="slicer-row">
           <SearchBox
             value={f.q}
@@ -769,7 +764,16 @@ export function Dashboard(ctx) {
           </span>
         </div>
         {chips.length ? (
-          <div className="chips">
+          <div
+            className="chips"
+            role="group"
+            aria-label="Filters in use"
+            ref={chipsRef}
+            onClickCapture={function (e) {
+              var bt = (e.target as HTMLElement).closest("button");
+              chipAt.current = bt ? [].indexOf.call(chipsRef.current.querySelectorAll("button"), bt) : -1;
+            }}
+          >
             {chips}
             {chips.length > 1 ? (
               <V.Button variant="ghost" size="sm" onClick={clear}>
@@ -930,7 +934,8 @@ export function Dashboard(ctx) {
                       type="button"
                       className="vl-icon-btn w-btn"
                       aria-label={"Move " + (w.title || autoTitle(w.cfg)) + " earlier"}
-                      title="Move earlier"
+                      title={w.i === firstWidget ? "Already the first widget" : "Move earlier"}
+                      disabled={w.i === firstWidget}
                       onClick={function () {
                         nudgeWidget(w.i, "earlier");
                       }}
@@ -956,7 +961,7 @@ export function Dashboard(ctx) {
                       type="button"
                       className="vl-icon-btn w-btn"
                       disabled={ctx.readOnly}
-                      title={ctx.readOnly ? DASH_RO : undefined}
+                      title={ctx.readOnly ? DASH_RO : "Edit widget"}
                       aria-label={"Edit " + (w.title || "widget")}
                       onClick={function () {
                         setBuilder(JSON.parse(JSON.stringify(w)));
@@ -969,7 +974,7 @@ export function Dashboard(ctx) {
                       type="button"
                       className="vl-icon-btn w-btn"
                       disabled={ctx.readOnly}
-                      title={ctx.readOnly ? DASH_RO : undefined}
+                      title={ctx.readOnly ? DASH_RO : "Remove widget"}
                       aria-label={"Remove " + (w.title || "widget")}
                       onClick={function () {
                         var prevD = removeWidget(w.i),

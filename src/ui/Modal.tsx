@@ -1,11 +1,13 @@
 import React from "react";
 import { Icon } from "@/ui/Icon";
-import { useDialog } from "@/ui/core";
+import { backdropMayClose, useDialog, useOverlayMoved } from "@/ui/core";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { AnimatePresence, motion } from "motion/react";
 import { EASE_OUT, BASE, SURFACE, LEAVE, NONE, useReduced } from "@/ui/motion";
 
 /* exit animates when the caller passes open={false}; a caller that unmounts the Modal skips it */
 export function Modal(props) {
+  useOverlayMoved(props.open);
   return (
     <AnimatePresence>
       {props.open === false ? null : <ModalInner key="modal" {...props} />}
@@ -15,16 +17,40 @@ export function Modal(props) {
 
 export function ModalInner(props) {
   /* onCloseGuard: a question to confirm before closing by backdrop, Esc or ×, when the dialog holds unsaved work */
+  /* asked with the one confirm pattern (ConfirmDialog), not the browser's confirm() */
+  var ask = React.useState(false);
   function close() {
-    if (props.onCloseGuard && !window.confirm(props.onCloseGuard)) return;
+    if (props.onCloseGuard) {
+      ask[1](true);
+      return;
+    }
     if (props.onClose) props.onClose();
   }
   var ref = useDialog(close);
   var reduced = useReduced();
   /* a press that starts inside the panel and is released on the scrim (text selection) doesn't close */
   var downOutside = React.useRef(false);
-  return (
+  var guard = (
+    <ConfirmDialog
+      key="guard"
+      open={ask[0]}
+      title={props.onCloseGuard || ""}
+      confirmLabel="Discard"
+      cancelLabel="Keep editing"
+      onCancel={function () {
+        ask[1](false);
+      }}
+      onConfirm={function () {
+        ask[1](false);
+        if (props.onClose) props.onClose();
+      }}
+    >
+      What you entered here is lost.
+    </ConfirmDialog>
+  );
+  return [
     <motion.div
+      key="m"
       className="vl-overlay vl-overlay-center"
       initial={{ opacity: 0 }}
       animate={{
@@ -36,7 +62,7 @@ export function ModalInner(props) {
         downOutside.current = e.target === e.currentTarget;
       }}
       onClick={function (e) {
-        if (e.target === e.currentTarget && downOutside.current) close();
+        if (e.target === e.currentTarget && downOutside.current && backdropMayClose()) close();
         downOutside.current = false;
       }}
     >
@@ -88,8 +114,9 @@ export function ModalInner(props) {
           <footer className="vl-modal-foot">{props.footer}</footer>
         ) : null}
       </motion.div>
-    </motion.div>
-  );
+    </motion.div>,
+    guard,
+  ];
 }
 
 /* ---------- Drawer ---------- */

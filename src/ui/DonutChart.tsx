@@ -46,6 +46,8 @@ export function DonutChart(props) {
     );
   }
   var gap = 0.035,
+    HIT = 0.4 /* U5: about 24 px of arc at the outer edge, the least a slice's hit area spans */,
+    small = [],
     sel = useSel(props);
   return (
     <div className="vl-chart vl-donut">
@@ -60,9 +62,29 @@ export function DonutChart(props) {
           var a0 = (acc / total) * Math.PI * 2,
             a1 = ((acc + d.value) / total) * Math.PI * 2;
           acc += d.value;
+          /* a thin slice gets a wider transparent hit area round its middle (the drawn arc stays true to the data) */
+          var mid = (a0 + a1) / 2,
+            hit = !props.static && a1 - a0 < HIT ? arc(mid - HIT / 2, mid + HIT / 2) : null;
+          if (hit) small.push({ label: d.label, d: hit });
+          function pick() {
+            sel[1](d.label);
+          }
           return (
-            <path
+            <g
               key={d.label}
+              className="vl-slice-g"
+              onClick={pick}
+              role={props.static ? null : "button"}
+              tabIndex={props.static ? null : 0}
+              aria-label={d.label + ": " + d.value}
+              onKeyDown={function (e) {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  pick();
+                }
+              }}
+            >
+            <path
               d={arc(a0 + gap / 2, Math.max(a0 + gap / 2 + 0.01, a1 - gap / 2))}
               className={cx(
                 "vl-slice",
@@ -77,21 +99,24 @@ export function DonutChart(props) {
                     }
                   : null
               }
-              onClick={function () {
-                sel[1](d.label);
-              }}
-              role={props.static ? null : "button"}
-              tabIndex={props.static ? null : 0}
-              aria-label={d.label + ": " + d.value}
-              onKeyDown={function (e) {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  sel[1](d.label);
-                }
-              }}
-            >
+            />
+            {hit ? <path className="vl-topo-hit" d={hit} /> : null}
               <title>{d.label + ": " + d.value}</title>
-            </path>
+            </g>
+          );
+        })}
+        {/* the same hit areas again on top, so a neighbouring slice drawn later doesn't cover them */}
+        {small.map(function (h) {
+          return (
+            <path
+              key={"hit-" + h.label}
+              className="vl-topo-hit vl-slice-hit"
+              d={h.d}
+              aria-hidden="true"
+              onClick={function () {
+                sel[1](h.label);
+              }}
+            />
           );
         })}
         <text className="vl-donut-total" x={C} y={C + 4} textAnchor="middle">

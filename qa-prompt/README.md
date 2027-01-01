@@ -1,5 +1,12 @@
 # VAPTLens deep test prompt (run-3), split to save tokens
 
+## Page audit (newest, run this first)
+Detailed tests for each of the 11 pages, with scripts that check the numbers against the scan files themselves: [`pages/README.md`](pages/README.md).
+```
+Read qa-prompt/pages/README.md, set up the throwaway stack, then run tools/page-audit and report bugs and gaps per page.
+```
+
+## Older full suite (run-3)
 `test.md` and `QA-PROMPT.md` in the repo root are older single-file versions of this plan; run-3 doesn't use them.
 
 **Load per session:** `core.md` + **one** phase file + only the `ref/` files that phase lists. Don't load everything.

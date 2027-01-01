@@ -42,6 +42,7 @@ export function UsersModal(p) {
   }
   var form = ad[0];
   return (
+    <>
     <V.Modal
       title="Users"
       subtitle="Accounts on this server. The role decides what each person can change; the server enforces it on every request."
@@ -62,11 +63,21 @@ export function UsersModal(p) {
                 key="s"
                 variant="primary"
                 loading={busy[0]}
-                disabled={
-                  !form.username ||
-                  passwordIssues(form.password, form.username).length > 0
-                }
                 onClick={function () {
+                  if (busy[0]) return;
+                  /* SA18: say what's missing and put the cursor there, instead of a grey button */
+                  var pi = passwordIssues(form.password, form.username),
+                    fields: any = document.querySelectorAll(".eng-grid input");
+                  if (!form.username.trim() || pi.length) {
+                    err[1](
+                      !form.username.trim()
+                        ? "Enter a username."
+                        : "The temporary password needs " + pi.join(", ") + ".",
+                    );
+                    var f = fields[!form.username.trim() ? 0 : 2];
+                    if (f) f.focus();
+                    return;
+                  }
                   busy[1](true);
                   err[1]("");
                   AUTH.addUser(form).then(
@@ -169,6 +180,7 @@ export function UsersModal(p) {
             input={{
               value: form.username,
               autoCapitalize: "none",
+              maxLength: 32,
               placeholder: "username",
               onChange: function (e) {
                 ad[1](
@@ -385,34 +397,13 @@ export function UsersModal(p) {
                         {self ? null : (
                           <button
                             type="button"
-                            aria-label={
-                              (cu[0] === u.id ? "Confirm delete " : "Delete ") +
-                              u.username
-                            }
-                            title={
-                              cu[0] === u.id
-                                ? "Click again to delete"
-                                : "Delete account"
-                            }
-                            className={
-                              "vl-icon-btn" +
-                              (cu[0] === u.id ? " is-danger" : "")
-                            }
+                            className="up-edit is-danger"
+                            aria-label={"Delete account " + u.username}
                             onClick={function () {
-                              if (cu[0] !== u.id) {
-                                cu[1](u.id);
-                                setTimeout(function () {
-                                  cu[1](null);
-                                }, 5000);
-                                return;
-                              }
-                              cu[1](null);
-                              act(function () {
-                                return AUTH.removeUser(u.id);
-                              }, "Account deleted");
+                              cu[1](u);
                             }}
                           >
-                            <V.Icon name="x" size={14} />
+                            Delete
                           </button>
                         )}
                       </span>
@@ -425,5 +416,26 @@ export function UsersModal(p) {
         </div>
       )}
     </V.Modal>
+    <V.ConfirmDialog
+      open={!!cu[0]}
+      title={cu[0] ? "Delete the account " + cu[0].username + "?" : ""}
+      confirmLabel="Delete account"
+      onCancel={function () {
+        cu[1](null);
+      }}
+      onConfirm={function () {
+        var u = cu[0];
+        cu[1](null);
+        act(function () {
+          return AUTH.removeUser(u.id);
+        }, "Account deleted");
+      }}
+    >
+      <p>
+        {(cu[0] && cu[0].name ? cu[0].name + " (" + cu[0].username + ")" : cu[0] ? cu[0].username : "") +
+          " can no longer sign in and is signed out now. What they did stays in the audit log. To pause an account instead, use Disable."}
+      </p>
+    </V.ConfirmDialog>
+    </>
   );
 }

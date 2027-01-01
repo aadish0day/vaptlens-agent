@@ -19,7 +19,7 @@ export function FunnelChart(props) {
               <span
                 className="vl-funnel-bar"
                 style={{
-                  width: Math.max(2, pct) + "%",
+                  ["--pct" as any]: Math.max(2, pct) + "%",
                   background: s.color || "var(--chart-1)",
                 }}
               />

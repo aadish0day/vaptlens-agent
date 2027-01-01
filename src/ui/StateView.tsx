@@ -53,7 +53,20 @@ export function StateView(props) {
                 : 132
         }
       />
-      <h3 className="vl-state-title">{props.title || p[1]}</h3>
+      {/* a full-page state is the page's heading (h1, focusable like .page-title); in a card it stays h3 */}
+      {props.page ? (
+        <h1 className="vl-state-title page-title" tabIndex={-1}>
+          {props.title || p[1]}
+        </h1>
+      ) : (
+        /* level: the heading level under the page's outline (default 3, inside a card under an h2); the look comes
+           from .vl-state-title either way */
+        React.createElement(
+          "h" + Math.min(6, Math.max(2, props.level || 3)),
+          { className: "vl-state-title" },
+          props.title || p[1],
+        )
+      )}
       <p className="vl-state-body">{props.children || p[2]}</p>
       {props.action ? (
         <div className="vl-state-actions">{props.action}</div>

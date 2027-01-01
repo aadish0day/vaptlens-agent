@@ -52,9 +52,21 @@ export function Heatmap(props) {
               <span
                 key={r.host + s}
                 className={cx("vl-heat-cell", dim && "is-dim")}
+                /* D6: a cell picks its host and severity (onCell) and is reached by keyboard like the host button */
                 onClick={function () {
-                  sel[1](r.host);
+                  if (props.onCell) props.onCell(r.host, s);
+                  else sel[1](r.host);
                 }}
+                onKeyDown={function (e) {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  if (props.onCell) props.onCell(r.host, s);
+                  else sel[1](r.host);
+                }}
+                role="button"
+                tabIndex={0}
+                aria-pressed={props.onCell ? props.cellSelected === r.host + " " + s : undefined}
+                aria-label={r.host + " · " + SEV_LABEL[s] + ": " + v}
                 title={r.host + " · " + SEV_LABEL[s] + ": " + v}
               >
                 <span

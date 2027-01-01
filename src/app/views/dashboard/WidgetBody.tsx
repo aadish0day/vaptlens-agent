@@ -1,5 +1,5 @@
-import { SEV_LABEL, count } from "@/app/lib/common";
-import { exposureItems } from "@/app/views/dashboard/utils";
+import { SEV_LABEL, count, nOf } from "@/app/lib/common";
+import { exposureItems, historyRows, topHosts } from "@/app/views/dashboard/utils";
 import { applyFilters } from "@/app/views/findings/utils";
 import {
   GroupedBarChart,
@@ -25,11 +25,7 @@ export function WidgetBody(p) {
   /* a chart ignores the cross-filter on its own dimension so it keeps showing every category */
   if (own && f.cross[own] != null)
     src = applyFilters(
-      c.history || TIME_DIMS[own]
-        ? ctx.data.filter(function (x) {
-            return x.lifecycle !== "Fixed";
-          })
-        : ctx.active,
+      c.history || TIME_DIMS[own] ? historyRows(ctx) : ctx.active,
       f,
       bi,
       own,
@@ -85,8 +81,8 @@ export function WidgetBody(p) {
           <span className="vl-label">
             {MEASURE_LABEL[c.measure || "count"] +
               " · " +
-              p.rows.length +
-              " findings in view"}
+              nOf(p.rows.length, "finding") +
+              " in view"}
           </span>
         </div>
       );
@@ -109,26 +105,8 @@ export function WidgetBody(p) {
         />
       );
     case "hostrisk":
-      var hm = {};
-      p.rows.forEach(function (x) {
-        var o =
-          hm[x.host] ||
-          (hm[x.host] = {
-            host: x.host,
-            score: 0,
-            crit: 0,
-          });
-        o.score += x.risk;
-        if (x.sev === "critical") o.crit++;
-      });
-      var hs = Object.keys(hm)
-        .map(function (k) {
-          return hm[k];
-        })
-        .sort(function (a, b) {
-          return b.score - a.score;
-        })
-        .slice(0, 5);
+      /* D5: the host's asset score (0–1000, worst finding leads), as Asset Inventory ranks hosts */
+      var hs = topHosts(p.rows, 5);
       if (!hs.length)
         return <V.EmptyState title="No findings match the current filters." />;
       return (
@@ -179,6 +157,12 @@ export function WidgetBody(p) {
             onSelect={function (v) {
               dc.setCross("host", v);
             }}
+            /* D6: a cell filters by its host and its severity; the same cell again clears both */
+            cellSelected={f.cross.host && f.cross.severity ? f.cross.host + " " + SEV.find(function (s) { return SEV_LABEL[s] === f.cross.severity; }) : null}
+            onCell={function (hh, s) {
+              var same = f.cross.host === hh && f.cross.severity === SEV_LABEL[s];
+              dc.setCross({ host: same ? null : hh, severity: same ? null : SEV_LABEL[s] });
+            }}
             rows={ag.labels.map(function (hh) {
               var r = ag.groups[hh];
               return {
@@ -205,20 +189,28 @@ export function WidgetBody(p) {
         },
         bi,
       );
-      var scatterPoints: any[] = [];
+      /* LAG2: one point per spot (category, CVSS to 0.1, severity) with how many findings sit there, not one per
+         finding: points on one spot were drawn over each other, and at 15k findings the chart was 64k DOM nodes, most of
+         the page's memory outside the JS heap */
+      var spots: Record<string, any> = {},
+        scatterPoints: any[] = [];
       src.forEach(function (x) {
         if (!(x.cvss > 0)) return; /* no score is not a score of 0 */
         var vals = [].concat(dimValue(x, scatterGroup, bi));
         vals.forEach(function (cat) {
-          if (agS.labels.indexOf(cat) >= 0) {
-            scatterPoints.push({
-              category: cat,
-              cvss: x.cvss,
-              severity: x.sev,
-              name: x.name,
-            });
+          if (agS.labels.indexOf(cat) < 0) return;
+          var cv = Math.round(x.cvss * 10) / 10,
+            k = cat + "\n" + cv + "\n" + x.sev,
+            sp = spots[k];
+          if (!sp) {
+            sp = spots[k] = { category: cat, cvss: cv, severity: x.sev, name: x.name, n: 0 };
+            scatterPoints.push(sp);
           }
+          sp.n++;
         });
+      });
+      scatterPoints.forEach(function (sp) {
+        if (sp.n > 1) sp.name = nOf(sp.n, "finding") + ", e.g. " + sp.name;
       });
       return (
         <div className={xf ? undefined : "vl-static"}>

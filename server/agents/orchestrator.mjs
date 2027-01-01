@@ -193,8 +193,16 @@ export async function triageFinding(rawFinding, options = {}) {
       "Track",
     justification: prioritizerOutput.justification ?? "",
     enrichment: enrichmentOutput,
-    remediation: finalRemediation,
+    /* _engine: which model wrote the text, or that it is a local template (shown on screen, counted by the prompt comparison) */
+    remediation: finalRemediation
+      ? Object.assign({}, finalRemediation, {
+          _engine: lastEval?.passed
+            ? lastRem?.engine ?? null
+            : { asked: lastRem?.engine?.asked ?? null, answered: "local/safe-abstention", template: true, why: ["no draft passed verification: a safe 'insufficient data' answer replaces it"] },
+        })
+      : finalRemediation,
     evaluation: lastEval?.output ?? null,
+    evaluationEngine: lastEval?.engine ?? null,
     verified,
     needs_review: needsReview,
     retries,
@@ -314,6 +322,11 @@ export async function evaluatePromptStrategies(
     let hallucinatedCveCount = 0;
     let incorrectFixCount = 0;
     let abstentionCount = 0;
+    /* which model really wrote and checked each answer: a row built from local templates or same-model checks
+       isn't a comparison of prompts on an AI model */
+    let templateCount = 0;
+    let crossModelCount = 0;
+    const answeredBy = {};
 
     const maxRetries =
       options.maxRetries !== undefined
@@ -344,6 +357,11 @@ export async function evaluatePromptStrategies(
           : triageRes.remediation || {};
       const evalOut = triageRes.evaluation || {};
       const abstained = rem.status === "insufficient_data";
+      const remEngine = (maxRetries === 0 && lastRemTrace?.engine) || triageRes.remediation?._engine || null;
+      if (!remEngine || remEngine.template) templateCount++;
+      const by = remEngine?.answered || "unknown";
+      answeredBy[by] = (answeredBy[by] || 0) + 1;
+      if (triageRes.evaluationEngine?.crossModel) crossModelCount++;
 
       if (abstained) {
         abstentionCount++;
@@ -416,6 +434,9 @@ export async function evaluatePromptStrategies(
       incorrectFixRate: total > 0 ? incorrectFixCount / total : 0,
       abstentionCount,
       abstentionRate: total > 0 ? abstentionCount / total : 0,
+      templateCount,
+      crossModelCount,
+      answeredBy,
     });
   }
 

@@ -8,19 +8,19 @@ A row never seen in any DOM state = missing crawl state or dead UI. `{…}` = dy
 | Goals.tsx:227 | V.Checkbox | {SEV_LABEL[s2]} | onChange | {function () { var l = (g.filter.sev \|\| []).filter(function (x) { return x !== s2; }); if (} |  |  |
 | Goals.tsx:242 | V.Checkbox | CISA KEV | onChange | {function (v) { setF("kev", v); }} |  |  |
 | Goals.tsx:249 | V.Checkbox | On attack path | onChange | {function (v) { setF("path", v); }} |  |  |
-| Goals.tsx:299 | V.Button | Cancel | onClick | {function () { openEd(null); }} |  |  |
-| Goals.tsx:307 | V.Button | Save goal | onClick | {function () { save(g); }} | disabled={!g.name.trim() \|\| (g.type === "time" && !g.due)} | variant=primary |
-| Goals.tsx:357 | button | {"Edit " + x.name} | onClick | {function () { openEd(JSON.parse(JSON.stringify(x))); }} |  | type=button |
-| Goals.tsx:367 | button | {"Delete " + x.name} | onClick | {function () { if (ed[0] && ed[0].id === x.id) openEd(null); ctx.setGoals( ctx.goals.filter} |  | type=button |
-| Metrics.tsx:50 | V.KpiCard | {label} | onClick | {onClick} |  |  |
-| Metrics.tsx:165 | V.Button | Weekly digest | onClick | {function () { dg[1](digestMd(ctx)); }} |  |  |
-| Metrics.tsx:174 | V.Button | KPIs as CSV | onClick | {function () { saveFile(ctx, "vaptlens-kpis-" + localDay() + ".csv", buildCsv()); }} |  |  |
-| Metrics.tsx:186 | V.Modal | Weekly digest | onClose | {function () { dg[1](null); }} |  | variant=primary |
-| Metrics.tsx:194 | V.Button | Copy | onClick | {function () { try { navigator.clipboard.writeText(dg[0]).then( function () { ctx.toast({ t} |  |  |
-| Metrics.tsx:217 | V.Button | Download .md | onClick | {function () { saveFile(ctx, "vaptlens-digest-" + localDay() + ".md", dg[0]); }} |  | variant=primary |
-| Metrics.tsx:428 | tr | {…} {…} {…} {…} | onClick | {function (e: any) { if (e.target.closest("button, a, input, select")) return; goF({ sev: [} |  |  |
-| Metrics.tsx:437 | button | {"Filter findings by " + SEV_LABEL[s] + " severity"} | onClick | {function () { goF({ sev: [SEV_LABEL[s]] }); }} |  | type=button |
+| Goals.tsx:301 | V.Button | Cancel | onClick | {function () { openEd(null); }} |  |  |
+| Goals.tsx:309 | V.Button | Save goal | onClick | {function () { save(g); }} | disabled={!g.name.trim() \|\| (g.type === "time" && (!g.due \|\| g.due < AS_OF)) /* a typed past date wo} | variant=primary |
+| Goals.tsx:362 | button | {"Edit " + x.name} | onClick | {function () { openEd(JSON.parse(JSON.stringify(x))); }} |  | type=button |
+| Goals.tsx:372 | button | {"Delete " + x.name} | onClick | {function () { if (ed[0] && ed[0].id === x.id) openEd(null); ctx.setGoals( ctx.goals.filter} |  | type=button |
+| Metrics.tsx:51 | V.KpiCard | {label} | onClick | {onClick} |  |  |
+| Metrics.tsx:166 | V.Button | Weekly digest | onClick | {function () { dg[1](digestMd(ctx)); }} |  |  |
+| Metrics.tsx:175 | V.Button | Export KPIs CSV | onClick | {function () { saveFile(ctx, "vaptlens-kpis-" + localDay() + ".csv", buildCsv()); }} |  |  |
+| Metrics.tsx:187 | V.Modal | Weekly digest | onClose | {function () { dg[1](null); }} |  | variant=primary |
+| Metrics.tsx:195 | V.Button | Copy | onClick | {function () { try { navigator.clipboard.writeText(dg[0]).then( function () { ctx.toast({ t} |  |  |
+| Metrics.tsx:218 | V.Button | Download .md | onClick | {function () { saveFile(ctx, "vaptlens-digest-" + localDay() + ".md", dg[0]); }} |  | variant=primary |
+| Metrics.tsx:427 | tr | {…} {…} {…} {…} | onClick | {function (e: any) { if (e.target.closest("button, a, input, select")) return; goF({ sev: [} |  |  |
+| Metrics.tsx:436 | button | {"Filter findings by " + SEV_LABEL[s] + " severity"} | onClick | {function () { goF({ sev: [SEV_LABEL[s]] }); }} |  | type=button |
 | Metrics.tsx:506 | V.Button | {"Filter open findings by " + SEV_LABEL[s] + " (" + nSev + ")"} | onClick | {function () { goF({ sev: [SEV_LABEL[s]] }); }} |  | variant=ghost |
 | Metrics.tsx:642 | button | {…} | onClick | {function () { ctx.openHost(x.host); }} |  | type=button |
-| SlaMatrix.tsx:54 | input | {"Default SLA " + s2} | onChange,onBlur | {function (e) { var raw = e.target.value; draft[1](function (prev) { var next = Object.assi} |  | type=number |
-| SlaMatrix.tsx:115 | input | {"Tier " + t + " SLA " + s2} | onChange | {function (e) { var n = JSON.parse(JSON.stringify(tier)); n[t] = n[t] \|\| {}; var v = parseI} |  | type=number |
+| SlaMatrix.tsx:63 | input | {"Default SLA " + s2} | onChange,onBlur | {function (e) { var raw = e.target.value; draft[1](function (prev) { var next = Object.assi} |  | type=number |
+| SlaMatrix.tsx:117 | input | {"Tier " + t + " SLA " + s2} | onChange | {function (e) { var n = JSON.parse(JSON.stringify(tier)); n[t] = n[t] \|\| {}; var raw = e.ta} |  | type=number |

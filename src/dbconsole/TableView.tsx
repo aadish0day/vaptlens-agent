@@ -586,7 +586,11 @@ export function TableView(props: { ctx: Ctx; schema: string; name: string; initi
               onApply={(g) => {
                 setGroups(g);
                 setPage(1);
-                if (!g.length) setShowFilters(false);
+                if (!g.length) {
+                  setShowFilters(false);
+                  /* the panel closes with its Clear button: focus the Filter button that opened it (F4) */
+                  requestAnimationFrame(() => document.querySelector<HTMLElement>(`[aria-controls="${filtersId}"]`)?.focus());
+                }
               }}
             />
           ) : null}
@@ -1024,10 +1028,14 @@ function Grid(props: {
     setAct({ r, c });
     cellAt(r, c)?.focus();
   }
+  /* after PageUp/PageDown: rows is a new array on every render, so wait until the new page's cells replaced the
+     focused one (focus fell to <body> or is still in the table), then focus the same position */
   useEffect(() => {
     if (!refocus.current) return;
+    const el = cellAt(ar, ac), now = document.activeElement;
+    if (!el || el === now) return;
     refocus.current = false;
-    cellAt(ar, ac)?.focus();
+    if (!now || now === document.body || tableRef.current?.contains(now)) el.focus();
   }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
   /* the focused cell (not an editor) of this grid, if any */
   const focusedCell = () => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BOARD, KERN, PLATES, WORD } from "@/landing/data";
+import { BOARD, FIGURES, KERN, PLATES, WORD } from "@/landing/data";
 import { motionPaused, startScene } from "@/landing/scene";
 
 /* the app lives at /app/; the landing page is the site root */
@@ -204,7 +204,7 @@ export function Landing() {
                     browser, and autonomously reason about real exposure.
                   </p>
                   <div className="lx-cta">
-                    <button className="lx-btn pri" type="button" data-go="5">
+                    <button className="lx-btn pri lx-shine" type="button" data-go="5">
                       Run it locally →
                     </button>
                     <button className="lx-btn" type="button" data-go="2">
@@ -435,6 +435,42 @@ export function Landing() {
               })}
             </nav>
           </div>
+        </section>
+        {/* figures already stated in the plates; they blur-fade in and roll up once, on entering view */}
+        <section className="lx-figs" aria-label="VAPTLens Agent in figures">
+          {FIGURES.map(function (f, i) {
+            return (
+              <div
+                className="lx-fig"
+                data-bf=""
+                key={f[1]}
+                style={{ ["--i" as any]: i }}
+              >
+                <span className="lx-num">
+                  <span className="lx-sr">{f[0]}</span>
+                  {String(f[0])
+                    .split("")
+                    .map(function (d, j) {
+                      return (
+                        <span
+                          className="lx-dg"
+                          aria-hidden="true"
+                          key={j}
+                          style={{ ["--d" as any]: d, ["--j" as any]: j }}
+                        >
+                          <span>
+                            {"0123456789".split("").map(function (n) {
+                              return <span key={n}>{n}</span>;
+                            })}
+                          </span>
+                        </span>
+                      );
+                    })}
+                </span>
+                <span className="lx-fig-l">{f[1]}</span>
+              </div>
+            );
+          })}
         </section>
         <footer className="lx-after">
           <span>

@@ -69,8 +69,46 @@ export var SSVC_TREE = {
   "active|yes|total": ["Attend", "Act", "Act"],
 };
 
+/* CLS1: the text classifiers read is the vulnerability's own: its name and its description up to the first fact a
+   parser appended about the host, the scan or the record ("Service: …", "Plugin family: …", "Host OS: …",
+   "Credentialed scan: no." — parsers.ts lines(); row() joins them into one line, so the label marks where they start).
+   The facts stay in desc for people. Matching words in them filed every Nessus item under A07 ("credential") and
+   T1068 ("kernel" in Host OS). Labels that carry the vulnerability's own text (OpenVAS Insight/Impact/Affected/
+   Detection method, Qualys Impact, Vulnerable software, Issue type) are not cut points. Keep in step with the labels
+   parsers.ts passes to lines() (tests/audit-regression.mjs checks). */
+export var FACT_LABELS = [
+  "Service", "Host OS", "Host OS (Nmap guess)", "MAC address", "IP address", "Credentialed scan", "Server banner", "SSL",
+  "CISA known exploited", "Exploit available", "Exploit maturity", "Metasploit module", "Used by malware",
+  "No longer supported by the vendor", "Other IDs", "OSVDB", "Plugin family", "Attachment", "Nikto test", "Data source",
+  "First found", "EPSS", "Upgrade path", "Licence", "Ecosystem", "Found in", "Matched at", "Extracted", "Other locations",
+];
+/* lines() labels that scanners also write inside their own text (OpenVAS "CPE: …" in a detection result, Acunetix
+   "Package: … Version: …" in its details), so they never mark where the facts start; what they label is the
+   vulnerability's component, not the host or the scan */
+export var TEXT_LABELS = ["Insight", "Impact", "Affected", "Detection method", "Vulnerable software", "Issue type", "CPE", "Package", "Path", "Method", "File", "Source", "Published", "Confidence"];
+var FACT_AT = new RegExp(
+  "(?:^|\\s)(?:" +
+    FACT_LABELS.map(function (l) {
+      return l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }).join("|") +
+    "): ",
+);
+/* the last answer is kept: OWASP, SSVC and the exploit rules each ask about the same finding in turn, and cleaning a
+   long description again for each was part of the pause on a large import */
+var about = [{}, {}, ""];
+export function aboutText(f) {
+  var name = f && f.name,
+    desc = f && f.desc;
+  if (name === about[0] && desc === about[1]) return about[2];
+  /* one line: the rules look for phrases ("cross-site scripting"), and a description keeps its line breaks */
+  var d = String(desc || "").replace(/\s+/g, " "),
+    m = FACT_AT.exec(d);
+  about = [name, desc, String(name || "") + " " + (m ? d.slice(0, m.index) : d)];
+  return about[2];
+}
+
 export function ssvcOf(f, asset) {
-  var txt = (f.name + " " + (f.desc || "")).toLowerCase(),
+  var txt = aboutText(f).toLowerCase(),
     pv = parseVector(f.vector);
   /* CISA: active = reliable evidence of exploitation in the wild (KEV); PoC = public exploit or proven in our own test */
   var exploitation = f.kev
@@ -177,7 +215,7 @@ export function riskModel(f, asset) {
 }
 
 export function computeExploitable(f) {
-  var txt = (f.name + " " + (f.desc || "") + " " + (f.sol || "")).toLowerCase(),
+  var txt = (aboutText(f) + " " + (f.sol || "")).toLowerCase(),
     s = 0;
   if (f.cves && f.cves.length) s += 2;
   if (f.cvss >= 9) s += 2;

@@ -68,6 +68,7 @@ export function Wizard(props) {
                 <span className="vl-wiz-label">
                   {x.title}
                   {x.optional ? <small> optional</small> : null}
+                  {k < i ? <span className="vl-sr"> (done)</span> : null}
                 </span>
               </button>
             </li>

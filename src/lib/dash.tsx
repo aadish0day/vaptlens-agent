@@ -175,7 +175,7 @@ export function dimValue(f, key, ctx) {
     case "unpatchedAge":
       return f.ageDays > 180 ? "Unpatched > 6 months" : "Unpatched < 6 months";
     case "owaspCategory":
-      return f.owasp || "Uncategorised";
+      return f.owasp || "Unmapped";
     case "agingBucket":
       return f.ageDays <= 30
         ? "0–30 days"
@@ -456,7 +456,7 @@ export function GroupedBarChart(props) {
                 y={H - 8}
                 textAnchor="middle"
               >
-                {String(l).length > 12 ? String(l).slice(0, 11) + "…" : l}
+                {i % Math.ceil(labels.length / 6 || 1) ? "" : String(l).length > 12 ? String(l).slice(0, 11) + "…" : l}
               </text>
             </g>
           );

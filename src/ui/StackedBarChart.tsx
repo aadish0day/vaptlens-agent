@@ -20,6 +20,28 @@ export function StackedBarChart(props) {
   var bw = (W - padL) / Math.max(1, labels.length),
     w = Math.min(48, bw * 0.6),
     sel = useSel(props);
+  /* H5: dense charts cut every label to "S…"; label every step-th bar with room for ~14 characters instead
+     (each bar keeps its full label in the tooltip) */
+  var longest = Math.max.apply(
+    null,
+    labels.map(function (l) {
+      return String(l).length;
+    }).concat([1]),
+  );
+  var step = Math.max(1, Math.ceil((Math.min(longest, 14) * 6.6 + 8) / bw));
+  /* lay the labels out left to right: edge labels anchor inward, and one that would touch the previous is dropped */
+  var axis = {},
+    lastEnd = -Infinity;
+  labels.forEach(function (l, i) {
+    if (i % step) return;
+    var t = fit(String(l), bw * step - 4),
+      tw = t.length * 6.6,
+      c = padL + i * bw + bw / 2,
+      left = Math.min(Math.max(c - tw / 2, 2), W - 2 - tw);
+    if (left < lastEnd + 6) return;
+    lastEnd = left + tw;
+    axis[i] = { t: t, x: left };
+  });
   return (
     <div className="vl-chart">
       <svg
@@ -76,14 +98,11 @@ export function StackedBarChart(props) {
                   />
                 ) : null;
               })}
-              <text
-                className="vl-axis"
-                x={x + w / 2}
-                y={H - 8}
-                textAnchor="middle"
-              >
-                {fit(String(l), bw - 4)}
-              </text>
+              {axis[i] ? (
+                <text className="vl-axis" x={axis[i].x} y={H - 8} textAnchor="start">
+                  {axis[i].t}
+                </text>
+              ) : null}
             </g>
           );
         })}

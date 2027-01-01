@@ -1,15 +1,18 @@
 import { PageHead } from "@/app/components/PageHead";
-import { RO_REASON, count, uniq } from "@/app/lib/common";
+import { RO_REASON, count, uniq, nOf } from "@/app/lib/common";
 import { saveFile } from "@/app/lib/export";
 import { assetsCsv, parseAssetCsv } from "@/app/lib/integrations";
-import { hostProfiles } from "@/app/views/assets/utils";
-import { assetBand, assetRisk, localDay } from "@/lib/engine";
+import { hostProfiles, hostProfilesBig, lsRisk, registersOf } from "@/app/views/assets/utils";
+import { BigWait, useBigScreen } from "@/app/views/big/Big";
+import { assetBand, assetRisk, localDay, unitRisk } from "@/lib/engine";
 import { readFileText } from "@/lib/store";
 import React, { useRef, useState } from "react";
 import * as V from "@/ui";
 
 export function Assets(ctx) {
-  var hp0 = hostProfiles(ctx),
+  /* server mode: per-host counts and the registers from the server (FINDINGS.screen("assets")) */
+  var bigA = useBigScreen(ctx, "assets");
+  var hp0 = ctx.big ? hostProfilesBig(ctx, bigA.data) : hostProfiles(ctx),
     max = 1000,
     bf = useState("All"),
     hq = useState(""),
@@ -60,14 +63,33 @@ export function Assets(ctx) {
           return x.rows;
         }),
       );
+      var big = !!ctx.big;
+      var sum = function (f) {
+        return r.reduce(function (t, x) {
+          return t + f(x);
+        }, 0);
+      };
       return {
         bu: b,
         hosts: r.length,
-        score: assetRisk(rows),
-        open: rows.length,
-        crit: count(rows, function (x) {
-          return x.sev === "critical";
-        }),
+        /* UX3: from its hosts' scores, the same way in both modes */
+        score: unitRisk(
+          r.map(function (x) {
+            return x.score;
+          }),
+        ),
+        open: big
+          ? sum(function (x) {
+              return x.n;
+            })
+          : rows.length,
+        crit: big
+          ? sum(function (x) {
+              return x.counts.critical || 0;
+            })
+          : count(rows, function (x) {
+              return x.sev === "critical";
+            }),
         jewels: count(r, function (x) {
           return x.tier === 1;
         }),
@@ -76,104 +98,27 @@ export function Assets(ctx) {
     .sort(function (a, b) {
       return b.score - a.score;
     });
-  var reg = [];
-  var zdBy = {};
-  ctx.active
-    .filter(function (x) {
-      return x.zeroday;
-    })
-    .forEach(function (x) {
-      var disp = String(x.name || "")
-        .replace(/\s+/g, " ")
-        .trim();
-      var k = disp.toLowerCase();
-      if (!zdBy[k]) {
-        zdBy[k] = {
-          name: disp,
-          hosts: [],
-          cves: [],
-          crit: 0,
-        };
-      }
-      zdBy[k].hosts.push(x.host);
-      (x.cves || []).forEach(function (c) {
-        if (c) zdBy[k].cves.push(c);
-      });
-      if (x.sev === "critical") zdBy[k].crit++;
-    });
-  Object.keys(zdBy)
-    .map(function (k) {
-      var z = zdBy[k],
-        cves = uniq(z.cves);
-      return {
-        kind: "zeroday",
-        name: z.name,
-        detail: cves.join(", ") || "No CVE yet",
-        hosts: uniq(z.hosts).length,
-        criticals: z.crit,
-      };
-    })
-    .sort(function (a, b) {
-      return (
-        b.hosts - a.hosts ||
-        b.criticals - a.criticals ||
-        a.name.localeCompare(b.name)
-      );
-    })
-    .forEach(function (item) {
-      reg.push(item);
-    });
-  var eolBy = {};
-  ctx.active
-    .filter(function (x) {
-      return x.eol;
-    })
-    .forEach(function (x) {
-      var raw = String(x.name || "").trim();
-      var n =
-        raw.replace(/ \(EOL\)| End-of-Life|Outdated /gi, "").trim() || raw;
-      var k = n.toLowerCase();
-      if (!eolBy[k]) {
-        eolBy[k] = {
-          name: n,
-          hosts: [],
-          crit: 0,
-        };
-      }
-      eolBy[k].hosts.push(x.host);
-      if (x.sev === "critical") eolBy[k].crit++;
-    });
-  Object.keys(eolBy)
-    .map(function (k) {
-      return {
-        kind: "eol",
-        name: eolBy[k].name,
-        detail: "End of life",
-        hosts: uniq(eolBy[k].hosts).length,
-        criticals: eolBy[k].crit,
-      };
-    })
-    .sort(function (a, b) {
-      return (
-        b.hosts - a.hosts ||
-        b.criticals - a.criticals ||
-        a.name.localeCompare(b.name)
-      );
-    })
-    .forEach(function (item) {
-      reg.push(item);
-    });
+  /* zero-day and end-of-life registers (registersOf; the server's in server mode) */
+  /* LAG: the registry shows the 100 entries reaching the most hosts (zero-days first); drawing all of them (3,743 on
+     the 36 labs) held the page for half a second */
+  var regAll = ctx.big ? (bigA.data ? bigA.data.zeroday.concat(bigA.data.eol) : []) : registersOf(ctx.active),
+    regN = ctx.big ? (bigA.data ? (bigA.data.zerodayN || 0) + (bigA.data.eolN || 0) : 0) : regAll.length,
+    reg = regAll.slice(0, 100);
+  if (ctx.big && !bigA.data && !bigA.error) return <BigWait title="Asset Inventory" />;
   return (
     <div className="page">
       <PageHead
         title="Asset Inventory"
         sub={
-          hp0.length +
-          " hosts · " +
-          count(hp0, function (x) {
-            return x.tier === 1;
-          }) +
-          " crown jewels · asset risk 0–1000 (Severe 850+, High 700+, Medium 500+)."
+          nOf(hp0.length, "host") +
+          " ever scanned · " +
+          nOf(
+            count(hp0, function (x) {
+              return x.tier === 1;
+            }),
+            "crown jewel",
+          ) +
+          " · asset risk 0–1000 (Severe 850+, High 700+, Medium 500+)."
         }
         actions={[
           <V.SegmentedControl
@@ -213,7 +158,7 @@ export function Assets(ctx) {
                   saveFile(
                     ctx,
                     "vaptlens-assets-" + localDay() + ".csv",
-                    assetsCsv(ctx),
+                    assetsCsv(ctx, ctx.big ? bigA.data : null),
                   );
                 },
               },
@@ -241,7 +186,8 @@ export function Assets(ctx) {
                 });
                 return;
               }
-              var got = parseAssetCsv(t, ctx),
+              var skip = [],
+                got = parseAssetCsv(t, ctx, skip),
                 n = Object.assign({}, ctx.assets),
                 k = Object.keys(got);
               if (k.length === 0) {
@@ -261,15 +207,28 @@ export function Assets(ctx) {
                 "CMDB",
                 f0.name +
                   ": " +
-                  k.length +
-                  " assets imported (owner, business unit, tier, exposure)",
+                  nOf(k.length, "asset") + " imported (owner, business unit, tier, exposure)",
               );
               ctx.toast({
                 title:
                   k.length === 1
                     ? "1 asset imported"
-                    : k.length + " assets imported",
-                message: "Risk, SSVC and attack paths recalculated.",
+                    : nOf(k.length, "asset") + " imported",
+                /* D3: cells it couldn't read are named; the stored value stays */
+                message: skip.length
+                  ? nOf(skip.length, "cell") +
+                    " not recognised, so left as stored: " +
+                    skip
+                      .slice(0, 8)
+                      .map(function (s) {
+                        return s.host + " " + s.field + " \u201c" + s.value + "\u201d";
+                      })
+                      .join(", ") +
+                    (skip.length > 8 ? " and " + (skip.length - 8) + " more" : "") +
+                    ". Risk, SSVC and attack paths recalculated."
+                  : "Risk, SSVC and attack paths recalculated.",
+                tone: skip.length ? "info" : undefined,
+                sticky: skip.length ? true : undefined,
               });
             })
             .catch(function (er) {
@@ -302,14 +261,13 @@ export function Assets(ctx) {
                 </span>
                 <span className="bu-band">{assetBand(b.score)}</span>
                 <span className="up-meta">
-                  {b.hosts +
-                    " hosts · " +
+                  {nOf(b.hosts, "host") +
+                    " · " +
                     b.open +
                     " open · " +
                     b.crit +
                     " critical · " +
-                    b.jewels +
-                    " crown jewels"}
+                    nOf(b.jewels, "crown jewel")}
                 </span>
               </button>
             );
@@ -477,6 +435,11 @@ export function Assets(ctx) {
           draggable={false}
         >
           <V.ExposureRegistry items={reg} />
+          {regN > reg.length ? (
+            <p className="toc-help">
+              {"The " + reg.length + " reaching the most hosts, of " + regN.toLocaleString() + ". Filter the findings by EOL or zero-day for the rest."}
+            </p>
+          ) : null}
         </V.WidgetCard>
       ) : null}
     </div>

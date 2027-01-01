@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { PageHead } from "@/app/components/PageHead";
 import { openRow } from "@/app/components/utils";
 import {
@@ -197,7 +198,7 @@ export function AttackPaths(ctx) {
           }
         />
         <V.KpiCard
-          label="Crown Jewels reachable"
+          label="Crown jewels reachable"
           value={g.reached.length + " / " + g.jewels.length}
           sub={
             "Tier 1 assets on at least one path" +
@@ -573,6 +574,7 @@ export function AttackPaths(ctx) {
                         }
                         target="_blank"
                         rel="noreferrer"
+                        title={x.id + " " + x.name + " on attack.mitre.org (opens a new tab)"}
                         style={{
                           ["--w" as any]: Math.min(1, x.n / 6),
                         }}
@@ -580,7 +582,7 @@ export function AttackPaths(ctx) {
                         <b>{x.id}</b>
                         <span>{x.name}</span>
                         <small>
-                          {x.n + " findings · " + x.hostN + " hosts"}
+                          {nOf(x.n, "finding") + " · " + nOf(x.hostN, "host")}
                         </small>
                       </a>
                     );

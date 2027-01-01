@@ -1,6 +1,6 @@
 import React from "react";
 import { Icon } from "@/ui/Icon";
-import { useDialog } from "@/ui/core";
+import { backdropMayClose, useDialog } from "@/ui/core";
 
 function SheetInner(props) {
   var ref = useDialog(props.onClose);
@@ -8,7 +8,7 @@ function SheetInner(props) {
     <div
       className="vl-sheet-scrim"
       onMouseDown={function (e) {
-        if (e.target === e.currentTarget) props.onClose();
+        if (e.target === e.currentTarget && backdropMayClose()) props.onClose();
       }}
     >
       <div

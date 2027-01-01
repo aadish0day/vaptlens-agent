@@ -1,4 +1,5 @@
-import { digestMd } from "@/app/automation/utils";
+import { digestMd, digestMdBig } from "@/app/automation/utils";
+import { FINDINGS } from "@/lib/store";
 import { hostLabel, uniq } from "@/app/lib/common";
 import { saveFile } from "@/app/lib/export";
 import { localDay } from "@/lib/engine";
@@ -26,12 +27,24 @@ export function Palette(p) {
           return {
             k: "v" + v[0],
             label: "Go to " + v[1],
-            hint: String(i === 9 ? 0 : i + 1),
+            hint: i < 10 ? String(i === 9 ? 0 : i + 1) : "", /* keys 1–9 and 0 only (LB13) */
             run: function () {
               ctx.go(v[0]);
             },
           };
         })
+        .concat(
+          (p.pages || []).map(function (v) {
+            return {
+              k: "v" + v[0],
+              label: "Go to " + v[1],
+              hint: "",
+              run: function () {
+                ctx.go(v[0]);
+              },
+            };
+          }),
+        )
         .concat([
           {
             k: "a-up",
@@ -64,6 +77,26 @@ export function Palette(p) {
             label: "Copy weekly digest (Markdown)",
             hint: "action",
             run: function () {
+              /* server mode: written from the server's report numbers */
+              if (ctx.big) {
+                FINDINGS.screen("report").then(
+                  function (rd) {
+                    var tb = digestMdBig(ctx, rd);
+                    navigator.clipboard.writeText(tb).then(
+                      function () {
+                        ctx.toast({ title: "Digest copied" });
+                      },
+                      function () {
+                        saveFile(ctx, "vaptlens-digest-" + localDay() + ".md", tb);
+                      },
+                    );
+                  },
+                  function (e) {
+                    ctx.toast({ title: "Couldn't write the digest", message: e.message, tone: "danger" });
+                  },
+                );
+                return;
+              }
               var t = digestMd(ctx);
               try {
                 navigator.clipboard.writeText(t).then(
@@ -205,7 +238,7 @@ export function Palette(p) {
                   />
                 ) : null}
                 <span>{it.label}</span>
-                <kbd>{it.hint}</kbd>
+                {it.hint ? <kbd>{it.hint}</kbd> : null}
               </li>
             );
           })}

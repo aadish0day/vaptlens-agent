@@ -42,17 +42,8 @@ export function browserSave(ctx, filename: string, data: any) {
 
 /* spreadsheet formula injection guard (OWASP): a cell starting with = + - @ tab or CR is prefixed with ' */
 
-export function csvCell(v) {
-  v = (v == null ? "" : String(v)).replace(/\0/g, "");
-  var trimmed = v.trimStart();
-  if (
-    !/^[+\-]?\d+(\.\d+)?$/.test(trimmed) &&
-    (/^[=+\-@|%]/.test(trimmed) || /^[=+\-@\t\r\n|%]/.test(v))
-  ) {
-    v = "'" + trimmed;
-  }
-  return /[",\r\n\t;]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
-}
+export { csvCell } from "../../../server/csv.mjs";
+import { csvCell } from "../../../server/csv.mjs";
 
 export function toCsv(rows) {
   return (

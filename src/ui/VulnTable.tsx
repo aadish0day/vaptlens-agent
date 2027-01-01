@@ -44,7 +44,8 @@ export var COLS = [
   },
   {
     key: "lifecycle",
-    label: "Status",
+    /* LB16: what the scans say (New, Open, Not re-scanned…); the team's workflow status is the "Work" column */
+    label: "Lifecycle",
     w: "96px",
   },
   {
@@ -71,7 +72,8 @@ export function cmp(a, b, key, num) {
 
 export function VulnTable(props) {
   var rows0 = props.rows || [];
-  /* sort can be controlled (props.sort + props.onSortChange) so the app can remember it */
+  /* sort can be controlled (props.sort + props.onSortChange) so the app can remember it. Default: severity first
+     (Criticals on top), then risk (owner, 31 Dec: B22 reversed) */
   var s0 = useState(
     props.sort || {
       key: "severity",
@@ -103,9 +105,18 @@ export function VulnTable(props) {
       (b.risk || 0) - (a.risk || 0)
     );
   });
+  var allSorted = rows; /* onOpen gets the whole sorted list: the drawer steps through it (previous / next) */
   if (props.limit) rows = rows.slice(0, props.limit);
   var reduced = useReduced();
   var animRows = !reduced && rows.length <= LAYOUT_MAX;
+  /* run 6: a filter that swaps rows without changing their count moves rows too (ids only below LAYOUT_MAX) */
+  var rowSig = animRows
+    ? rows
+        .map(function (r) {
+          return r.id;
+        })
+        .join(",")
+    : "";
   /* optional multi-select: props.selectable + props.selected (array of row ids) + props.onSelectChange(ids) */
   var selOn = !!props.selectable,
     sel = {};
@@ -218,7 +229,9 @@ export function VulnTable(props) {
                         }
                       : null
                   }
-                  className={c.num ? "is-num" : null}
+                  className={
+                    c.num ? "is-num" : c.key === "name" ? "vl-th-name" : null
+                  }
                   aria-sort={
                     on
                       ? (s[0].dir === 1) ===
@@ -269,6 +282,9 @@ export function VulnTable(props) {
                   {
                     key: r.id,
                     layout: animRows ? "position" : undefined,
+                    /* measure only when a sort, an opened detail or the row set can move rows: a column resize or a
+                       density change re-renders the table without 100 row measurements (F3) */
+                    layoutDependency: animRows ? s[0].key + s[0].dir + "|" + ex[0] + "|" + rowSig : undefined,
                     transition: animRows
                       ? Object.assign({}, ROW, {
                           delay: Math.min(ri, STEP_CAP) * STEP,
@@ -279,8 +295,11 @@ export function VulnTable(props) {
                       open && "is-open",
                       sel[r.id] && "is-selected",
                     ),
+                    /* SA10: with onOpen the row opens the finding drawer (decisions in view, table keeps its place);
+                       without it, the old inline expansion */
                     onClick: function () {
-                      ex[1](open ? null : r.id);
+                      if (props.onOpen) props.onOpen(r, allSorted);
+                      else ex[1](open ? null : r.id);
                     },
                   },
                 ] as any[]
@@ -288,8 +307,11 @@ export function VulnTable(props) {
                 [
                   selOn ? (
                     <td
+                      className="vl-td-chk"
                       onClick={function (e) {
                         e.stopPropagation();
+                        /* the whole cell selects, not only the small box */
+                        if (e.target === e.currentTarget) toggleRow(r.id, e.shiftKey);
                       }}
                     >
                       <input
@@ -304,12 +326,14 @@ export function VulnTable(props) {
                       />
                     </td>
                   ) : null,
-                  <td>
+                  <td className="vl-td-tog">
                     <button
                       type="button"
                       className="vl-row-toggle"
-                      aria-expanded={open}
-                      aria-label={(open ? "Collapse " : "Expand ") + r.name}
+                      aria-expanded={props.onOpen ? undefined : open}
+                      aria-haspopup={props.onOpen ? "dialog" : undefined}
+                      aria-label={(props.onOpen ? "Open " : open ? "Collapse " : "Expand ") + r.name}
+                      title={props.onOpen ? "Open details" : open ? "Hide details" : "Show details"}
                     >
                       <Icon
                         name={open ? "chevron-down" : "chevron-right"}
@@ -317,10 +341,12 @@ export function VulnTable(props) {
                       />
                     </button>
                   </td>,
-                  <td>
+                  <td className="vl-td-sev" title={r.sevNote || undefined}>
                     <SeverityBadge severity={r.severity} />
+                    {/* L5: the vendor's rating is far below the CVSS; say so (full note on hover) */}
+                    {r.sevNote ? <span className="vl-sevnote">vendor rating</span> : null}
                   </td>,
-                  <td>
+                  <td className="vl-td-namecell">
                     <div className="vl-td-name">
                       <span className="vl-td-title">{r.name}</span>
                       {r.merged > 1 ? (
@@ -333,11 +359,12 @@ export function VulnTable(props) {
                       })}
                     </div>
                   </td>,
-                  <td className="is-mono">{r.host}</td>,
-                  <td className="is-mono is-num">
+                  /* SA5/H4: long hosts (file paths, image names) wrap inside a capped column instead of widening the table */
+                  <td className="is-mono vl-td-host">{r.host}</td>,
+                  <td className="is-mono is-num vl-td-cvss" data-label="CVSS">
                     {r.cvss != null ? r.cvss.toFixed(1) : "—"}
                   </td>,
-                  <td>
+                  <td className="vl-td-life">
                     <LifecycleText value={r.lifecycle} />
                   </td>,
                 ]
@@ -348,7 +375,9 @@ export function VulnTable(props) {
                       return (
                         <td
                           key={c.key}
+                          data-label={c.label}
                           className={cx(
+                            "vl-td-extra",
                             c.mono && "is-mono",
                             c.num && "is-num",
                             c.muted && "vl-td-muted",
@@ -360,7 +389,7 @@ export function VulnTable(props) {
                     }),
                   )
                   .concat([
-                    <td key="tool" className="vl-td-muted">
+                    <td key="tool" className="vl-td-muted vl-td-tool">
                       {r.tool}
                     </td>,
                   ]),

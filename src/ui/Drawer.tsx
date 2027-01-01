@@ -1,11 +1,12 @@
 import React from "react";
 import { Icon } from "@/ui/Icon";
-import { cx, useDialog } from "@/ui/core";
+import { backdropMayClose, cx, useDialog, useOverlayMoved } from "@/ui/core";
 import { AnimatePresence, motion } from "motion/react";
 import { EASE_OUT, BASE, SURFACE, LEAVE, NONE, useReduced } from "@/ui/motion";
 
 /* ---------- Drawer ---------- */
 export function Drawer(props) {
+  useOverlayMoved(props.open);
   return (
     <AnimatePresence>
       {props.open === false ? null : <DrawerInner key="drawer" {...props} />}
@@ -33,6 +34,7 @@ export function DrawerInner(props) {
         if (
           e.target === e.currentTarget &&
           downOutside.current &&
+          backdropMayClose() &&
           props.onClose
         )
           props.onClose();

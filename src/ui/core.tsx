@@ -102,6 +102,34 @@ export function useLayer(open, onClose, wrapRef) {
   );
 }
 
+/* U03b: a centred tooltip (max 240 px) next to the edge of a drawer, dialog or the screen gets cut off: align it to
+   the trigger's start or end instead when centring would cross the edge */
+export function tipAlign(el) {
+  if (!el) return "";
+  var r = el.getBoundingClientRect(),
+    box = el.closest("[role=dialog], .vl-drawer, .vl-modal"),
+    b = box ? box.getBoundingClientRect() : { left: 0, right: window.innerWidth },
+    half = 120 + 8,
+    mid = r.left + r.width / 2;
+  if (mid - half < b.left) return "start";
+  if (mid + half > b.right) return "end";
+  return "";
+}
+
+/* U03b: when a dialog or drawer opened or closed less than 400 ms ago, a click on a backdrop is the second click of
+   a double click (the first opened or closed the layer above): it must not close the layer under it */
+var overlayAt = 0;
+export function overlayMoved() {
+  overlayAt = Date.now();
+}
+export function backdropMayClose() {
+  return Date.now() - overlayAt > 400;
+}
+/* for wrappers that keep the inner layer mounted while it animates out: the close starts when open turns false */
+export function useOverlayMoved(open) {
+  useEffect(overlayMoved, [open]);
+}
+
 export function useDialog(onClose) {
   var ref = React.useRef(null);
   var cb = React.useRef(onClose);
@@ -111,6 +139,7 @@ export function useDialog(onClose) {
       el = ref.current,
       token = {};
     LAYERS.push(token);
+    overlayMoved();
     /* the page behind an open dialog or drawer doesn't scroll (BUG-P09-06); the last one to close unlocks it */
     if (LAYERS.length === 1) document.documentElement.style.overflow = "hidden";
     function focusables() {
@@ -120,12 +149,25 @@ export function useDialog(onClose) {
               'button:not([disabled]),[href],input:not([disabled]):not([type="hidden"]),select,textarea,[tabindex]:not([tabindex="-1"])',
             ),
             function (x) {
-              return x.offsetParent !== null;
+              /* tabindex -1 = out of the Tab order (roving tabs, radios): not a place to start or wrap to */
+              return x.offsetParent !== null && x.getAttribute("tabindex") !== "-1";
             },
           )
         : [];
     }
     var f = focusables();
+    /* a field's value when the dialog opened or the field first got focus: only a field the user changed keeps the first Esc */
+    var start = new WeakMap();
+    function remember(e) {
+      var t = e.target;
+      if (t && "value" in t && !start.has(t)) start.set(t, t.value);
+    }
+    if (el) {
+      Array.prototype.forEach.call(el.querySelectorAll("input,textarea"), function (x) {
+        start.set(x, x.value);
+      });
+      el.addEventListener("focusin", remember);
+    }
     if (el && !el.contains(document.activeElement))
       (f[1] || f[0] || el).focus();
     function onKey(e) {
@@ -143,6 +185,7 @@ export function useDialog(onClose) {
             (ae.tagName === "INPUT" &&
               /^(text|search|email|url|)$/.test(ae.type || ""))) &&
           ae.value &&
+          start.get(ae) !== ae.value &&
           !ae.hasAttribute("data-esc-closes")
         ) {
           ae.blur();
@@ -181,10 +224,12 @@ export function useDialog(onClose) {
     }
     document.addEventListener("keydown", onKey, true);
     return function () {
+      overlayMoved();
       var i = LAYERS.indexOf(token);
       if (i >= 0) LAYERS.splice(i, 1);
       if (!LAYERS.length) document.documentElement.style.overflow = "";
       document.removeEventListener("keydown", onKey, true);
+      if (el) el.removeEventListener("focusin", remember);
       if (prev && prev.focus)
         try {
           prev.focus();

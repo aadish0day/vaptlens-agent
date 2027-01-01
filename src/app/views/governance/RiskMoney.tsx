@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { openRow } from "@/app/components/utils";
 import { SEV_LABEL, hostLabel } from "@/app/lib/common";
 import { saveFile, toCsv } from "@/app/lib/export";
@@ -132,7 +133,7 @@ export function RiskMoney(p) {
         <V.KpiCard
           label="Annualised loss exposure"
           value={money(R.total, cur)}
-          sub={"estimate across " + R.hosts.length + " assets"}
+          sub={"estimate across " + nOf(R.hosts.length, "asset")}
           icon="gauge"
           tone="critical"
         />
@@ -195,7 +196,7 @@ export function RiskMoney(p) {
                   )}
                 >
                   <V.SeverityBadge severity={x.f.sev} />
-                  <span className="breach-name">
+                  <span className="breach-name" title={x.f.name + " · " + hostLabel(x.f)}>
                     {x.f.name + " · " + hostLabel(x.f)}
                   </span>
                   <span className="vl-mono diff-host">{money(x.ale, cur)}</span>

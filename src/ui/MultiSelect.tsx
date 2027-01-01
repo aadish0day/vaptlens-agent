@@ -72,7 +72,7 @@ export function MultiSelect(props) {
           else o[1](true);
         }}
         onKeyDown={function (e) {
-          if (e.key === "ArrowDown" && !o[0]) {
+          if (e.key === "ArrowDown") {
             e.preventDefault();
             o[1](true);
             setTimeout(function () {

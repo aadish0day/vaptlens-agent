@@ -7,19 +7,19 @@ A row never seen in any DOM state = missing crawl state or dead UI. `{…}` = dy
 | BoardSummary.tsx:122 | V.Button | Copy text | onClick | {copy} |  |  |
 | BoardSummary.tsx:125 | V.Button | Full report | onClick | {function () { ctx.go("report"); }} |  | variant=ghost |
 | BoardSummary.tsx:168 | V.KpiCard | Compliance gaps | onClick | {function () { p.setTab("Frameworks"); }} |  |  |
-| ExceptionRegister.tsx:280 | V.SegmentedControl | Show | onChange | {function (v) { flt[1](v.split(" · ")[0]); }} |  |  |
-| ExceptionRegister.tsx:302 | V.Button | {"Export " + list.length + " visible row(s)"} | onClick | {csv} |  | variant=ghost |
-| ExceptionRegister.tsx:326 | form | {…} {…} | onSubmit | {renew} |  |  |
-| ExceptionRegister.tsx:328 | input | Renewal reason | onChange | {function (e) { why[1](e.target.value); }} |  |  |
-| ExceptionRegister.tsx:382 | input | {"Select " + r.f.name} | onChange | {function () { sel[1]( on ? sel[0].filter(function (x) { return x !== r.k; }) : sel[0].conc} |  | type=checkbox |
-| ExceptionRegister.tsx:401 | button | {…} | onClick | {function () { ctx.openFinding(r.k); }} |  | type=button |
-| ExceptionRegister.tsx:441 | V.Button | {ownReq ? "Requested by you — another administrator must approve" : undefined} | onClick | {function () { ctx.decideRequest([r.k], true); }} | disabled={ownReq} | variant=primary |
-| ExceptionRegister.tsx:465 | V.Button | Revoke | onClick | {function () { revoke(r); }} |  | variant=ghost |
-| ExceptionRegister.tsx:478 | V.Button | Request | onClick | {function () { startRequest(r.k); }} |  | variant=ghost |
-| ExceptionRegister.tsx:489 | V.Button | Request | onClick | {function () { ctx.openFinding(r.k); }} |  | variant=ghost |
+| ExceptionRegister.tsx:281 | V.SegmentedControl | Show | onChange | {function (v) { flt[1](v.split(" · ")[0]); }} |  |  |
+| ExceptionRegister.tsx:303 | V.Button | {"Export " + list.length + " visible row(s)"} | onClick | {csv} |  | variant=ghost |
+| ExceptionRegister.tsx:327 | form | {…} {…} | onSubmit | {renew} |  |  |
+| ExceptionRegister.tsx:329 | input | Renewal reason | onChange | {function (e) { why[1](e.target.value); }} |  |  |
+| ExceptionRegister.tsx:383 | input | {"Select " + r.f.name} | onChange | {function () { sel[1]( on ? sel[0].filter(function (x) { return x !== r.k; }) : sel[0].conc} |  | type=checkbox |
+| ExceptionRegister.tsx:402 | button | {…} | onClick | {function () { ctx.openFinding(r.k); }} |  | type=button |
+| ExceptionRegister.tsx:442 | V.Button | {ownReq ? "Requested by you — another administrator must approve" : undefined} | onClick | {function () { ctx.decideRequest([r.k], true); }} | disabled={ownReq} | variant=primary |
+| ExceptionRegister.tsx:466 | V.Button | Revoke | onClick | {function () { revoke(r); }} |  | variant=ghost |
+| ExceptionRegister.tsx:479 | V.Button | Request | onClick | {function () { startRequest(r.k); }} |  | variant=ghost |
+| ExceptionRegister.tsx:490 | V.Button | Request | onClick | {function () { ctx.openFinding(r.k); }} |  | variant=ghost |
 | Frameworks.tsx:133 | button | {…} {…} {x.gaps ? ( {…} ) : ( No gaps )} {…} {…} | onClick | {function () { sel[1](x.fw.id); op[1](null); }} |  | type=button |
 | Frameworks.tsx:165 | V.Button | Use its SLA windows | onClick | {applyPreset} | restricted={!ctx.isAdmin} |  |
-| Frameworks.tsx:175 | V.Button | Evidence CSV | onClick | {csv} |  | variant=ghost |
+| Frameworks.tsx:175 | V.Button | Export evidence CSV | onClick | {csv} |  | variant=ghost |
 | Frameworks.tsx:195 | button | {…} {…} {…} {…} {n ? ( {…} ) : null} | onClick | {function () { op[1](openC ? null : i); }} | disabled={!n} | type=button |
 | Frameworks.tsx:247 | button | {…} | onClick | {function () { ctx.openHost(x.host); }} |  | type=button |
 | Governance.tsx:58 | V.Tabs |  | onChange | {setTab} |  |  |
@@ -28,5 +28,5 @@ A row never seen in any DOM state = missing crawl state or dead UI. `{…}` = dy
 | Policies.tsx:119 | V.Toggle | {roTip} | onChange | {function (v) { set( { twoPerson: v, }, "Two-person approval " + (v ? "on" : "off"), ); }} | disabled={ro} |  |
 | Policies.tsx:137 | select | {roTip} | onChange | {function (e) { set( { currency: e.target.value, }, "Currency → " + e.target.value, ); }} | disabled={ro} |  |
 | Policies.tsx:171 | input | {roTip} | onChange,onBlur,onKeyDown | {function (e) { var raw = e.target.value; draftVal[1](function (prev) { var next = Object.a} | disabled={ro} | type=number |
-| RiskMoney.tsx:116 | V.SegmentedControl | What-if remediation | onChange | {scen[1]} |  |  |
-| RiskMoney.tsx:122 | V.Button | CSV | onClick | {exportCsv} |  | variant=ghost |
+| RiskMoney.tsx:117 | V.SegmentedControl | What-if remediation | onChange | {scen[1]} |  |  |
+| RiskMoney.tsx:123 | V.Button | CSV | onClick | {exportCsv} |  | variant=ghost |

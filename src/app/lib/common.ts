@@ -20,7 +20,28 @@ export var VIEWS = [
   ["governance", "Risk & Compliance"],
 ];
 
+/* U08: pages outside the rail (no number key, no rail item): reached from the account menu, the palette and links */
+export var PAGES = [
+  ["account", "Account"],
+  ["admin", "Administration"],
+  ["audit", "Audit log"],
+  ["help", "Help"],
+];
+export function isRoute(id) {
+  return VIEWS.concat(PAGES).some(function (v) {
+    return v[0] === id;
+  });
+}
+
 export var COLS = ["To Do", "In Progress", "In Review", "Remediated"];
+/* BRD1 (owner, 31 Dec): the Board column of an OPEN card. A card saved as Remediated that a later scan found again is
+   back in To Do (marked reopened); its saved status stays as it is until someone moves or edits the card. The
+   Remediated column is only for cards waiting for a re-scan (not open). Same rule on the server (screens.mjs) */
+export { shownStatus } from "../../../server/csv.mjs";
+export function boardCol(status) {
+  var s = status || "To Do";
+  return s === "Remediated" ? "To Do" : s;
+}
 
 export var RO_REASON = "Security Auditors have read-only access.";
 
@@ -55,6 +76,8 @@ function zoneLabel(d) {
 }
 export function fmtTime(iso) {
   var d = new Date(iso);
+  /* no time (a note kept from before notes were checked): nothing, not NaN-NaN-NaN */
+  if (isNaN(d.getTime())) return "";
   function p(n) {
     return String(n).padStart(2, "0");
   }
@@ -119,4 +142,47 @@ export function mustRequest(ctx, f) {
   if (!ctx.isAdmin) return true;
   if (pol.sod !== false) return true;
   return !!(pol.twoPerson && (!f || f.sev === "critical" || f.kev));
+}
+
+/* "1 finding", "2 findings" (LB12): n and the word in the right number; many defaults to one + "s" */
+export function nOf(n, one, many?) {
+  return n + " " + (n === 1 ? one : many || one + "s");
+}
+/* P5a: one display name per scanner where files name the same tool differently (data keeps the raw name) */
+export function toolName(t) { return /^semgrep\b/i.test(t || "") ? "Semgrep" : t; }
+
+/* a value outside React state, for overlays App opens: setting it re-renders only the host that reads it
+   (useSyncExternalStore(store.sub, store.get)), not App and every view (SA10, U06) */
+export function makeStore(v0) {
+  var now = v0,
+    subs = [];
+  return {
+    get: function () {
+      return now;
+    },
+    set: function (v) {
+      now = typeof v === "function" ? v(now) : v;
+      subs.forEach(function (f) {
+        f();
+      });
+    },
+    sub: function (f) {
+      subs.push(f);
+      return function () {
+        subs = subs.filter(function (x) {
+          return x !== f;
+        });
+      };
+    },
+  };
+}
+
+/* which model really wrote or checked a step (server/agents: _engine): a local template or a same-model check is said
+   as such, never shown as AI or as a cross-model check */
+export function engineNote(e) {
+  if (!e) return "";
+  if (e.template) return "local template, not AI" + (e.why && e.why.length ? " (" + String(e.why[0]).slice(0, 160) + ")" : "");
+  if (e.crossModel !== undefined)
+    return (e.answered ? "checked by " + e.answered + " · " : "") + (e.note || (e.crossModel ? "cross-model" : "not cross-model")) + (e.generator ? " · written by " + e.generator : "");
+  return (e.answered ? "written by " + e.answered : "") + (e.asked && e.answered && e.asked !== e.answered ? " (asked " + e.asked + ", it didn't answer)" : "");
 }

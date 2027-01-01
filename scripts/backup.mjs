@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* scripts/backup.mjs — Standalone Automated Backup & Disaster Recovery CLI for VAPTLens.
-   Supports SQLite and PostgreSQL.
+   PostgreSQL only (DATABASE_URL or POSTGRES_*).
    Creates atomic, GZIP-compressed, SHA-256 checksummed and HMAC-verified archives.
    Performs pre-backup and pre-restore cryptographic audit chain validation. */
 
@@ -16,8 +16,11 @@ import {
   statSync,
 } from "node:fs";
 import { join, dirname, basename, resolve } from "node:path";
+import { createReadStream, createWriteStream } from "node:fs";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { gzipSync, gunzipSync } from "node:zlib";
+import { createGzip, createGunzip } from "node:zlib";
+import { pipeline } from "node:stream/promises";
+import { StringDecoder } from "node:string_decoder";
 
 /* Resolve database adapter and audit helpers from server.mjs */
 const serverPath = existsSync(new URL("../server/server.mjs", import.meta.url))
@@ -28,11 +31,8 @@ const serverPath = existsSync(new URL("../server/server.mjs", import.meta.url))
       ? "./server.mjs"
       : "./server/server.mjs";
 
-const { q, tx, auditHash, isPostgres, migrate } = await import(serverPath);
+const { q, tx, auditHash, migrate } = await import(serverPath);
 
-const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
-const hmacSha256 = (buf, secret) =>
-  createHmac("sha256", secret).update(buf).digest("hex");
 
 function safeTimingEq(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -137,65 +137,80 @@ export async function createBackup(opts = {}) {
   );
   await verifyDatabaseAuditChains();
 
-  console.log(
-    `[backup] Snapshotting database tables (${isPostgres ? "PostgreSQL" : "SQLite"})...`,
-  );
-  const [workspaces, users, members, settings, stores, evidence, audit, meta] =
-    await Promise.all([
-      q("SELECT * FROM vl_workspaces ORDER BY name"),
-      q("SELECT * FROM vl_users ORDER BY username"),
-      q("SELECT * FROM vl_workspace_members ORDER BY workspace, user_id"),
-      q("SELECT * FROM vl_settings ORDER BY key"),
-      q("SELECT * FROM vl_stores ORDER BY workspace, name"),
-      q("SELECT * FROM vl_evidence ORDER BY workspace, key"),
-      q("SELECT * FROM vl_audit ORDER BY workspace, seq ASC"),
-      q("SELECT * FROM vl_meta ORDER BY key"),
-    ]);
-
+  console.log("[backup] Snapshotting database tables (PostgreSQL)...");
+  /* scale design stage 6, backup format 3: gzip of JSON lines, written as the rows are read (one snapshot), so no
+     amount of scan data is ever held in memory at once. Line 1: the manifest with the small tables; then
+     {"t": table, "row": row} for every scan part, evidence set and record; then {"end": true, "rows": {table: n}}.
+     A file cut short has no end line and fails verification */
   const timestamp = new Date().toISOString();
-  const manifest = {
-    app: "VAPTLens",
-    type: "full_instance_backup",
-    format: 2,
-    timestamp,
-    database: isPostgres ? "postgresql" : "sqlite",
-    counts: {
-      workspaces: workspaces.length,
-      users: users.length,
-      members: members.length,
-      settings: settings.length,
-      stores: stores.length,
-      evidence: evidence.length,
-      audit: audit.length,
-    },
-    data: {
-      workspaces,
-      users,
-      members,
-      settings,
-      stores,
-      evidence,
-      audit,
-      meta,
-    },
-  };
-
-  const rawJson = Buffer.from(JSON.stringify(manifest), "utf8");
-  const gzBuf = gzipSync(rawJson, { level: 9 });
-
-  const fileTs = timestamp
-    .replace(/[:.]/g, "-")
-    .replace("T", "_")
-    .replace("Z", "");
-  const baseName = opts.filename
-    ? basename(opts.filename)
-    : `vaptlens_backup_${fileTs}.json.gz`;
+  const fileTs = timestamp.replace(/[:.]/g, "-").replace("T", "_").replace("Z", "");
+  const baseName = opts.filename ? basename(opts.filename) : `vaptlens_backup_${fileTs}.json.gz`;
   const targetPath = join(outDir, baseName);
   const tmpPath = targetPath + ".tmp";
-
-  /* Atomic write with 0o600 permissions and cleanup on error */
+  const sha = createHash("sha256"),
+    mac = secret ? createHmac("sha256", secret) : null;
+  let bytes = 0;
+  let manifest;
   try {
-    writeFileSync(tmpPath, gzBuf, { mode: 0o600 });
+    const out = createWriteStream(tmpPath, { mode: 0o600 });
+    const gz = createGzip({ level: 6 });
+    gz.on("data", (c) => {
+      sha.update(c);
+      if (mac) mac.update(c);
+      bytes += c.length;
+    });
+    const done = pipeline(gz, out);
+    const write = (o) => (gz.write(JSON.stringify(o) + "\n") ? null : new Promise((ok) => gz.once("drain", ok)));
+    await tx(async (t) => {
+      await t("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      await t("SET LOCAL idle_in_transaction_session_timeout = '30min'");
+      await t("SET LOCAL statement_timeout = '10min'");
+      const data = {
+        workspaces: await t("SELECT * FROM vl_workspaces ORDER BY name"),
+        users: await t("SELECT * FROM vl_users ORDER BY username"),
+        members: await t("SELECT * FROM vl_workspace_members ORDER BY workspace, user_id"),
+        settings: await t("SELECT * FROM vl_settings ORDER BY key"),
+        stores: await t("SELECT * FROM vl_stores ORDER BY workspace, name"),
+        audit: await t("SELECT * FROM vl_audit ORDER BY workspace, seq ASC"),
+        meta: await t("SELECT * FROM vl_meta ORDER BY key"),
+      };
+      const rows = {};
+      for (const tn of LINE_TABLES) rows[tn] = +(await t(`SELECT count(*) AS n FROM ${tn}`))[0].n;
+      manifest = {
+        app: "VAPTLens",
+        type: "full_instance_backup",
+        format: 3,
+        timestamp,
+        database: "postgresql",
+        counts: {
+          workspaces: data.workspaces.length,
+          users: data.users.length,
+          members: data.members.length,
+          settings: data.settings.length,
+          stores: data.stores.length,
+          scanParts: rows.vl_scan_parts,
+          evidence: rows.vl_evidence,
+          audit: data.audit.length,
+          records: RECORD_TABLES.reduce((n, tn) => n + rows[tn], 0),
+        },
+        data,
+      };
+      await write(manifest);
+      /* one row at a time for scan parts (each can be MBs), pages for the rest; keyset order by primary key */
+      for (const [tn, pk, page] of [["vl_scan_parts", ["workspace", "part"], 1], ["vl_evidence", ["workspace", "key"], 20]].concat(RECORD_TABLES.map((tn) => [tn, ["id"], 500]))) {
+        let last = null;
+        for (;;) {
+          const where = last ? `WHERE (${pk.join(", ")}) > (${pk.map((_, i) => "$" + (i + 1)).join(", ")})` : "";
+          const got = await t(`SELECT * FROM ${tn} ${where} ORDER BY ${pk.join(", ")} LIMIT ${page}`, last || []);
+          for (const r of got) await write({ t: tn, row: r });
+          if (got.length < page) break;
+          last = pk.map((c) => got[got.length - 1][c]);
+        }
+      }
+      await write({ end: true, rows });
+    });
+    gz.end();
+    await done;
     renameSync(tmpPath, targetPath);
     try {
       chmodSync(targetPath, 0o600);
@@ -208,9 +223,11 @@ export async function createBackup(opts = {}) {
     }
     throw err;
   }
+  const { workspaces, users, members, stores, audit } = manifest.data;
+  const evidence = { length: manifest.counts.evidence };
 
   /* Companion SHA-256 checksum */
-  const checksum = sha256(gzBuf).toLowerCase();
+  const checksum = sha.digest("hex").toLowerCase();
   const shaPath = targetPath + ".sha256";
   writeFileSync(shaPath, `${checksum}  ${basename(targetPath)}\n`, {
     encoding: "utf8",
@@ -219,8 +236,8 @@ export async function createBackup(opts = {}) {
 
   /* Companion HMAC signature if secret provided */
   let hmacPath = null;
-  if (secret) {
-    const hmacSig = hmacSha256(gzBuf, secret).toLowerCase();
+  if (mac) {
+    const hmacSig = mac.digest("hex").toLowerCase();
     hmacPath = targetPath + ".hmac";
     writeFileSync(hmacPath, `${hmacSig}  ${basename(targetPath)}\n`, {
       encoding: "utf8",
@@ -229,7 +246,7 @@ export async function createBackup(opts = {}) {
   }
 
   console.log(`[backup] Successfully created full instance backup:`);
-  console.log(`  Archive:    ${targetPath} (${gzBuf.length} bytes)`);
+  console.log(`  Archive:    ${targetPath} (${bytes} bytes)`);
   console.log(`  Checksum:   ${shaPath} [${checksum.slice(0, 16)}...]`);
   if (hmacPath) {
     console.log(`  HMAC:       ${hmacPath} (signed)`);
@@ -248,7 +265,15 @@ export async function verifyBackupFile(filePath, opts = {}) {
   }
 
   const secret = opts.secret || process.env.BACKUP_SECRET || null;
-  const gzBuf = readFileSync(filePath);
+  /* the file's hashes, read as a stream (a backup can be far bigger than memory) */
+  const fileSha = createHash("sha256"),
+    fileMac = secret ? createHmac("sha256", secret) : null;
+  for await (const c of createReadStream(filePath)) {
+    fileSha.update(c);
+    if (fileMac) fileMac.update(c);
+  }
+  const calcSha = fileSha.digest("hex").toLowerCase(),
+    calcMac = fileMac ? fileMac.digest("hex").toLowerCase() : null;
 
   /* Verify SHA-256 checksum file */
   const shaPath = filePath + ".sha256";
@@ -257,7 +282,7 @@ export async function verifyBackupFile(filePath, opts = {}) {
       .trim()
       .split(/\s+/)[0]
       .toLowerCase();
-    const calc = sha256(gzBuf).toLowerCase();
+    const calc = calcSha;
     if (!safeTimingEq(content, calc)) {
       throw new Error(
         `SHA-256 checksum mismatch! Expected ${content}, got ${calc}`,
@@ -270,7 +295,7 @@ export async function verifyBackupFile(filePath, opts = {}) {
     );
   } else {
     console.log(
-      `[verify] SHA-256 checksum OK (${sha256(gzBuf).toLowerCase()}) [no .sha256 file]`,
+      `[verify] SHA-256 checksum OK (${calcSha}) [no .sha256 file]`,
     );
   }
 
@@ -287,7 +312,7 @@ export async function verifyBackupFile(filePath, opts = {}) {
     );
   }
   if (secret && existsSync(hmacPath)) {
-    const calcHmac = hmacSha256(gzBuf, secret).toLowerCase();
+    const calcHmac = calcMac;
     const content = readFileSync(hmacPath, "utf8")
       .trim()
       .split(/\s+/)[0]
@@ -309,23 +334,34 @@ export async function verifyBackupFile(filePath, opts = {}) {
     console.log(`[verify] WARNING: unsigned backup; checksum only, not authenticated (--allow-unsigned)`);
   }
 
-  /* Decompress and validate structure */
-  let rawJson;
+  /* Decompress and validate structure, line by line: the manifest, every row line, and the end line whose counts
+     must match (a file cut short or edited is refused). A backup made before format 3 is one line */
+  let manifest = null,
+    end = null;
+  const seen = {};
   try {
-    rawJson = gunzipSync(gzBuf).toString("utf8");
+    for await (const line of backupLines(filePath)) {
+      if (!line) continue;
+      if (end) throw new Error("data after the end line");
+      const o = JSON.parse(line);
+      if (!manifest) manifest = o;
+      else if (o && o.end === true) end = o;
+      else if (o && LINE_TABLES.includes(o.t) && o.row && typeof o.row === "object") seen[o.t] = (seen[o.t] || 0) + 1;
+      else throw new Error("a line that isn't a table row");
+    }
   } catch (e) {
-    throw new Error(`Failed to decompress GZIP archive: ${e.message}`);
+    throw new Error(`Corrupted backup archive: ${e.message}`);
   }
-
-  let manifest;
-  try {
-    manifest = JSON.parse(rawJson);
-  } catch (e) {
-    throw new Error(`Corrupted backup archive: Invalid JSON payload`);
-  }
+  if (!manifest) throw new Error(`Corrupted backup archive: Invalid JSON payload`);
 
   if (manifest.app !== "VAPTLens" || manifest.type !== "full_instance_backup") {
     throw new Error(`Unrecognized backup format or application type`);
+  }
+  if (manifest.format === 3) {
+    if (!end) throw new Error("Corrupted backup archive: it is cut short (no end line)");
+    for (const tn of LINE_TABLES)
+      if ((seen[tn] || 0) !== (+(end.rows || {})[tn] || 0))
+        throw new Error(`Corrupted backup archive: ${tn} has ${seen[tn] || 0} rows, the end line says ${(end.rows || {})[tn] || 0}`);
   }
 
   /* Verify audit hash chains in backup */
@@ -354,13 +390,53 @@ export async function verifyBackupFile(filePath, opts = {}) {
     `[verify] Cryptographic audit chains verified across ${byWorkspace.size} workspaces (${auditEntries.length} entries total).`,
   );
   console.log(`[verify] Result: BACKUP INTEGRITY VERIFIED.`);
-  return { ok: true, manifest };
+  return { ok: true, manifest, sha256: calcSha };
+}
+
+/* triage, approvals, tickets, re-tests, scan records and archived audit chains (D9), parents first */
+const RECORD_TABLES = [
+  "vl_scans",
+  "vl_redacted_findings",
+  "vl_triage_runs",
+  "vl_triage_results",
+  "vl_agent_runs",
+  "vl_approvals",
+  "vl_tickets",
+  "vl_retests",
+  "vl_workflow_executions",
+  "vl_audit_archive",
+];
+/* the tables a format-3 backup writes one row per line, in this order */
+const LINE_TABLES = ["vl_scan_parts", "vl_evidence", ...RECORD_TABLES];
+/* a backup file's lines, gunzipped as they're read. Pulled one chunk at a time, so a slow consumer (the restore's
+   inserts) holds the file back instead of having it queued in memory, as readline's iterator does */
+async function* backupLines(filePath, hash) {
+  const dec = new StringDecoder("utf8");
+  let pend = [];
+  const src = createReadStream(filePath);
+  /* hash: the file's bytes as this read sees them (a restore checks them against the verified ones) */
+  if (hash) src.on("data", (c) => hash.update(c));
+  for await (const c of src.pipe(createGunzip())) {
+    const s = dec.write(c);
+    let start = 0,
+      i;
+    while ((i = s.indexOf("\n", start)) >= 0) {
+      pend.push(s.slice(start, i));
+      yield pend.join("").replace(/\r$/, "");
+      pend = [];
+      start = i + 1;
+    }
+    if (start < s.length) pend.push(s.slice(start));
+  }
+  pend.push(dec.end());
+  const last = pend.join("");
+  if (last) yield last;
 }
 
 /* Command: RESTORE */
 export async function restoreBackupFile(filePath, opts = {}) {
   console.log(`[restore] Validating backup archive before restore...`);
-  const { manifest } = await verifyBackupFile(filePath, opts);
+  const { manifest, sha256: verifiedSha } = await verifyBackupFile(filePath, opts);
 
   const {
     workspaces = [],
@@ -368,14 +444,29 @@ export async function restoreBackupFile(filePath, opts = {}) {
     members = [],
     settings = [],
     stores = [],
-    evidence = [],
     audit = [],
     meta = [],
   } = manifest.data;
+  /* format 3: the big tables' rows come as lines after the manifest; older backups hold them inline */
+  const lined = manifest.format === 3;
+  const scanParts = lined ? [] : manifest.data.scanParts || [];
+  const evidence = lined ? [] : manifest.data.evidence || [];
+  const records = lined ? {} : manifest.data.records || null;
+  /* only real column names of the table are written, whatever keys the file has */
+  const columnsOf = {};
+  if (records)
+    for (const tn of LINE_TABLES)
+      columnsOf[tn] = new Set(
+        (await q("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1", [tn])).map((r) => r.column_name),
+      );
 
   console.log(`[restore] Restoring data inside atomic transaction...`);
+  let lineRows = 0;
   await tx(async (t) => {
-    /* 1. Purge dependent tables in order */
+    await t("SET LOCAL statement_timeout = '15min'");
+    /* 1. Purge dependent tables in order (an older backup without records keeps the ones here) */
+    if (records) for (const tn of RECORD_TABLES.slice().reverse()) await t(`DELETE FROM ${tn}`);
+    await t("DELETE FROM vl_scan_parts");
     await t("DELETE FROM vl_stores");
     await t("DELETE FROM vl_evidence");
     await t("DELETE FROM vl_workspace_members");
@@ -460,6 +551,9 @@ export async function restoreBackupFile(filePath, opts = {}) {
       );
     }
 
+    for (const p of scanParts)
+      await t("INSERT INTO vl_scan_parts (workspace, part, value) VALUES ($1, $2, $3)", [p.workspace, p.part, p.value]);
+
     /* 8. Restore evidence */
     for (const e of evidence) {
       await t(
@@ -494,6 +588,41 @@ export async function restoreBackupFile(filePath, opts = {}) {
         ],
       );
     }
+
+    /* format 3: scan parts, evidence and records, one row per line, in the order written (parents first) */
+    if (lined) {
+      let first = true;
+      /* the rows come from a second read of the file: its bytes must be the ones verified (and signed), or a file
+         swapped between the check and the restore would be restored; a mismatch throws here and nothing is kept */
+      const again = createHash("sha256");
+      for await (const line of backupLines(filePath, again)) {
+        if (first || !line) {
+          first = false;
+          continue;
+        }
+        const o = JSON.parse(line);
+        if (o.end) continue;
+        const cols = Object.keys(o.row).filter((c) => columnsOf[o.t].has(c));
+        await t(
+          `INSERT INTO ${o.t} (${cols.join(", ")}) VALUES (${cols.map((_, i) => "$" + (i + 1)).join(", ")})`,
+          cols.map((c) => o.row[c]),
+        );
+        lineRows++;
+      }
+      if (again.digest("hex").toLowerCase() !== verifiedSha)
+        throw new Error("The backup file changed between its check and the restore. Nothing was restored.");
+    }
+
+    /* 10. Restore records, ids kept (the same instance comes back) */
+    if (records && !lined)
+      for (const tn of RECORD_TABLES)
+        for (const r of Array.isArray(records[tn]) ? records[tn] : []) {
+          const cols = Object.keys(r).filter((c) => columnsOf[tn].has(c));
+          await t(
+            `INSERT INTO ${tn} (${cols.join(", ")}) VALUES (${cols.map((_, i) => "$" + (i + 1)).join(", ")})`,
+            cols.map((c) => r[c]),
+          );
+        }
   });
 
   /* Execute forward migrations if restoring from an earlier schema version */
@@ -503,7 +632,12 @@ export async function restoreBackupFile(filePath, opts = {}) {
 
   console.log(`[restore] Database restored successfully from ${filePath}.`);
   console.log(
-    `[restore] Restored: ${workspaces.length} workspaces, ${users.length} users, ${members.length} members, ${stores.length} stores, ${evidence.length} evidence sets, ${audit.length} audit entries.`,
+    `[restore] Restored: ${workspaces.length} workspaces, ${users.length} users, ${members.length} members, ${stores.length} stores, ${evidence.length} evidence sets, ${audit.length} audit entries, ` +
+      (lined
+        ? lineRows + " scan parts, evidence sets and records."
+        : records
+          ? Object.values(records).reduce((n, r) => n + (Array.isArray(r) ? r.length : 0), 0) + " triage/approval/ticket/re-test/scan records."
+          : "no records in this backup (kept the ones here)."),
   );
   return { ok: true };
 }
@@ -630,8 +764,7 @@ Usage:
 Environment Variables:
   BACKUP_DIR      Default directory to store backups (default: ./backups or /data/backups)
   BACKUP_SECRET   Shared secret for HMAC-SHA256 signature validation
-  DATABASE_URL    PostgreSQL connection string (if using PostgreSQL)
-  DB_PATH         SQLite database path (if using SQLite)
+  DATABASE_URL    PostgreSQL connection string (or POSTGRES_HOST/USER/PASSWORD/DB)
 `);
       process.exit(cmd ? 1 : 0);
     }

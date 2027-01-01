@@ -1,4 +1,4 @@
-import { AuthShell } from "@/app/auth/AuthShell";
+import { AuthShell, firstProblem } from "@/app/auth/AuthShell";
 import { Field } from "@/app/auth/Field";
 import { AUTH } from "@/lib/auth";
 import React, { useState } from "react";
@@ -14,7 +14,6 @@ export function LoginScreen(p) {
     pw = useState(""),
     busy = useState(false),
     err = useState(
-      p.notice ||
         (navigator.cookieEnabled === false
           ? "This browser blocks cookies. VAPTLens needs them to keep you signed in: allow cookies for this site."
           : ""),
@@ -26,9 +25,13 @@ export function LoginScreen(p) {
       cta="Sign in"
       busyLabel="Signing in…"
       busy={busy[0]}
-      disabled={!u[0] || !pw[0]}
       err={err[0]}
+      note={p.notice}
       onSubmit={function () {
+        if (!u[0] || !pw[0]) {
+          err[1](!u[0] ? firstProblem("Enter your username.", 0) : firstProblem("Enter your password.", 1));
+          return;
+        }
         busy[1](true);
         err[1]("");
         AUTH.login(u[0], pw[0])

@@ -4,13 +4,13 @@ A row never seen in any DOM state = missing crawl state or dead UI. `{…}` = dy
 
 | file:line | tag | label / name | handlers | action | gate | extra |
 |---|---|---|---|---|---|---|
-| Network.tsx:33 | V.Button | Upload scan | onClick | {function () { ctx.openUpload(); }} |  | variant=primary |
-| Network.tsx:210 | V.Select | Zone | onChange | {applySubFilter} |  |  |
-| Network.tsx:222 | V.Select | Port | onChange | {applyPortFilter} |  |  |
-| Network.tsx:238 | V.FilterChip |  | onRemove | {function () { applySubFilter("__all__"); }} |  |  |
-| Network.tsx:247 | V.FilterChip |  | onRemove | {function () { applyPortFilter("__all__"); }} |  |  |
-| Network.tsx:256 | V.Button | Reset filters | onClick | {resetFilters} |  | variant=ghost |
-| Network.tsx:265 | V.TopologyMap |  | onSelect,onSelectSubnet | {function (ip) { sel[1](ip); }} |  |  |
-| Network.tsx:288 | V.Button | Reset filters | onClick | {resetFilters} |  |  |
-| Network.tsx:357 | V.Button | {…} | onClick | {function () { showAllFor[1](isExpanded ? null : prof.host); }} |  | variant=ghost |
-| Network.tsx:369 | V.Button | Open host triage | onClick | {function () { ctx.openHost(prof.host); }} |  |  |
+| Network.tsx:34 | V.Button | Upload scan | onClick | {function () { ctx.openUpload(); }} |  | variant=primary |
+| Network.tsx:212 | V.Select | Zone | onChange | {applySubFilter} |  |  |
+| Network.tsx:224 | V.Select | Port | onChange | {applyPortFilter} |  |  |
+| Network.tsx:240 | V.FilterChip |  | onRemove | {function () { applySubFilter("__all__"); }} |  |  |
+| Network.tsx:249 | V.FilterChip |  | onRemove | {function () { applyPortFilter("__all__"); }} |  |  |
+| Network.tsx:258 | V.Button | Reset filters | onClick | {resetFilters} |  | variant=ghost |
+| Network.tsx:267 | V.TopologyMap |  | onSelect,onSelectSubnet | {function (ip) { sel[1](ip); }} |  |  |
+| Network.tsx:290 | V.Button | Reset filters | onClick | {resetFilters} |  |  |
+| Network.tsx:359 | V.Button | {…} | onClick | {function () { showAllFor[1](isExpanded ? null : prof.host); }} |  | variant=ghost |
+| Network.tsx:371 | V.Button | Open host triage | onClick | {function () { ctx.openHost(prof.host); }} |  |  |

@@ -1,7 +1,8 @@
 import { openRow } from "@/app/components/utils";
 import { count, cvssTxt, tagsOf, uniq } from "@/app/lib/common";
 import { HostAliases } from "@/app/views/assets/HostAliases";
-import { hostProfiles } from "@/app/views/assets/utils";
+import { hostProfiles, hostProfilesBig } from "@/app/views/assets/utils";
+import { useBigScreen, useBigList } from "@/app/views/big/Big";
 import { subnetOf } from "@/lib/data";
 import { assetBand, assetOf } from "@/lib/engine";
 import React, { useEffect, useRef, useState } from "react";
@@ -35,7 +36,11 @@ export function HostDrawer(p) {
     };
   }, []);
   var tb0 = useState("Findings");
+  /* server mode: the host's counts from the server, its 200 riskiest open findings a page at a time */
+  var bigA = useBigScreen(p, "assets");
+  var bigR = useBigList(p, p.big ? { host: p.host, sort: "risk", limit: 200 } : null);
   var known =
+    !!p.big ||
     p.data.some(function (x) {
       return x.host === p.host;
     }) ||
@@ -53,12 +58,15 @@ export function HostDrawer(p) {
         />
       </V.Drawer>
     );
-  var r = p.active.filter(function (x) {
-      return x.host === p.host;
-    }),
-    prof = hostProfiles(p).find(function (x) {
+  var r = p.big
+      ? (bigR && bigR.rows) || []
+      : p.active.filter(function (x) {
+          return x.host === p.host;
+        }),
+    prof = (p.big ? hostProfilesBig(p, bigA.data) : hostProfiles(p)).find(function (x) {
       return x.host === p.host;
     });
+  var rN = p.big ? (bigR ? bigR.total : 0) : r.length;
   if (!prof) {
     var ao = assetOf(p.host, p.assets);
     prof = {
@@ -85,9 +93,9 @@ export function HostDrawer(p) {
       meta={[
         <V.TierBadge key="t" tier={prof.tier} />,
         prof.eol ? <V.ThreatTag key="e" kind="eol" /> : null,
-        r.some(function (x) {
+        (p.big ? prof.zeroday : r.some(function (x) {
           return x.zeroday;
-        }) ? (
+        })) ? (
           <V.ThreatTag key="z" kind="zeroday" />
         ) : null,
       ]}
@@ -117,9 +125,11 @@ export function HostDrawer(p) {
         />
         <div className="row-wrap">
           {["critical", "high", "medium", "low", "info"].map(function (s) {
-            var n = count(r, function (x) {
-              return x.sev === s;
-            });
+            var n = p.big
+              ? prof.counts[s] || 0
+              : count(r, function (x) {
+                  return x.sev === s;
+                });
             return n ? (
               <V.SeverityBadge key={s} severity={s} count={n} />
             ) : null;
@@ -129,7 +139,7 @@ export function HostDrawer(p) {
           tabs={[
             {
               label: "Findings",
-              count: r.length,
+              count: rN,
             },
             {
               label: "Profile",
@@ -139,12 +149,12 @@ export function HostDrawer(p) {
           onChange={tb[1]}
         />
         {tb[0] === "Findings" ? (
-          r.length ? (
+          rN ? (
             <div className="drawer-list">
-              {r.length > 200 ? (
+              {rN > 200 ? (
                 <p className="up-help">
                   {"The 200 riskiest of " +
-                    r.length +
+                    rN +
                     " — use “Filter dashboard to host” for all."}
                 </p>
               ) : null}
@@ -199,7 +209,7 @@ export function HostDrawer(p) {
                 ["OS", prof.os],
                 ["Owner team", prof.owner],
                 ["Subnet", subnetOf(p.host)],
-                ["Open findings", r.length],
+                ["Open findings", rN],
                 [
                   "Last scanned",
                   (function () {

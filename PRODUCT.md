@@ -22,12 +22,12 @@ Privacy plus explainable triage. Scans are parsed in the browser and nothing goe
 
 ## Operating Context
 
-Self-hosted behind HTTPS with Docker (nginx, API, PostgreSQL; SQLite for dev). Used on analyst desktops all day and checked on mobile at 390px width. Views include ingestion, dashboard, asset inventory, SLA and RACI, prioritization matrix, remediation board, network map, re-test verification, findings and an executive report that prints on white. The first eight are numbered rail items that double as keyboard shortcuts.
+Self-hosted behind HTTPS with Docker (nginx, API, PostgreSQL). Used on analyst desktops all day and checked on mobile at 390px width. Views include ingestion, dashboard, asset inventory, SLA and RACI, prioritization matrix, remediation board, network map, re-test verification, findings and an executive report that prints on white. The first eight are numbered rail items that double as keyboard shortcuts.
 
 ## Capabilities and Constraints
 
 - Roles are enforced by the server on every route. The UI checks are for UX only, never the sole guard.
-- Approval rules (separation of duties, two-person rule) are still client-side in `decideRequest` and are the next server-side item on the roadmap (`docs/audit/2026-10-07-full-audit.md`).
+- Approval rules (separation of duties, two-person rule, risk-acceptance limits) are enforced by the server on every remediation save and decision (`checkRemediation` in `server/server.mjs`); the page applies the same rules for a clear message first.
 - No analytics, CDNs, remote fonts or third-party fetches: the nginx CSP enforces `connect-src 'self'`.
 - Exports are formula-injection safe (`csvCell` / `toCsv`).
 - Vocabulary is exact and must be kept verbatim: CISA KEV, Zero-day, EOL, CVSS, SLA Breached, Crown Jewel, Quick Wins, Verified fixed; IDs and hosts such as CVE-2021-41773 and 10.100.1.25:445/tcp.

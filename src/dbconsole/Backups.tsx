@@ -57,7 +57,7 @@ export function BackupsView(props: { ctx: Ctx }) {
   const restored = () => setTick((t) => t + 1);
   return (
     <div className="dbc-settings">
-      <Download ctx={ctx} />
+      {ctx.session.user.role === "admin" ? <Download ctx={ctx} /> : null /* dumps hold password hashes: admins only */}
       <Scheduled ctx={ctx} admin={admin} onRestored={restored} />
       {admin ? <Restore ctx={ctx} onRestored={restored} /> : null}
       <BranchList key={tick} ctx={ctx} admin={admin} />
@@ -174,7 +174,7 @@ function Scheduled(props: { ctx: Ctx; admin: boolean; onRestored: () => void }) 
                       <td className="dbc-faint">{when(f.at)}</td>
                       <td className="dbc-faint">{size(f.bytes)}</td>
                       <td className="dbc-actions">
-                        <V.IconButton icon="download" size="sm" label={"Download " + f.name} onClick={() => downloadDump(ctx, "/api/backups/file?name=" + encodeURIComponent(f.name)).catch((e) => ctx.toast({ title: "Download failed", message: e.message, tone: "danger" }))} />
+                        {ctx.session.user.role === "admin" ? <V.IconButton icon="download" size="sm" label={"Download " + f.name} onClick={() => downloadDump(ctx, "/api/backups/file?name=" + encodeURIComponent(f.name)).catch((e) => ctx.toast({ title: "Download failed", message: e.message, tone: "danger" }))} /> : null}
                         {admin ? <V.Button size="sm" variant="ghost" onClick={() => setRestoring(f.name)}>Restore…</V.Button> : null}
                         {admin ? <V.IconButton icon="trash" size="sm" label={"Delete " + f.name} onClick={async () => (await ctx.confirm("Delete this backup?", f.name + " is removed from the server.", "Delete")) && act({ action: "delete", name: f.name }, "Backup deleted")} /> : null}
                       </td>

@@ -41,6 +41,9 @@ body {
   display: grid;
   place-items: center;
 }
+.dbc-loading {
+  padding: var(--space-4);
+}
 .dbc-badge {
   display: inline-flex;
   align-items: center;
@@ -842,6 +845,11 @@ body {
   .dbc-top {
     gap: var(--space-1);
     padding: 0 var(--space-2);
+  }
+  /* SA20: the logo shows its mark only, so a viewer's "read-only" badge or a branch badge doesn't push Sign out off
+     the screen (the link keeps its name, "DB Studio home") */
+  .dbc-brand .vl-logo-word {
+    display: none;
   }
   .dbc-hide-sm {
     /* visually hidden, still the button's accessible name */
@@ -1737,4 +1745,25 @@ a.dbc-badge:hover {
    horizontal scrollbar (seen on Monitor → Alerts); let them shrink like any block */
 fieldset {
   min-width: 0;
+}
+
+/* skip link (same look as the app's .skip-link) */
+.dbc-skip {
+  position: absolute;
+  left: -9999px;
+  top: var(--space-2);
+  z-index: var(--z-skip);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--signal);
+  color: var(--on-signal);
+  font: inherit;
+  font-weight: 600;
+}
+.dbc-skip:focus {
+  left: var(--space-4);
+}
+.dbc-main:focus {
+  outline: none;
 }

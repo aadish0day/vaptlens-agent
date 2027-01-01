@@ -1,3 +1,5 @@
+import { requirePg } from "./pg.mjs";
+requirePg("tests/test-all-scenarios-e2e.mjs");
 /**
  * tests/test-all-scenarios-e2e.mjs
  * 
@@ -104,11 +106,9 @@ const core = await import(
   "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64")
 );
 
-// [Phase 2] Ephemeral SQLite Database Server
-console.log("[Setup] Launching isolated SQLite server on ephemeral port...");
+// [Phase 2] Server on an isolated Postgres database
+console.log("[Setup] Launching the server on an isolated Postgres database on ephemeral port...");
 const testDir = mkdtempSync(join(tmpdir(), "vl-e2e-all-"));
-process.env.DB_PATH = join(testDir, "e2e.db");
-delete process.env.DATABASE_URL;
 delete process.env.POSTGRES_URL;
 delete process.env.POSTGRES_HOST;
 process.env.VL_QUIET = "1";

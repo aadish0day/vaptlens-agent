@@ -1,5 +1,5 @@
 # CASES: scanner parsers and auto-detection (P04)
-Source: `parseScanTextRaw` (`src/lib/parsers.ts:1389`). Detection runs in this order:
+Source: `parseScanTextRaw` (`src/lib/parsers.ts:2897`). Detection runs in this order:
 
 1. Strip the BOM and trim the text.
 2. If the first character is `<` (XML):

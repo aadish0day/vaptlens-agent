@@ -353,7 +353,7 @@ export function Goals(p) {
                 <div className="camp-bar">
                   <span
                     style={{
-                      width: s2.pct + "%",
+                      ["--pct" as any]: s2.pct + "%",
                     }}
                   />
                 </div>

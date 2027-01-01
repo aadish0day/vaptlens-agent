@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { cx } from "@/ui/core";
+import { cx, tipAlign } from "@/ui/core";
 import { LEAVE, NONE, useReduced } from "@/ui/motion";
 
 /* ---------- Tooltip ----------
@@ -22,7 +22,8 @@ export function Tooltip(props) {
   function warm() {
     return anyOpen > 0 || Date.now() - lastHidden < SKIP;
   }
-  var wasWarm = useRef(false);
+  var wasWarm = useRef(false),
+    align = useRef("");
   function show(now) {
     clearTimeout(timer.current);
     wasWarm.current = warm();
@@ -62,11 +63,13 @@ export function Tooltip(props) {
     <span
       className="vl-tip-wrap"
       aria-describedby={st[0] ? id : undefined}
-      onPointerEnter={function () {
+      onPointerEnter={function (e) {
+        align.current = tipAlign(e.currentTarget);
         show(false);
       }}
       onPointerLeave={hide}
-      onFocus={function () {
+      onFocus={function (e) {
+        align.current = tipAlign(e.currentTarget);
         show(true);
       }}
       onBlur={hide}
@@ -78,8 +81,8 @@ export function Tooltip(props) {
             key="tip"
             id={id}
             role="tooltip"
-            className={cx("vl-tip is-js", bottom && "is-bottom")}
-            style={{ x: "-50%" }}
+            className={cx("vl-tip is-js", bottom && "is-bottom", align.current && "is-" + align.current)}
+            style={{ x: align.current ? 0 : "-50%" }}
             initial={
               instant
                 ? { opacity: 0 }

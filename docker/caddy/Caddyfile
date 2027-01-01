@@ -1,0 +1,12 @@
+# HTTPS in front of VAPTLens (docker compose --profile https up -d). VL_HOSTNAME is the name or IP people type.
+# VL_TLS=internal (default): Caddy's own certificate authority, for a LAN name or IP; trust its root once per machine
+#   (docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt vaptlens-ca.crt).
+# VL_TLS=<your email>: a free public certificate (Let's Encrypt) for a real domain that points here, ports 80/443 open.
+{$VL_HOSTNAME:localhost} {
+	tls {$VL_TLS:internal}
+	encode gzip
+	# nginx's port for this proxy only (not published): it takes the client address and https from these headers
+	reverse_proxy web:8081 {
+		header_up X-Real-IP {remote_host}
+	}
+}

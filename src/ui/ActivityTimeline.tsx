@@ -1,10 +1,56 @@
 import React from "react";
 import { cx } from "@/ui/core";
 import { Avatar } from "@/ui/Avatar";
+import { Icon } from "@/ui/Icon";
 
 /* ---------- ActivityTimeline (who did what, when; grouped by day) ---------- */
-/* items: [{ id, at (ISO), actor, text, tone? ("ok"|"warn"|"danger"|"info") , detail? }] */
+/* items: [{ id, at (ISO), actor, text, tone? ("ok"|"warn"|"danger"|"info") , detail? }]
+   steps mode (owner, 31 Dec: a step tracker, the 21st.dev idea): steps: [{ label, state: "done"|"current"|"pending"|
+   "stopped", at?, who?, note? }] in the order given, one vertical line through them. Each state has its own icon and a
+   visually hidden word, so colour is never the only signal; the current step is aria-current="step". A time shows
+   only when the step has one stored; a pending step never gets one. */
+var STEP_WORD = { done: "Done", current: "Current step", pending: "Not yet", stopped: "Stopped" };
+function fmtAt(at) {
+  var t = String(at || "");
+  return t.length > 10 ? t.slice(0, 10) + " " + t.slice(11, 16) : t;
+}
 export function ActivityTimeline(props) {
+  if (props.steps)
+    return (
+      <ol className={cx("vl-tsteps", props.className)} aria-label={props.label}>
+        {props.steps.map(function (st, i) {
+          var state = st.state || "pending";
+          return (
+            <li
+              key={st.id || i}
+              className={"vl-tstep is-" + state}
+              aria-current={state === "current" ? "step" : undefined}
+            >
+              <span className="vl-tstep-mark" aria-hidden="true">
+                {state === "done" ? (
+                  <Icon name="check" size={12} strokeWidth={3} />
+                ) : state === "stopped" ? (
+                  <Icon name="x" size={12} strokeWidth={3} />
+                ) : null}
+              </span>
+              <div className="vl-tstep-main">
+                <span className="vl-tstep-label">
+                  <span className="vl-sr">{STEP_WORD[state] + ": "}</span>
+                  {st.label}
+                </span>
+                {st.who || (st.at && state !== "pending") || st.note ? (
+                  <span className="vl-tstep-meta">
+                    {st.who ? <span>{st.who}</span> : null}
+                    {st.at && state !== "pending" ? <time dateTime={st.at}>{fmtAt(st.at)}</time> : null}
+                    {st.note ? <span>{st.note}</span> : null}
+                  </span>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    );
   var items = (props.items || []).slice().sort(function (a, b) {
     return a.at < b.at ? 1 : -1;
   });

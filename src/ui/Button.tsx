@@ -1,6 +1,6 @@
 import React from "react";
 import { Icon } from "@/ui/Icon";
-import { cx } from "@/ui/core";
+import { cx, tipAlign } from "@/ui/core";
 import { AnimatePresence, motion } from "motion/react";
 import { BASE, EASE_OUT, NONE, useReduced } from "@/ui/motion";
 
@@ -131,13 +131,23 @@ export function Button(props) {
   );
   if (!restricted) return btn;
   return (
-    <span className="vl-tip-wrap">
+    <span
+      className="vl-tip-wrap"
+      onPointerEnter={alignTip}
+      onFocus={alignTip}
+    >
       {btn}
       <span className="vl-tip" role="tooltip">
         {props.restrictedReason || "Your role can't perform this action."}
       </span>
     </span>
   );
+}
+
+function alignTip(e) {
+  var a = tipAlign(e.currentTarget);
+  if (a) e.currentTarget.setAttribute("data-align", a);
+  else e.currentTarget.removeAttribute("data-align");
 }
 
 /* ---------- SeverityBadge ---------- */

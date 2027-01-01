@@ -632,7 +632,6 @@
   inset: 0 auto 0 0;
   border-radius: inherit;
   background: var(--lens);
-  transition: width var(--duration-slow) var(--ease-standard);
 }
 .vl-progress.is-ok .vl-progress-fill {
   background: var(--status-ok);
@@ -1115,9 +1114,9 @@
 }
 .vl-json-more {
   display: inline-block;
-  margin: 0 4px;
-  padding: 0 4px;
-  border-radius: 3px;
+  margin: 0 var(--space-1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
   background: var(--surface-200);
   border: 1px solid var(--border);
   color: var(--ink-muted);
@@ -1256,11 +1255,12 @@
   background: var(--surface-200);
   overflow: hidden;
 }
+/* full-width bar revealed by clip-path (--pct): same rounded end, no layout per frame */
 .vl-funnel-bar {
   display: block;
   height: 100%;
-  border-radius: var(--radius-xs);
-  transition: width var(--duration-slow) var(--ease-standard);
+  clip-path: inset(0 calc(100% - var(--pct, 0%)) 0 0 round var(--radius-xs));
+  transition: clip-path var(--duration-slow) var(--ease-standard);
 }
 .vl-funnel-n {
   font-family: var(--font-mono);
@@ -2945,4 +2945,149 @@
 .vl-progress-fill.is-scaled {
   width: 100%;
   transform-origin: left;
+}
+
+/* ---------- LoadingState (pixel-grid loader for slow work) ---------- */
+.vl-pixload {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+.vl-pixload-grid {
+  display: grid;
+  grid-template-columns: repeat(3, var(--space-1));
+  gap: var(--space-0\.5);
+  flex: none;
+}
+.vl-pixload-cell {
+  width: var(--space-1);
+  height: var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--ink);
+  opacity: var(--opacity-pressed);
+  --k: 0;
+  animation: vl-pixel-on var(--duration-pixel-cycle) var(--ease-standard)
+    calc(var(--k) * var(--duration-pixel-step)) infinite;
+}
+/* Drive wave: delay = (col + |row - 1|) steps → 1 2 3 / 0 1 2 / 1 2 3 */
+.vl-pixload-cell:nth-child(1),
+.vl-pixload-cell:nth-child(5),
+.vl-pixload-cell:nth-child(7) {
+  --k: 1;
+}
+.vl-pixload-cell:nth-child(2),
+.vl-pixload-cell:nth-child(6),
+.vl-pixload-cell:nth-child(8) {
+  --k: 2;
+}
+.vl-pixload-cell:nth-child(3),
+.vl-pixload-cell:nth-child(9) {
+  --k: 3;
+}
+@keyframes vl-pixel-on {
+  0%,
+  100% {
+    opacity: var(--opacity-pressed);
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.vl-pixload-label {
+  font-weight: 500;
+  color: var(--ink);
+}
+.vl-pixload-time {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-subtle);
+}
+@media (prefers-reduced-motion: reduce) {
+  .vl-pixload-cell {
+    animation: none;
+  }
+}
+
+/* ---------- ActivityTimeline steps mode (step tracker) ---------- */
+.vl-tsteps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vl-tstep {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--space-5) 1fr;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+}
+.vl-tstep:last-child {
+  padding-bottom: 0;
+}
+/* the connecting line, from under this mark to the next one; solid once the step is done */
+.vl-tstep:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--space-5) / 2 - 1px);
+  top: var(--space-5);
+  bottom: 0;
+  width: 2px;
+  background: var(--border);
+}
+.vl-tstep.is-done:not(:last-child)::before {
+  background: var(--lens);
+}
+.vl-tstep-mark {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-full);
+  background: var(--surface-100);
+  color: var(--on-lens);
+}
+.vl-tstep.is-done .vl-tstep-mark {
+  border: 2px solid var(--lens);
+  background: var(--lens);
+}
+.vl-tstep.is-current .vl-tstep-mark {
+  border: 2px solid var(--lens);
+  background: var(--surface-100);
+  box-shadow: inset 0 0 0 3px var(--surface-100), inset 0 0 0 var(--space-5) var(--lens-soft);
+}
+.vl-tstep.is-stopped .vl-tstep-mark {
+  border: 2px solid var(--status-danger);
+  background: var(--status-danger);
+  color: var(--surface-100);
+}
+.vl-tstep-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0\.5);
+  min-width: 0;
+  padding-top: var(--space-0\.5);
+}
+.vl-tstep-label {
+  font: 500 var(--text-sm) / var(--leading-sm) var(--font-sans);
+  color: var(--ink);
+}
+.vl-tstep.is-pending .vl-tstep-label {
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.vl-tstep-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--ink-subtle);
+}
+.vl-tstep-meta time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }

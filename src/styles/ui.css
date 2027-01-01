@@ -237,13 +237,19 @@
   color: var(--status-ok);
   background: var(--status-ok-soft);
 }
+.vl-sla-none {
+  color: var(--ink-muted);
+  background: var(--surface-200);
+}
 .vl-sla-at-risk {
   color: var(--status-warn);
   background: var(--status-warn-soft);
 }
+/* SA21: breached is a time state, not a severity; outline + clock icon so a breached Low doesn't read as Critical */
 .vl-sla-breached {
   color: var(--status-danger);
-  background: var(--status-danger-soft);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--status-danger);
 }
 
 /* Filter chip */
@@ -459,6 +465,8 @@ button.vl-kpi:hover {
 }
 .vl-risk-host {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font: 400 var(--text-base)/20px var(--font-mono);
   color: var(--ink);
 }
@@ -653,6 +661,18 @@ button.vl-kpi:hover {
 .vl-tip.is-bottom {
   bottom: auto;
   top: calc(100% + 8px);
+}
+/* U03b: next to an edge the tip lines up with the trigger's start or end (tipAlign in core.tsx) */
+.vl-tip-wrap[data-align="start"] > .vl-tip,
+.vl-tip.is-start {
+  left: 0;
+  transform: none;
+}
+.vl-tip-wrap[data-align="end"] > .vl-tip,
+.vl-tip.is-end {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 .vl-btn:disabled,
 .vl-icon-btn:disabled {
@@ -1010,7 +1030,8 @@ button.vl-kpi:hover {
   gap: var(--space-1);
   margin-top: var(--space-1);
 }
-@media (max-width: 767px) {
+/* phones, upright or on their side (U04: 844x390 landscape gave a 280 px dialog with a 40 px margin each side) */
+@media (max-width: 767px), (max-height: 479px) {
   .vl-drawer {
     width: 100%;
   }
@@ -1069,7 +1090,8 @@ button.vl-kpi:hover {
 .vl-table td.is-num {
   text-align: right;
 }
-.vl-th-btn {
+.vl-th-btn,
+.vl-th-label {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -1080,6 +1102,8 @@ button.vl-kpi:hover {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-muted);
+}
+.vl-th-btn {
   cursor: pointer;
 }
 .vl-th-btn .vl-icon {
@@ -1125,8 +1149,8 @@ button.vl-kpi:hover {
   background: var(--signal-soft);
 }
 .vl-rowcheck {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   accent-color: var(--signal);
   cursor: pointer;
   vertical-align: middle;
@@ -1332,16 +1356,24 @@ button.vl-kpi:hover {
   min-height: 112px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
-  border-top: 3px solid var(--vl-q);
   background: var(--surface-100);
+  /* the quadrant's colour is a strip inside the top edge (::before), clipped by the corners */
+  position: relative;
+  overflow: hidden;
   text-align: left;
   font-family: var(--font-sans);
   color: var(--ink);
   cursor: pointer;
 }
+.vl-quad::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: var(--vl-q);
+}
 .vl-quad:hover {
   border-color: var(--border-strong);
-  border-top-color: var(--vl-q);
 }
 .vl-quad:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -1350,7 +1382,6 @@ button.vl-kpi:hover {
 .vl-quad.is-selected {
   background: var(--lens-soft);
   border-color: var(--lens);
-  border-top-color: var(--vl-q);
 }
 .vl-quad-quickwins {
   --vl-q: var(--status-ok);
@@ -1415,6 +1446,8 @@ button.vl-kpi:hover {
 }
 .vl-audit-patch {
   color: var(--status-ok);
+  /* U05: green on the grey chip was 4.35:1 in light; on its own soft green it passes in every theme */
+  background: var(--status-ok-soft);
 }
 .vl-audit-main {
   display: flex;
@@ -1764,12 +1797,13 @@ button.vl-kpi:hover {
   background: var(--surface-300);
   overflow: hidden;
 }
+/* full-width fill revealed by clip-path (--pct): the pill end stays round, no layout per frame */
 .vl-drop-bar > span {
   display: block;
   height: 100%;
   background: var(--lens);
-  border-radius: var(--radius-full);
-  transition: width var(--duration-fast) linear;
+  clip-path: inset(0 calc(100% - var(--pct, 0%)) 0 0 round var(--radius-full));
+  transition: clip-path var(--duration-fast) linear;
 }
 
 /* Scanner badge */
@@ -1866,12 +1900,27 @@ button.vl-kpi:hover {
   overflow-x: auto;
   scrollbar-width: thin;
 }
+/* run 6: fade the edge with more tabs past it (Tabs sets data-more; a mask reads only alpha, so any opaque token) */
+.vl-tabs[data-more~="end"] {
+  mask-image: linear-gradient(to right, var(--ink) calc(100% - var(--space-10)), transparent);
+}
+.vl-tabs[data-more~="start"] {
+  mask-image: linear-gradient(to left, var(--ink) calc(100% - var(--space-10)), transparent);
+}
+.vl-tabs[data-more~="start"][data-more~="end"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--ink) var(--space-10),
+    var(--ink) calc(100% - var(--space-10)),
+    transparent
+  );
+}
 .vl-tabs > * {
   flex: 0 0 auto;
 }
 .vl-bar:focus-visible,
-.vl-tm:focus-visible,
-.vl-slice:focus-visible {
+.vl-tm:focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 2px;
 }
@@ -2423,9 +2472,10 @@ button.vl-kpi:hover {
 /* Asset row */
 .vl-asset {
   display: grid;
-  grid-template-columns: 32px minmax(180px, 1.4fr) auto 120px 1fr 48px;
+  /* C9 (design pass): the severity counts get the larger share, so High and Medium sit side by side */
+  grid-template-columns: 32px minmax(160px, 1fr) auto minmax(56px, 88px) minmax(0, 1.4fr) 48px;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-3) var(--space-2);
   min-height: 52px;
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--border);
@@ -2483,14 +2533,33 @@ button.vl-kpi:hover {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 767px) {
+.vl-asset-meta {
+  display: contents;
+}
+/* narrow lists (Assets at 1024, phones): tier, owner and counts move to a second line instead of being cut off or
+   hidden (UX2; phones used to hide them) */
+.asset-list {
+  container-type: inline-size;
+}
+@container (max-width: 639px) {
   .vl-asset {
-    grid-template-columns: 32px 1fr 48px;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
   }
-  .vl-asset > .vl-tier,
-  .vl-asset-owner,
-  .vl-asset-counts {
-    display: none;
+  .vl-asset-icon {
+    grid-row: 1 / span 2;
+  }
+  .vl-asset-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
+  .vl-asset-score {
+    grid-column: 3;
+    grid-row: 1;
   }
 }
 
@@ -2541,8 +2610,11 @@ button.vl-kpi:hover {
   font: 500 var(--text-base)/18px var(--font-sans);
   color: var(--ink);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 .vl-breach-host {
   font: 400 var(--text-sm)/16px var(--font-mono);
@@ -2630,6 +2702,10 @@ button.vl-kpi:hover {
 .vl-delta-main:has(.is-worse) .vl-icon {
   color: var(--status-danger);
 }
+.vl-delta-v.is-flat,
+.vl-delta-main:has(.is-flat) .vl-icon {
+  color: var(--ink-muted);
+}
 .vl-delta-word {
   font: 500 var(--text-base)/18px var(--font-sans);
   color: var(--ink-muted);
@@ -2673,16 +2749,7 @@ button.vl-kpi:hover {
   stroke-width: 1.25;
   stroke-dasharray: 4 5;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .vl-topo-link {
-    animation: vl-dash var(--duration-loop) linear infinite;
-  }
-}
-@keyframes vl-dash {
-  to {
-    stroke-dashoffset: -18;
-  }
-}
+/* U06: the links' dashes no longer march (a loop that repainted every link each frame and meant nothing) */
 .vl-topo-hlink {
   stroke: var(--border);
   stroke-width: 1;
@@ -2692,9 +2759,25 @@ button.vl-kpi:hover {
   stroke: var(--lens);
   stroke-width: 1.5;
 }
+/* H6: --topo-k = map units per screen pixel (set on the svg), so labels read at text-xs whatever the zoom */
 .vl-topo-label {
   fill: var(--ink-muted);
-  font: 500 var(--text-xs) var(--font-mono);
+  font: 500 calc(var(--text-xs) * var(--topo-k, 1)) var(--font-mono);
+  paint-order: stroke;
+  stroke: var(--surface-100);
+  stroke-width: calc(4px * var(--topo-k, 1));
+  stroke-linejoin: round;
+}
+.vl-topo-label.is-clash {
+  visibility: hidden;
+}
+.vl-topo-label.is-host {
+  font-size: calc(var(--text-xs) * 0.9 * var(--topo-k, 1));
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--canvas);
+  stroke-width: calc(3px * var(--topo-k, 1));
+  stroke-linejoin: round;
 }
 .vl-topo-core {
   fill: var(--lens-soft);
@@ -2714,7 +2797,15 @@ button.vl-kpi:hover {
   stroke: var(--canvas);
   stroke-width: 1.5;
 }
-.vl-topo-host.is-dim {
+/* U5: the hit circle (first child) stays invisible now that it can reach over a neighbour's dot */
+.vl-topo-host .vl-topo-hit {
+  stroke: none;
+}
+.vl-topo-dot-hit {
+  cursor: pointer;
+}
+/* run 6: dim the dot, not its name (a dimmed name was too faint to read) */
+.vl-topo-host.is-dim > circle {
   opacity: var(--opacity-dimmed);
 }
 .vl-topo-ring {
@@ -2968,6 +3059,11 @@ svg circle.vl-thumb-c {
   background: var(--signal);
   filter: brightness(1.08);
 }
+/* a restricted button stays grey on hover (the primary hover above won over .is-restricted) */
+.vl-btn.is-restricted:hover {
+  background: var(--surface-200);
+  filter: none;
+}
 .vl-logo-mark,
 .vl-logo-lens {
   color: var(--signal);
@@ -3073,7 +3169,7 @@ svg circle.vl-thumb-c {
     background-color var(--duration-fast),
     border-color var(--duration-fast),
     color var(--duration-fast),
-    transform var(--duration-fast) var(--ease-out),
+    transform var(--duration-instant) var(--ease-out),
     filter var(--duration-fast);
 }
 .vl-btn:active:not(.is-restricted) {
@@ -3161,7 +3257,8 @@ button.vl-kpi:hover {
 }
 
 /* tables */
-.vl-th-btn {
+.vl-th-btn,
+.vl-th-label {
   font: 500 var(--text-label)/14px var(--font-mono);
   letter-spacing: 0.1em;
   color: var(--ink-subtle);
@@ -3174,6 +3271,28 @@ button.vl-kpi:hover {
 }
 .vl-tr-detail > td {
   padding: var(--space-5);
+}
+/* an opened row is as wide as the visible part of the table: on a phone the table scrolls sideways and the
+   details ran off the right edge */
+.vl-table-wrap {
+  container-type: inline-size;
+}
+/* C1 (design pass): spare width goes to the Finding column first, not shared out across the fixed ones */
+.vl-table th.vl-th-name {
+  width: 100%;
+}
+/* C1 (design pass): a cramped table (rail + ten columns at 1440) gives 4 px a side back, and the Finding column takes it */
+@container (max-width: 1320px) {
+  .vl-table th,
+  .vl-table td {
+    padding-inline: var(--space-3);
+  }
+}
+.vl-tr-detail > td > * {
+  position: sticky;
+  left: var(--space-5);
+  max-width: calc(100cqw - 2 * var(--space-5));
+  box-sizing: border-box;
 }
 
 /* badges & tags: one height, one radius */
@@ -3284,16 +3403,18 @@ button.vl-kpi:hover {
 }
 
 /* inputs */
+/* U05: a field's edge is how you find it (WCAG 1.4.11, 3:1): --border was 1.2-1.4:1 in most themes, --border-strong
+   passes; hover steps up once more */
 .vl-input,
 .vl-ms-trigger {
   border-radius: var(--radius-md);
-  border-color: var(--border);
+  border-color: var(--border-strong);
   background: var(--surface-200);
   transition: border-color var(--duration-fast);
 }
 .vl-input:hover,
 .vl-ms-trigger:hover {
-  border-color: var(--border-strong);
+  border-color: var(--ink-subtle);
 }
 .vl-toggle {
   border-radius: var(--radius-md);
@@ -3307,8 +3428,11 @@ button.vl-kpi:hover {
 
 /* ================= v7: cross-filter + dialogs ================= */
 .vl-slice {
-  cursor: pointer;
   transition: opacity var(--duration-fast);
+}
+.vl-slice-g,
+.vl-slice-hit {
+  cursor: pointer;
 }
 .vl-slice.is-dim,
 .vl-pt.is-dim,
@@ -3320,13 +3444,15 @@ button.vl-kpi:hover {
   stroke: var(--chart-selected);
   stroke-width: 2;
 }
-.vl-slice:focus-visible,
+.vl-slice-g:focus-visible,
 .vl-bar:focus-visible {
   outline: none;
 }
-.vl-slice:focus-visible {
-  stroke: var(--focus-ring);
-  stroke-width: 2;
+/* S2 (page audit): a 2-unit ring in the focus colour was lost against the slice colours; ink reads on every
+   slice in both themes, and the ring is wider than the selected-slice outline */
+.vl-slice-g:focus-visible .vl-slice {
+  stroke: var(--ink);
+  stroke-width: 3;
 }
 .vl-bar:focus-visible rect {
   stroke: var(--focus-ring);
@@ -3426,4 +3552,233 @@ button.vl-kpi:hover {
   .vl-th-btn {
     min-height: 32px;
   }
+}
+
+/* ConfirmDialog (UI upgrade SA9): one confirm for destructive and wide actions */
+.vl-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  color: var(--ink-muted);
+}
+.vl-confirm p {
+  margin: 0;
+}
+.vl-confirm-type {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1\.5);
+  color: var(--ink);
+}
+.vl-confirm-input {
+  height: var(--control-md);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-100);
+  color: var(--ink);
+  font: inherit;
+}
+.vl-confirm-input:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  border-color: var(--signal);
+}
+
+/* SA8: hit areas of at least 24 px without changing how controls look */
+.vl-topo-hit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+.vl-th-btn {
+  min-height: var(--control-xs);
+}
+.vl-row-toggle {
+  min-width: var(--control-xs);
+  min-height: var(--control-xs);
+}
+.vl-input input,
+.vl-search input {
+  align-self: stretch;
+  min-height: var(--control-xs);
+}
+input[type="checkbox"]:not(.vl-switch input) {
+  min-width: var(--space-4);
+  min-height: var(--space-4);
+}
+.vl-slab-row.is-off {
+  cursor: default;
+  color: var(--ink-subtle);
+}
+.vl-slab-row.is-off:hover {
+  background: none;
+}
+.vl-asset-more {
+  align-self: center;
+  color: var(--ink-subtle);
+  font: 500 var(--text-xs)/1 var(--font-mono);
+  white-space: nowrap;
+}
+/* SA5: the select and expand columns shrink to their control */
+.vl-table td:has(> .vl-rowcheck) {
+  cursor: pointer;
+}
+.vl-table td:has(> .vl-rowcheck),
+.vl-table th:has(> .vl-rowcheck),
+.vl-table td:has(> .vl-row-toggle) {
+  width: 1px;
+  padding-inline: var(--space-2);
+}
+/* SA5: when the columns don't fit (under ~1440 or with extra columns), a shadow marks the side with more to scroll
+   (pure CSS: the "local" covers scroll with the content and hide the shadow at each end) */
+.vl-table-wrap {
+  background:
+    linear-gradient(to right, var(--surface-100) 30%, transparent) left / var(--space-10) 100% no-repeat local,
+    linear-gradient(to left, var(--surface-100) 30%, transparent) right / var(--space-10) 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 40%, transparent), transparent) left / var(--space-4) 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 40%, transparent), transparent) right / var(--space-4) 100% no-repeat scroll,
+    var(--surface-100);
+}
+/* .vl-table td.vl-td-host: as strong as "td.is-mono" (nowrap), which made a long host (an SBOM file name)
+   run over the CVSS and Lifecycle cells */
+.vl-table td.vl-td-host {
+  min-width: 16ch; /* an IPv4 address and port on one line */
+  max-width: 20ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* C1 (design pass): "Not re-scanned" on one line, so a row is as tall as its title, not its lifecycle */
+.vl-td-life .vl-life {
+  white-space: nowrap;
+}
+.vl-sevnote {
+  display: block;
+  margin-top: var(--space-0\.5);
+  color: var(--ink-subtle);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+}
+/* SA2: below 768 px the findings table becomes a list of cards. Nothing is dropped: the header row turns into a wrap
+   of sort buttons (and select-all), each row keeps its checkbox, open chevron and every column; extra columns show
+   their name */
+@media (max-width: 767px) {
+  .vl-table-wrap {
+    background: var(--surface-100);
+  }
+  .vl-table,
+  .vl-table thead,
+  .vl-table tbody {
+    display: block;
+    width: 100%;
+  }
+  /* C2 (design pass): the sort buttons stay one row that scrolls sideways, not three rows of loose chips */
+  .vl-table thead tr {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin; /* with the cut-off button at the edge, says there is more to scroll to */
+    /* the SA5 edge shadow: a side with more sort buttons to scroll to shows it, an end you've reached doesn't */
+    background:
+      linear-gradient(to right, var(--surface-100) 30%, transparent) left / var(--space-10) 100% no-repeat local,
+      linear-gradient(to left, var(--surface-100) 30%, transparent) right / var(--space-10) 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 40%, transparent), transparent) left / var(--space-4) 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 40%, transparent), transparent) right / var(--space-4) 100% no-repeat scroll,
+      var(--surface-100);
+  }
+  .vl-table thead th {
+    display: block;
+    flex: none;
+    width: auto !important;
+    padding: 0;
+    border: 0;
+  }
+  .vl-table thead th:empty {
+    display: none;
+  }
+  .vl-table tr.vl-tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--border);
+  }
+  /* .vl-table-wrap in front: beats the row height (--vl-row) and the card-bleed edge padding */
+  .vl-table-wrap .vl-table tr.vl-tr > td {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: none;
+    padding: 0;
+    border: 0;
+  }
+  .vl-table .vl-td-chk {
+    order: 1;
+  }
+  .vl-table .vl-td-sev {
+    order: 2;
+  }
+  .vl-table .vl-td-cvss {
+    order: 3;
+  }
+  .vl-table .vl-td-tog {
+    order: 4;
+    margin-left: auto;
+  }
+  .vl-table .vl-td-namecell {
+    order: 5;
+    flex: 1 1 100%;
+  }
+  .vl-table .vl-td-host,
+  .vl-table .vl-td-life,
+  .vl-table .vl-td-extra,
+  .vl-table .vl-td-tool {
+    order: 6;
+    font-size: var(--text-sm);
+    color: var(--ink-muted);
+  }
+  .vl-table .vl-td-host {
+    flex: 1 1 100%;
+  }
+  .vl-table .vl-td-cvss::before,
+  .vl-table .vl-td-extra::before {
+    content: attr(data-label) " ";
+    color: var(--ink-subtle);
+    font: 500 var(--text-xs)/1 var(--font-sans);
+  }
+  .vl-table tr.vl-tr-detail,
+  .vl-table tr.vl-tr-detail > td {
+    display: block;
+  }
+}
+/* SA3: on a phone the five stage counts wrap onto two lines so every label reads in full */
+@media (max-width: 767px) {
+  .vl-steps {
+    flex-wrap: wrap;
+  }
+  .vl-step {
+    flex: 1 1 30%;
+    min-width: 0;
+  }
+  .vl-step-label {
+    white-space: normal;
+  }
+}
+
+/* BreachList score in its finding's severity colour (the base rule above keeps critical red) */
+.vl-breach-risk.vl-fg-high {
+  color: var(--sev-high);
+}
+.vl-breach-risk.vl-fg-medium {
+  color: var(--sev-medium);
+}
+.vl-breach-risk.vl-fg-low {
+  color: var(--sev-low);
+}
+.vl-breach-risk.vl-fg-info {
+  color: var(--sev-info);
 }
