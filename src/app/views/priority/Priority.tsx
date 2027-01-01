@@ -1,17 +1,14 @@
 import { PageHead } from "@/app/components/PageHead";
 import { openRow } from "@/app/components/utils";
-import { RO_REASON, hostLabel } from "@/app/lib/common";
+import { RO_REASON, engineNote, hostLabel } from "@/app/lib/common";
 import { biCtx } from "@/app/lib/filters";
 import { SSVC_TONE, applyFilters } from "@/app/views/findings/utils";
 import { createRedactor, redactFindings } from "@/lib/redaction";
-import {
-  APPROVALS,
-  ApprovalStateResponse,
-  TRIAGE,
-  TriageRunResponse,
-} from "@/lib/store";
+import { APPROVALS, ApprovalStateResponse, TRIAGE, TriageRunResponse, FINDINGS } from "@/lib/store";
 import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import * as V from "@/ui";
+import { approverWhy } from "@/lib/auth";
+
 
 var QUEUE_CAP = 100;
 
@@ -21,6 +18,15 @@ function mailWhy(status) {
   return status === "dry_run"
     ? "Email is off on this server (offline mode, or N8N_WEBHOOK_URL isn't set)."
     : "n8n didn't take it (" + status + "): check that n8n is running.";
+}
+
+/* What the approval mail and page show: the risk engine's reason, then the agent's fix summary with who wrote it */
+export function approvalReasoning(r) {
+  var m = r.remediation || {},
+    e = m._engine;
+  if (!m.summary) return r.justification;
+  var who = !e ? "Suggested fix" : e.template ? "Suggested fix (local template, not AI)" : "AI summary of the suggested fix" + (e.answered ? " (" + e.answered + ")" : "");
+  return r.justification + "\n\n" + who + (m.status && m.status !== "ok" ? " [needs review]" : "") + ": " + m.summary;
 }
 
 export function Priority(ctx) {
@@ -94,9 +100,27 @@ export function Priority(ctx) {
       for (var j = 0; j < red.length; j++) {
         if (red[j].key && !map[red[j].key]) map[red[j].key] = top[j];
       }
+      /* triage, approvals and tickets made before a finding was re-keyed (host alias, project named on import) */
+      var olds = [];
+      top.forEach(function (x) {
+        (((ctx.gov || {})[x.key] || {}).oldKeys || []).forEach(function (k2) {
+          olds.push([x, Object.assign({}, x, { key: k2, host: String(k2).split("|")[0] })]);
+        });
+      });
+      if (olds.length) {
+        var redOld = redactFindings(
+          olds.map(function (o) {
+            return o[1];
+          }),
+          { aliases: ctx.aliases || {} },
+        ).findings;
+        redOld.forEach(function (r, i) {
+          if (r.key && !map[r.key]) map[r.key] = olds[i][0];
+        });
+      }
       return map;
     },
-    [ctx.active, ctx.data, a, ctx.aliases],
+    [ctx.active, ctx.data, a, ctx.aliases, ctx.gov],
   );
 
   var tracesByFinding = useMemo(
@@ -174,19 +198,40 @@ export function Priority(ctx) {
     refreshApprovals();
   }, []);
 
+  /* server mode: the rows come without description and proof, so the few that go to the AI are read in full */
+  function withText(list) {
+    if (!ctx.big) return Promise.resolve(list);
+    return Promise.all(
+      list.map(function (f) {
+        return FINDINGS.one(f.key).then(function (r) {
+          return Object.assign({}, f, r.row);
+        });
+      }),
+    );
+  }
+
   function runMultiAgentTriage() {
     if (ctx.readOnly || aiBusy[0]) return;
     var top = a.slice(0, 25);
     if (!top.length) return;
     aiBusy[1](true);
     aiErr[1]("");
-    var redacted = redactFindings(top, { aliases: ctx.aliases || {} });
-    TRIAGE.run({
-      findings: redacted.findings,
-      assetContext: { exposure: exposure[0], sensitivity: sensitivity[0] },
-      threshold: 40,
-      maxRetries: 2,
-    })
+    withText(top)
+      .then(function (top) {
+        /* the proof goes to the agents (D7), its first 2,000 characters: a whole Burp response would make the request too big */
+        var redacted = redactFindings(
+          top.map(function (f: any) {
+            return f.evidence ? Object.assign({}, f, { evidence: String(f.evidence).slice(0, 2000) }) : f;
+          }),
+          { aliases: ctx.aliases || {} },
+        );
+        return TRIAGE.run({
+          findings: redacted.findings,
+          assetContext: { exposure: exposure[0], sensitivity: sensitivity[0] },
+          threshold: 40,
+          maxRetries: 2,
+        });
+      })
       .then(function (res) {
         aiRun[1](res);
         aiBusy[1](false);
@@ -201,41 +246,44 @@ export function Priority(ctx) {
     if (ctx.readOnly || evalBusy[0]) return;
     evalBusy[1](true);
     aiErr[1]("");
-    var dataset = a.length
-      ? redactFindings(a.slice(0, 5), { aliases: ctx.aliases || {} }).findings.map(
-          function (f) {
-            return { finding: f, expectedCves: f.cves || [] };
-          },
-        )
-      : [
-          {
-            finding: {
-              id: "eval-synth-1",
-              title: "Apache Log4j2 Remote Code Execution",
-              severity: "critical",
-              cvss: 10.0,
-              cves: ["CVE-2021-44228"],
-              asset_ref: "HOST-EVAL-1",
-              description: "Log4j2 JNDI lookup allows arbitrary code execution.",
-              solution: "Upgrade Apache Log4j2 to 2.17.1 or later.",
-            },
-            expectedCves: ["CVE-2021-44228"],
-          },
-          {
-            finding: {
-              id: "eval-synth-2",
-              title: "OpenSSH Prefix Truncation (Terrapin)",
-              severity: "medium",
-              cvss: 5.9,
-              cves: ["CVE-2023-48795"],
-              asset_ref: "HOST-EVAL-2",
-              description: "OpenSSH handshake prefix truncation vulnerability.",
-              solution: "Upgrade OpenSSH to 9.6p1 or disable affected ciphers.",
-            },
-            expectedCves: ["CVE-2023-48795"],
-          },
-        ];
-    TRIAGE.evaluatePrompts({ dataset: dataset })
+    withText(a.slice(0, 5))
+      .then(function (five) {
+        var dataset = five.length
+          ? redactFindings(five, { aliases: ctx.aliases || {} }).findings.map(
+              function (f) {
+                return { finding: f, expectedCves: f.cves || [] };
+              },
+            )
+          : [
+              {
+                finding: {
+                  id: "eval-synth-1",
+                  title: "Apache Log4j2 Remote Code Execution",
+                  severity: "critical",
+                  cvss: 10.0,
+                  cves: ["CVE-2021-44228"],
+                  asset_ref: "HOST-EVAL-1",
+                  description: "Log4j2 JNDI lookup allows arbitrary code execution.",
+                  solution: "Upgrade Apache Log4j2 to 2.17.1 or later.",
+                },
+                expectedCves: ["CVE-2021-44228"],
+              },
+              {
+                finding: {
+                  id: "eval-synth-2",
+                  title: "OpenSSH Prefix Truncation (Terrapin)",
+                  severity: "medium",
+                  cvss: 5.9,
+                  cves: ["CVE-2023-48795"],
+                  asset_ref: "HOST-EVAL-2",
+                  description: "OpenSSH handshake prefix truncation vulnerability.",
+                  solution: "Upgrade OpenSSH to 9.6p1 or disable affected ciphers.",
+                },
+                expectedCves: ["CVE-2023-48795"],
+              },
+            ];
+        return TRIAGE.evaluatePrompts({ dataset: dataset });
+      })
       .then(function (res) {
         evalReport[1](res && Array.isArray(res.report) ? res.report : []);
         evalBusy[1](false);
@@ -245,8 +293,14 @@ export function Priority(ctx) {
         evalBusy[1](false);
       });
   }
+  /* run-4 gap (C-PPRI-08): the server refuses these too; here the fields say so and nothing is sent */
+  var emailWhy = approverWhy(approverEmail[0], secondaryEmail[0]);
   function requestApproval(r: any, fid: string, finding: any) {
     if (ctx.readOnly || apBusy[0][fid]) return;
+    if (emailWhy.msg) {
+      if (ctx.toast) ctx.toast({ title: "Approval not requested", message: emailWhy.msg, tone: "danger" });
+      return;
+    }
     apBusy[1](function (prev) {
       return Object.assign({}, prev, { [fid]: true });
     });
@@ -280,7 +334,7 @@ export function Priority(ctx) {
       riskScore: r.risk_score,
       ssvcDecision: r.ssvc_decision,
       assetRef: assetRef,
-      aiReasoning: r.justification,
+      aiReasoning: approvalReasoning(r),
       approverEmail: approverEmail[0],
       secondaryApproverEmail: secondaryEmail[0],
     })
@@ -374,11 +428,10 @@ export function Priority(ctx) {
           }
           draggable={false}
           actions={
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <div className="prio-actions">
               <input
                 type="search"
-                className="wb-select"
-                style={{ minWidth: 180, fontSize: 12 }}
+                className="wb-select prio-q"
                 aria-label="Filter triage queue"
                 placeholder="Filter queue (name, host, CVE)…"
                 value={queueQ[0]}
@@ -388,17 +441,7 @@ export function Priority(ctx) {
                 }}
               />
               {ctx.filters ? (
-                <label
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    fontSize: 12,
-                    color: "var(--ink-muted)",
-                    cursor: "pointer",
-                    whiteSpace: "nowrap",
-                  }}
-                >
+                <label className="prio-dash">
                   <input
                     type="checkbox"
                     checked={useDashFilters[0]}
@@ -576,6 +619,8 @@ export function Priority(ctx) {
                   <th>Hallucinated CVE Rate</th>
                   <th>Incorrect Fix Rate</th>
                   <th>Abstention Rate</th>
+                  <th>Written by</th>
+                  <th>Cross-model checks</th>
                 </tr>
               </thead>
               <tbody>
@@ -593,6 +638,14 @@ export function Priority(ctx) {
                       <td className="vl-mono">
                         {((Number(row.abstentionRate) || 0) * 100).toFixed(1) + "%"}
                       </td>
+                      <td className="vl-mono">
+                        {Object.keys(row.answeredBy || {})
+                          .map(function (k) {
+                            return (k.indexOf("local/") === 0 || k.indexOf("cost-gate/") === 0 ? "local template" : k) + " × " + row.answeredBy[k];
+                          })
+                          .join(", ") || "—"}
+                      </td>
+                      <td className="vl-mono">{(row.crossModelCount || 0) + " of " + row.total}</td>
                     </tr>
                   );
                 })}
@@ -685,6 +738,7 @@ export function Priority(ctx) {
                         <div style={{ marginBottom: 8 }}>
                           <strong>Remediation ({r.remediation.status || "ok"}): </strong>
                           {r.remediation.summary}
+                          {r.remediation._engine ? <span className="up-help">{" · " + engineNote(r.remediation._engine)}</span> : null}
                         </div>
                       ) : null}
                       {traces.map(function (t, ti) {
@@ -702,7 +756,8 @@ export function Priority(ctx) {
                               (t.passed ? "PASS" : "FAIL") +
                               " (" +
                               (t.latencyMs ?? t.latency_ms ?? 0) +
-                              " ms)"}
+                              " ms)" +
+                              (t.output && t.output._engine ? " · " + engineNote(t.output._engine) : "")}
                           </div>
                         );
                       })}
@@ -734,6 +789,9 @@ export function Priority(ctx) {
             <input
               className="wb-select"
               disabled={ctx.readOnly}
+              type="email"
+              aria-invalid={emailWhy.manager || undefined}
+              title={emailWhy.manager ? emailWhy.msg : undefined}
               value={approverEmail[0]}
               onChange={function (e) {
                 approverEmail[1](e.target.value);
@@ -745,6 +803,9 @@ export function Priority(ctx) {
             <input
               className="wb-select"
               disabled={ctx.readOnly}
+              type="email"
+              aria-invalid={emailWhy.second || undefined}
+              title={emailWhy.second ? emailWhy.msg : undefined}
               value={secondaryEmail[0]}
               onChange={function (e) {
                 secondaryEmail[1](e.target.value);

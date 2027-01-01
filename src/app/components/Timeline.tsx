@@ -35,6 +35,18 @@ export function Timeline(p) {
         what: x[1] + " in " + bb.label,
       });
   });
+  /* a bulk action is one entry for many findings: here, its own words and how many it covered, not the other
+     findings' names or tickets (N14; the audit log keeps the whole entry) */
+  function bulkWhat(e) {
+    var d = String(e.detail || ""),
+      m = /\s·\s(\d+) findings:/.exec(d),
+      head = m ? d.slice(0, m.index) : d.split(" · ")[0];
+    if (e.action === "TICKET") {
+      var t = (ctx.gov[f.key] || {}).ticket;
+      head = "Bulk ticket" + (t && head.indexOf(t) >= 0 ? " " + t : "s");
+    }
+    return e.action.replace(/-/g, " ").toLowerCase() + " · " + head + " (with " + (m ? m[1] : e.ref.length) + " findings)";
+  }
   ctx.audit.forEach(function (e) {
     if (mine(e) && e.action !== "NOTE")
       ev.push({
@@ -42,12 +54,14 @@ export function Timeline(p) {
         kind: e.action.toLowerCase(),
         who: e.user || e.role,
         what:
-          e.action.replace(/-/g, " ").toLowerCase() +
-          (e.detail && e.detail.indexOf(f.name) !== 0
-            ? " · " + e.detail
-            : e.detail
-              ? " · " + e.detail.slice(f.name.length).replace(/^[\s:—-]+/, "")
-              : ""),
+          Array.isArray(e.ref) && e.ref.length > 1
+            ? bulkWhat(e)
+            : e.action.replace(/-/g, " ").toLowerCase() +
+              (e.detail && e.detail.indexOf(f.name) !== 0
+                ? " · " + e.detail
+                : e.detail
+                  ? " · " + e.detail.slice(f.name.length).replace(/^[\s:—-]+/, "")
+                  : ""),
       });
   });
   (p.notes || []).forEach(function (n) {

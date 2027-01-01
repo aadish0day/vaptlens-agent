@@ -5,8 +5,13 @@ export function Sparkline(props) {
   var v = props.values || [];
   var W = props.width || 96,
     H = props.height || 24;
-  var mx = Math.max.apply(null, v.concat([1])),
-    mn = Math.min.apply(null, v.concat([0]));
+  /* L7: a loop, not Math.max.apply (200,000 points overflowed the call stack) */
+  var mx = 1,
+    mn = 0;
+  for (var vi = 0; vi < v.length; vi++) {
+    if (v[vi] > mx) mx = v[vi];
+    if (v[vi] < mn) mn = v[vi];
+  }
   var pts = v.map(function (y, i) {
     return [
       (i / Math.max(1, v.length - 1)) * (W - 4) + 2,

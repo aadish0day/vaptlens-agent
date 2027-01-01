@@ -28,6 +28,11 @@ export var THREAT = {
     label: "SLA Breached",
     icon: "clock",
   },
+  /* BRD1: a Board card saved as Remediated that a later scan found again (label and icon as DiffBadge's) */
+  reopened: {
+    label: "Reopened",
+    icon: "flame",
+  },
 };
 
 export function ThreatTag(props) {

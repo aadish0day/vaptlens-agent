@@ -30,6 +30,12 @@ export function LineChart(props) {
   var selIdx = sel[0] != null ? labels.indexOf(sel[0]) : -1;
   var step =
     labels.length > 1 ? (W - padL - 16) / (labels.length - 1) : W - padL - 16;
+  /* ~6 viewBox units per character of the axis font, plus a gap */
+  var longest = 0;
+  labels.forEach(function (l) {
+    longest = Math.max(longest, String(l).length);
+  });
+  var labelEvery = Math.max(1, Math.ceil((longest * 6 + 8) / Math.max(1, step)));
   function X(i) {
     return padL + 8 + (i * (W - padL - 16)) / Math.max(1, labels.length - 1);
   }
@@ -93,13 +99,20 @@ export function LineChart(props) {
         {labels.map(function (l, i) {
           var isSel = sel[0] === l,
             isDim = sel[0] != null && !isSel;
+          /* every n-th label so they don't run into each other (34 scans drew 34 overlapping names); the last one and
+             a selected one always show, and each point's tooltip still names it */
+          if (!isSel && i !== labels.length - 1 && i % labelEvery) return null;
+          if (!isSel && i !== labels.length - 1 && labels.length - 1 - i < labelEvery) return null;
           return (
             <text
               key={"x" + i}
               className="vl-axis"
               x={X(i)}
               y={H - 8}
-              textAnchor="middle"
+              textAnchor={
+                /* the end labels grow inwards so they aren't cut at the chart's edges */
+                labels.length > 1 && i === 0 ? "start" : labels.length > 1 && i === labels.length - 1 ? "end" : "middle"
+              }
               style={{
                 fill: isSel ? "var(--chart-selected)" : undefined,
                 fontWeight: isSel ? 700 : undefined,

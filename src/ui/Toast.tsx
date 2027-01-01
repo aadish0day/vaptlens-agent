@@ -1,7 +1,7 @@
 import React from "react";
 import { Icon } from "@/ui/Icon";
 import { motion } from "motion/react";
-import { LEAVE, NONE, POP, useReduced } from "@/ui/motion";
+import { LEAVE, NONE, QUICK, useReduced } from "@/ui/motion";
 
 /* ---------- Toast (with spring entrance/exit) ---------- */
 export function Toast(props) {
@@ -18,7 +18,7 @@ export function Toast(props) {
           ? { opacity: 0 }
           : { opacity: 0, scale: 0.96, transition: LEAVE }
       }
-      transition={reduced ? NONE : POP}
+      transition={reduced ? NONE : QUICK}
     >
       <Icon
         name={tone === "ok" ? "check" : tone === "danger" ? "shield" : "info"}

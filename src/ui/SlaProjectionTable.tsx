@@ -19,7 +19,8 @@ export function SlaProjectionTable(props) {
             ].map(function (c, i) {
               return (
                 <th key={c} className={i > 1 ? "is-num" : null}>
-                  <span className="vl-th-btn">{c}</span>
+                  {/* U2: a plain label; these columns don't sort, so they don't look like sort buttons */}
+                  <span className="vl-th-label">{c}</span>
                 </th>
               );
             })}

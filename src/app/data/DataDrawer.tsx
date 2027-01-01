@@ -1,6 +1,6 @@
-import { RO_REASON, count, fmtTime, nowIso } from "@/app/lib/common";
-import { saveFile } from "@/app/lib/export";
-import { buildEvidencePack } from "@/app/lib/integrations";
+import { RO_REASON, count, fmtTime, makeStore, nowIso, nOf } from "@/app/lib/common";
+import { saveFile, slug, toCsv } from "@/app/lib/export";
+import { buildEvidencePack, evidencePackBig } from "@/app/lib/integrations";
 import { AUTH } from "@/lib/auth";
 import {
   localDay,
@@ -15,14 +15,38 @@ import {
   api,
   exportWorkspace,
   importWorkspace,
+  listSafetyCopies,
+  safetyCopy,
+  backupInfo,
   readFileText,
 } from "@/lib/store";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as V from "@/ui";
 
+/* open state outside App (false | true | tab name): opening the drawer re-renders only this host, not every screen
+   (U06/FINAL: the Data drawer's 4x open was 180-240 ms because App re-rendered the dashboard under it) */
+export var dataStore = makeStore(false);
+export function DataDrawerHost(p) {
+  var open = useSyncExternalStore(dataStore.sub, dataStore.get);
+  return open ? (
+    <DataDrawer
+      {...Object.assign(
+        {
+          onClose: function () {
+            dataStore.set(false);
+          },
+        },
+        p.ctx,
+        { tab: open },
+      )}
+    />
+  ) : null;
+}
 export function DataDrawer(p) {
   var cfWs = useState(null),
     cf = useState(false),
+    /* scale design: deleting a scan of a workspace shown from the server has no undo (its rows aren't in this page) */
+    delB = useState<any>(null),
     tb = useState(typeof p.tab === "string" ? p.tab : "Scans"),
     eb = useState(null),
     fin = useRef(null),
@@ -171,15 +195,13 @@ export function DataDrawer(p) {
   function restore(file) {
     if (!file) return;
     if (fr.current) fr.current.value = "";
-    readFileText(file)
-      .then(function (t) {
-        var j0 = JSON.parse(t as string);
-        if (j0.app !== "VAPTLens")
-          throw new Error("This isn't a VAPTLens backup file.");
+    /* the file is checked from its first bytes and sent as it is (a big workspace's backup isn't read into the page) */
+    backupInfo(file)
+      .then(function (info) {
         rf[1]({
           name: file.name,
-          text: t,
-          at: j0.exportedAt,
+          file: file,
+          at: info.at,
         });
       })
       .catch(function (e) {
@@ -190,18 +212,38 @@ export function DataDrawer(p) {
         });
       });
   }
-  function doRestore() {
-    var x = rf[0];
+  /* a backup holding less than the workspace: the server's numbers, shown before a second hold (D10) */
+  var shrink = useState(null),
+    safety = useState(null);
+  function loadSafety() {
+    if (!p.isAdmin) return;
+    listSafetyCopies().then(safety[1], function () {
+      safety[1](null);
+    });
+  }
+  function doRestore(x0, allowShrink) {
+    var x = x0 && x0.file ? x0 : rf[0];
     rf[1](null);
+    shrink[1](null);
     Promise.resolve()
       .then(function () {
-        return importWorkspace(x.text);
+        return importWorkspace(x.file, allowShrink === true ? x.staged : undefined);
       })
       .then(
-        function () {
+        function (r) {
+          /* shown once after the reload (who may open the restored workspace, D8) */
+          if (r && r.accessNote)
+            try {
+              sessionStorage.setItem("vaptlens.restoreNote", r.accessNote);
+            } catch (e) {}
           location.reload();
         },
         function (e) {
+          if (e && e.code === "restore_shrinks" && e.data) {
+            /* the server keeps the file it was sent: confirming restores it without sending it again */
+            shrink[1]({ x: Object.assign({}, x, { staged: e.data.staged }), current: e.data.current, backup: e.data.backup });
+            return;
+          }
           p.toast({
             title: "Restore failed",
             message: e.message,
@@ -226,6 +268,7 @@ export function DataDrawer(p) {
   useEffect(
     function () {
       if (tb[0] === "Workspaces") refreshWs();
+      if (tb[0] === "Backup") loadSafety();
       if (tb[0] === "Workspaces" && p.isAdmin) refreshMembers();
     },
     [tb[0]],
@@ -286,43 +329,137 @@ export function DataDrawer(p) {
   }
   var sec = tb[0];
   return (
+    <>
+    <V.ConfirmDialog
+      open={!!cf[0]}
+      title={"Clear all data in " + WS.current() + "?"}
+      confirmLabel="Clear all data"
+      typeToConfirm={WS.current()}
+      onCancel={function () {
+        cf[1](false);
+      }}
+      onConfirm={function () {
+        cf[1](false);
+        p.clearAll();
+        p.onClose();
+      }}
+    >
+      <p>Every scan, finding and upload in this workspace is deleted. Governance history stays.</p>
+    </V.ConfirmDialog>
+    <V.ConfirmDialog
+      open={!!rf[0]}
+      title={rf[0] ? "Restore " + rf[0].name + "?" : ""}
+      confirmLabel="Replace everything"
+      typeToConfirm={WS.current()}
+      onCancel={function () {
+        rf[1](null);
+      }}
+      onConfirm={function () {
+        var x = rf[0];
+        doRestore(x, false);
+      }}
+    >
+      {rf[0] ? (
+        <p>
+          {"Backup from " +
+            (rf[0].at ? fmtTime(rf[0].at) : "an unknown date") +
+            ". Replaces this workspace's findings, decisions, evidence, AI triage, approvals, tickets and re-tests for everyone. Waiting approvals come back expired (re-send them); the backup's audit log is kept as restored history. Accounts aren't affected."}
+        </p>
+      ) : null}
+    </V.ConfirmDialog>
+    <V.ConfirmDialog
+      open={!!shrink[0]}
+      title={"This backup holds less than " + WS.current() + " has now"}
+      confirmLabel="Restore anyway"
+      typeToConfirm={WS.current()}
+      onCancel={function () {
+        shrink[1](null);
+      }}
+      onConfirm={function () {
+        doRestore(shrink[0].x, true);
+      }}
+    >
+      {shrink[0] ? (
+        <>
+          <V.KeyValueList
+            items={Object.keys(shrink[0].current).map(function (k) {
+              var a = shrink[0].backup[k],
+                b = shrink[0].current[k];
+              return {
+                label: k,
+                value: (a < b ? "⚠ " : "") + a + " in the backup · " + b + " now",
+              };
+            })}
+          />
+          <p>Restoring it removes what isn't in the backup. A safety copy of the workspace as it is now is kept and listed in Backup.</p>
+        </>
+      ) : null}
+    </V.ConfirmDialog>
+    <V.ConfirmDialog
+      open={!!cfWs[0]}
+      title={cfWs[0] ? "Delete workspace " + cfWs[0] + "?" : ""}
+      confirmLabel="Delete workspace"
+      typeToConfirm={cfWs[0] || ""}
+      onCancel={function () {
+        cfWs[1](null);
+      }}
+      onConfirm={function () {
+        var name = cfWs[0];
+        cfWs[1](null);
+        p.log("WORKSPACE", "Deleted workspace " + name);
+        WS.remove(name).then(
+          function () {
+            refreshWs();
+            p.toast({ title: "Deleted workspace " + name, message: "Its audit history is kept." });
+          },
+          function (e) {
+            p.toast({
+              title: "Couldn't delete " + name,
+              message: e.message,
+              tone: "danger",
+            });
+          },
+        );
+      }}
+    >
+      <p>
+        Its scans, decisions, notes and evidence are removed for good. There is no undo; its audit history is kept.
+        Download a backup first if you may need it.
+      </p>
+    </V.ConfirmDialog>
+    <V.ConfirmDialog
+      open={!!delB[0]}
+      title={delB[0] ? "Delete " + (/^scan\b/i.test(delB[0].label) ? "" : "scan ") + delB[0].label + "?" : ""}
+      confirmLabel="Delete scan"
+      onCancel={function () {
+        delB[1](null);
+      }}
+      onConfirm={function () {
+        var id = delB[0].id;
+        delB[1](null);
+        p.deleteBatch(id);
+      }}
+    >
+      {delB[0] ? (
+        <p>
+          {(delB[0].date ? "Scanned " + delB[0].date + ". " : "") +
+            (delB[0].n === 1 ? "Its 1 open finding" : "Its " + (delB[0].n || 0) + " open findings") +
+            " and the scan's rows are removed from every view." +
+            (p.big
+              ? " This workspace is too large to undo it from this page; export a backup first if unsure."
+              : " You can undo it from the notice that follows.")}
+        </p>
+      ) : null}
+    </V.ConfirmDialog>
     <V.Drawer
       eyebrow="Data · workspace"
       title={WS.current()}
       onClose={p.onClose}
       footer={
-        cf[0]
-          ? [
-              <span key="q" className="dd-q">
-                Delete every scan, finding and upload? Governance history stays.
-              </span>,
-              <V.Button
-                key="n"
-                size="sm"
-                onClick={function () {
-                  cf[1](false);
-                }}
-              >
-                Cancel
-              </V.Button>,
-              <V.HoldToConfirm
-                key="y"
-                confirmLabel="Cleared"
-                resetAfter={0}
-                onConfirm={function () {
-                  p.clearAll();
-                  cf[1](false);
-                  p.onClose();
-                }}
-              >
-                Hold to clear all data
-              </V.HoldToConfirm>,
-            ]
-          : [
-              <V.Button
+        [              <V.Button
                 key="c"
                 size="sm"
-                variant="danger"
+                variant="secondary" /* C4 (design pass): the filled red lives in its ConfirmDialog (DESIGN: danger) */
                 restricted={!p.isAdmin}
                 restrictedReason="Only administrators can clear data."
                 disabled={p.isAdmin && !p.batches.length}
@@ -332,7 +469,7 @@ export function DataDrawer(p) {
               >
                 Clear all data
               </V.Button>,
-            ]
+        ]
       }
     >
       <div className="stack">
@@ -358,13 +495,17 @@ export function DataDrawer(p) {
                   .slice()
                   .reverse()
                   .map(function (b) {
-                    var n = count(p.data, function (x) {
-                        return (
-                          x.batch === b.id &&
-                          x.lifecycle !== "Fixed" &&
-                          !x.unverified
-                        );
-                      }),
+                    /* server mode: the rows stored for the scan (the head's order), not worked out here */
+                    var n = p.big
+                        ? (p.big.head.runs || []).reduce(function (a, r) {
+                            return a + (String(r[0]).split("#")[0] === String(b.id) ? r[1] : 0);
+                          }, 0)
+                        : count(p.eng.rowsByBatch[b.id] || [], function (x) {
+                            return (
+                              x.lifecycle !== "Fixed" &&
+                              !x.unverified
+                            );
+                          }),
                       sc = Object.keys(p.eng.scope[b.id] || {}).length,
                       ed = eb[0] && eb[0].id === b.id ? eb[0] : null;
                     return (
@@ -378,13 +519,42 @@ export function DataDrawer(p) {
                               " · " +
                               b.tools +
                               " · " +
-                              sc +
-                              " hosts in scope" +
-                              (b.full ? " (full)" : "")}
+                              nOf(sc, "host") +
+                              " in scope" +
+                              (b.full ? " (full)" : "") +
+                              (b.partial ? " · partial" : "")}
                           </span>
+                          {b.files && b.files.length ? (
+                            <span className="up-meta up-files">{b.files.join(", ")}</span>
+                          ) : null}
+                          {b.notes ? <span className="up-meta">{b.notes}</span> : null}
                         </div>
-                        <span className="up-count">{n + " findings"}</span>
+                        <span className="up-count">{nOf(n, "finding")}</span>
                         <span className="row-wrap">
+                          {/* one scan's findings as they were in it (X1) */}
+                          <button
+                            type="button"
+                            className="up-edit"
+                            disabled={!!p.big}
+                            title={p.big ? "Not available for a workspace this large yet: its findings aren't in this page." : undefined}
+                            aria-label={"Export " + b.label + " as CSV"}
+                            onClick={function () {
+                              var rows = (p.eng.rowsByBatch[b.id] || []).slice();
+                              saveFile(
+                                p,
+                                "vaptlens-scan-" + slug(b.label || String(b.id)) + "-" + b.date + ".csv",
+                                toCsv(
+                                  [["severity", "finding", "host", "port", "cvss", "vector", "cves", "cwe", "rule_id", "url", "tool", "status", "description", "solution", "evidence", "references"]].concat(
+                                    rows.map(function (x) {
+                                      return [x.sev, x.name, x.host, x.port || "", x.cvss || "", x.vector || "", (x.cves || []).join(" "), (x.cwe || []).join(" "), x.pluginId || "", x.url || "", x.tool, x.lifecycle || "", x.desc, x.sol, x.evidence || "", (x.refs || []).join(" ")];
+                                    }),
+                                  ),
+                                ),
+                              );
+                            }}
+                          >
+                            Export
+                          </button>
                           <button
                             type="button"
                             className="up-edit"
@@ -403,6 +573,7 @@ export function DataDrawer(p) {
                                       label: b.label,
                                       date: b.date,
                                       full: !!b.full,
+                                      partial: !!b.partial,
                                     },
                               );
                             }}
@@ -420,7 +591,8 @@ export function DataDrawer(p) {
                             }
                             aria-label={"Delete " + b.label}
                             onClick={function () {
-                              p.deleteBatch(b.id);
+                              /* one confirm for both modes (UI upgrade SA9); the count is what this row shows */
+                              delB[1](Object.assign({}, b, { n: n }));
                             }}
                           >
                             <V.Icon name="x" size={14} />
@@ -470,6 +642,13 @@ export function DataDrawer(p) {
                                 );
                               }}
                             />
+                            <V.Checkbox
+                              label="Partial scan (aborted, failed login, fewer checks): it proves nothing fixed. Ticking it reopens what it closed"
+                              checked={ed.partial}
+                              onChange={function (v) {
+                                eb[1](Object.assign({}, ed, { partial: !!v, full: v ? false : ed.full }));
+                              }}
+                            />
                             <div className="row-wrap">
                               <V.Button
                                 size="sm"
@@ -479,7 +658,8 @@ export function DataDrawer(p) {
                                   p.updateBatch(b.id, {
                                     label: ed.label.trim(),
                                     date: ed.date,
-                                    full: ed.full,
+                                    full: ed.full && !ed.partial,
+                                    partial: ed.partial || undefined,
                                   });
                                   p.log(
                                     "SCAN",
@@ -487,7 +667,8 @@ export function DataDrawer(p) {
                                       ed.label +
                                       " set to " +
                                       ed.date +
-                                      (ed.full ? " (full scope)" : ""),
+                                      (ed.full ? " (full scope)" : "") +
+                                      (ed.partial ? " (partial)" : ""),
                                   );
                                   eb[1](null);
                                 }}
@@ -549,8 +730,7 @@ export function DataDrawer(p) {
                         </span>
                         <span className="up-meta">
                           {w.cur
-                            ? p.batches.length +
-                              " scans · " +
+                            ? nOf(p.batches.length, "scan") + " · " +
                               p.active.length +
                               " active findings"
                             : "Created " +
@@ -580,28 +760,8 @@ export function DataDrawer(p) {
                             disabled={!p.isAdmin}
                             aria-label={"Delete workspace " + w.name}
                             onClick={function () {
-                              if (cfWs[0] !== w.name) {
-                                cfWs[1](w.name);
-                                p.toast({
-                                  title: "Click × again to delete " + w.name,
-                                  message:
-                                    "Its scans, decisions and evidence are removed for good (its audit history is kept).",
-                                  tone: "info",
-                                });
-                                setTimeout(function () {
-                                  cfWs[1](null);
-                                }, 5000);
-                                return;
-                              }
-                              cfWs[1](null);
-                              p.log("WORKSPACE", "Deleted workspace " + w.name);
-                              WS.remove(w.name).then(refreshWs, function (e) {
-                                p.toast({
-                                  title: "Couldn't delete " + w.name,
-                                  message: e.message,
-                                  tone: "danger",
-                                });
-                              });
+                              /* typed-name confirm (UI upgrade SA9); the delete itself is unchanged */
+                              cfWs[1](w.name);
                             }}
                           >
                             <V.Icon name="x" size={14} />
@@ -782,13 +942,16 @@ export function DataDrawer(p) {
                         (ist && ist.kev && ist.kev.updated_at) ||
                         p.intel.kevLoaded ||
                         "";
-                      return kevCount
+                      /* the server seeds the bundled list with its start time: that isn't a sync (B8) */
+                      var oldDays = kevDate ? Math.floor((Date.now() - Date.parse(kevDate)) / 864e5) : 0;
+                      return kevCount && kevVersion !== "bundled"
                         ? kevCount.toLocaleString() +
                             " CVEs" +
                             (kevVersion ? " · catalog " + kevVersion : "") +
                             (fromFile ? " · loaded from file " : " · last synced ") +
-                            (kevDate ? fmtTime(kevDate) : "bundled")
-                        : "Using bundled list (~45 CVEs). Sync online or load JSON for full catalog.";
+                            (kevDate ? fmtTime(kevDate) : "bundled") +
+                            (oldDays > 14 ? " · " + nOf(oldDays, "day") + " old: sync it" : "")
+                        : "Using the bundled list (" + (kevCount || "~45") + " CVEs, never synced). Sync online or load the CISA JSON for the full catalog.";
                     })()}
                   </span>
                 </div>
@@ -941,7 +1104,7 @@ export function DataDrawer(p) {
                       if (fex.current) fex.current.click();
                     }}
                   >
-                    Load Exploit-DB CSV
+                    Load Exploit-DB CSV file
                   </V.Button>
                 </div>
                 <input
@@ -1242,9 +1405,10 @@ export function DataDrawer(p) {
           <div className="stack">
             <p className="up-help">
               One JSON file with every scan, governance decision, note, library
-              entry, setting and every evidence image in this workspace. It
-              isn't encrypted and has no accounts in it: store it somewhere
-              safe.
+              entry, setting, evidence image, AI triage result, approval,
+              ticket, re-test and the audit log of this workspace, plus who may
+              open it. It isn't encrypted and has no accounts in it: store it
+              somewhere safe.
             </p>
             <div className="row-wrap">
               <V.Button
@@ -1265,6 +1429,13 @@ export function DataDrawer(p) {
                     title: "Building evidence pack…",
                     tone: "info",
                   });
+                  /* server mode: the server writes the pack straight to a file */
+                  if (p.big) {
+                    evidencePackBig(p).catch(function (e) {
+                      p.toast({ title: "Couldn't build the evidence pack", message: e.message, tone: "danger" });
+                    });
+                    return;
+                  }
                   buildEvidencePack(p)
                     .then(
                       function (b) {
@@ -1314,42 +1485,52 @@ export function DataDrawer(p) {
                 }}
               />
             </div>
-            {rf[0] ? (
-              <V.Banner
-                tone="danger"
-                title={"Restore " + rf[0].name + "?"}
-                action={
-                  <span className="row-wrap">
-                    <V.HoldToConfirm
-                      confirmLabel="Restoring"
-                      resetAfter={0}
-                      onConfirm={doRestore}
-                    >
-                      Hold to replace everything
-                    </V.HoldToConfirm>
-                    <V.Button
-                      size="sm"
-                      onClick={function () {
-                        rf[1](null);
-                      }}
-                    >
-                      Cancel
-                    </V.Button>
-                  </span>
-                }
-              >
-                {"Backup from " +
-                  (rf[0].at ? fmtTime(rf[0].at) : "an unknown date") +
-                  ". This workspace's scans, decisions and evidence on the server are replaced for everyone. Accounts aren't affected."}
-              </V.Banner>
-            ) : null}
+
             <V.Banner
               tone="warn"
               title={"Restore replaces workspace " + WS.current()}
             >
-              Export first if you want to keep what's here. The restore is
-              recorded in the audit log.
+              A safety copy of what's here is taken before every restore. A
+              backup holding less than the workspace is checked with you
+              first. The restore is recorded in the audit log.
             </V.Banner>
+            {safety[0] && safety[0].length ? (
+              <div className="stack">
+                <p className="up-help">
+                  Safety copies taken before restores (newest 5). Download one
+                  and restore it to undo a restore.
+                </p>
+                {safety[0].map(function (c) {
+                  return (
+                    <div className="row-wrap" key={c.id}>
+                      <span className="up-help">
+                        {fmtTime(c.takenAt) +
+                          " · " +
+                          (c.takenBy || "?") +
+                          " · " +
+                          nOf(c.counts.findings, "finding") + ", " +
+                          nOf(c.counts.decisions, "decision")}
+                      </span>
+                      <V.Button
+                        size="sm"
+                        icon="download"
+                        onClick={function () {
+                          safetyCopy(c.id)
+                            .then(function (j) {
+                              return saveFile(p, "vaptlens-safety-copy-" + String(c.takenAt).slice(0, 10) + ".json", j);
+                            })
+                            .catch(function (e) {
+                              p.toast({ title: "Couldn't save the safety copy", message: e.message, tone: "danger" });
+                            });
+                        }}
+                      >
+                        Download
+                      </V.Button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
         ) : null}
         {sec === "Self-test" ? (
@@ -1397,6 +1578,7 @@ export function DataDrawer(p) {
         ) : null}
       </div>
     </V.Drawer>
+    </>
   );
 }
 

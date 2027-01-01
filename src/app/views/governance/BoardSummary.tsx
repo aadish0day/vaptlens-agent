@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { openRow } from "@/app/components/utils";
 import { SEV_LABEL, count, hostLabel } from "@/app/lib/common";
 import {
@@ -22,10 +23,9 @@ export function BoardSummary(p) {
       [ctx.active, ctx.policy],
     );
   var series = ctx.batches.map(function (b) {
-    var r = ctx.data.filter(function (x) {
+    var r = (ctx.eng.rowsByBatch[b.id] || []).filter(function (x) {
       var s2 = ctx.stateOf(x.key);
       return (
-        x.batch === b.id &&
         x.lifecycle !== "Fixed" &&
         s2 !== "fp" &&
         s2 !== "accepted" &&
@@ -72,7 +72,7 @@ export function BoardSummary(p) {
     "SLA compliance: " +
       (m.slaCompliance == null ? "n/a" : m.slaCompliance + "%") +
       " · MTTR " +
-      (m.mttrAll == null ? "n/a" : m.mttrAll + " days") +
+      (m.mttrAll == null ? "n/a" : nOf(m.mttrAll, "day")) +
       " · known-exploited past CISA's KEV due date: " +
       m.kevOverdue,
     "Top risks: " +

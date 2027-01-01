@@ -1706,6 +1706,8 @@
   --row-height-comfortable: 44px;
   --drawer-width: 480px;
   --drawer-width-wide: 820px;
+  --ledger-list-max: 240px; /* widest a CVE list makes a report ledger column */
+  --report-item-estimate: 520px; /* placeholder height of a report appendix finding not drawn yet */
   --modal-width-sm: 420px;
   --modal-width: 640px;
   --modal-width-lg: 880px;
@@ -1821,6 +1823,8 @@
   --duration-loop-fast: 800ms; /* spinner rotation */
   --duration-loop: 1400ms; /* pulse, skeleton shimmer, indeterminate bars */
   --duration-loop-slow: 2400ms; /* status LED breathing */
+  --duration-pixel-step: 90ms; /* LoadingState wave: delay between neighbouring cells */
+  --duration-pixel-cycle: 650ms; /* LoadingState: one cell pulse */
   --ease-exit: cubic-bezier(
     0.2,
     0,

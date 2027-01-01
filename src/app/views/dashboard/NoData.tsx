@@ -1,4 +1,5 @@
 import { PageHead } from "@/app/components/PageHead";
+import { FirstRun } from "@/app/views/dashboard/FirstRun";
 import { VIEWS } from "@/app/lib/common";
 import React from "react";
 import * as V from "@/ui";
@@ -18,6 +19,7 @@ export function NoData(ctx) {
           "this view fills in from them."
         }
       />
+      {ctx.route === "dashboard" ? <FirstRun ctx={ctx} /> : null}
       <div className="nodata">
         {ctx.readOnly ? (
           <V.EmptyState
@@ -26,17 +28,14 @@ export function NoData(ctx) {
           />
         ) : (
           <>
+            <h2 className="nodata-t">No scans in this workspace yet</h2>
+            {/* the dropzone's own "Choose files" opens the upload dialog: one button, not two */}
             <V.FileDropzone
               onBrowse={ctx.openUpload}
               onFiles={function (files) {
                 ctx.openUpload(files);
               }}
             />
-            <div className="row-wrap">
-              <V.Button variant="primary" icon="upload" onClick={ctx.openUpload}>
-                Upload scans
-              </V.Button>
-            </div>
           </>
         )}
       </div>

@@ -224,7 +224,7 @@ export function Frameworks(p) {
                           )}
                         >
                           <V.SeverityBadge severity={x.sev} />
-                          <span className="breach-name">{x.name}</span>
+                          <span className="breach-name" title={x.name}>{x.name}</span>
                           <span className="vl-mono diff-host">
                             {hostLabel(x) +
                               " · " +

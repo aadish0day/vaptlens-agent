@@ -1,3 +1,4 @@
+import { engineNote, nOf } from "@/app/lib/common";
 import { RejectButton } from "@/app/components/RejectButton";
 import { Timeline } from "@/app/components/Timeline";
 import {
@@ -8,6 +9,7 @@ import {
   nowIso,
   uniq,
   mustRequest,
+  shownStatus,
 } from "@/app/lib/common";
 import { EMPTY_FILTERS } from "@/app/lib/filters";
 import { Sel } from "@/app/views/dashboard/Sel";
@@ -28,7 +30,7 @@ import {
 } from "@/lib/engine";
 import { redactFindings } from "@/lib/redaction";
 import { INTEL, CveIntel, CveExploit, TRIAGE, TriageRunResponse } from "@/lib/store";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as V from "@/ui";
 
 export function Detail(p) {
@@ -44,6 +46,24 @@ export function Detail(p) {
   var md = useState(null),
     mode = md[0],
     setMode = md[1];
+  /* U05: the accept / false-positive form replaces its own button; when it closes, however it closes, focus goes
+     back to the first action button instead of falling to <body> (only if focus was lost, not taken elsewhere) */
+  var actRef = useRef(null),
+    hadMode = useRef(null);
+  useEffect(
+    function () {
+      if (hadMode.current && !mode) {
+        var ae = document.activeElement;
+        if (!ae || ae === document.body) {
+          var b = actRef.current && actRef.current.querySelector("button:not(:disabled)");
+          if (b) b.focus();
+        }
+      }
+      hadMode.current = mode;
+    },
+    [mode],
+  );
+  var cvAll = useState(false); /* H1: long CVE lists show the first 12 */
   var maxDays0 = ((ctx.policy || {}).maxDays || {})[f.sev] || 365;
   var rs = useState(""),
     until = useState(addDays(localDay(), Math.min(90, maxDays0))),
@@ -109,7 +129,17 @@ export function Detail(p) {
 
   var cveList: string[] = (f.cves || []).filter(Boolean);
   var cveKey = cveList.slice().sort().join(",");
-  var curCve = (selectedCve && cveList.includes(selectedCve)) ? selectedCve : (cveList[0] || "");
+  /* open on the CVE with something to show: one in KEV, else one with public exploits, not just the lowest number */
+  var leadCve =
+    cveList.find(function (c) {
+      return !!(intelMap[c] && intelMap[c].kev && intelMap[c].kev.listed);
+    }) ||
+    cveList.find(function (c) {
+      return !!(intelMap[c] && intelMap[c].exploits && intelMap[c].exploits.length);
+    }) ||
+    cveList[0] ||
+    "";
+  var curCve = selectedCve && cveList.includes(selectedCve) ? selectedCve : leadCve;
   var activeIntel = intelMap[curCve];
 
   useEffect(
@@ -234,7 +264,7 @@ export function Detail(p) {
       return {
         score: f.epss,
         percentile: f.epssPct != null ? f.epssPct : null,
-        cve: cveList[0] || null,
+        cve: null,
       };
     }
     return null;
@@ -317,8 +347,7 @@ export function Detail(p) {
         message:
           SEV_LABEL[f.sev] +
           " exceptions can last at most " +
-          maxD +
-          " days under your policy (until " +
+          nOf(maxD, "day") + " under your policy (until " +
           addDays(localDay(), maxD) +
           ").",
         tone: "danger",
@@ -665,19 +694,92 @@ export function Detail(p) {
             )}
           </V.Banner>
         ) : null}
-        <p className="vl-detail-desc">{f.desc}</p>
+        {f.sevNote ? (
+          <p className="detail-sol">
+            <span className="vl-label">Severity</span> {f.sevNote + ". The SLA follows the vendor rating."}
+          </p>
+        ) : null}
+        {f.altNames && f.altNames.length ? (
+          <p className="detail-sol">
+            <span className="vl-label">Also reported as</span> {f.altNames.join("; ")}
+          </p>
+        ) : null}
+        {(function () {
+          /* U4 (page audit): the labelled facts a scanner adds after the description (service, KEV date, exploit,
+             CPE, dates…) as fields, not one paragraph behind "Show all" */
+          var sp = splitFacts(f.desc);
+          return (
+            <>
+              {sp.prose ? <LongText text={sp.prose} /> : null}
+              {/* a field is a short fact; long text (a detection result, a request) reads as its own section */}
+              {sp.facts
+                .filter(function (x) {
+                  return x.value.length > FACT_MAX;
+                })
+                .map(function (x) {
+                  return (
+                    <div key={x.key}>
+                      <span className="vl-label">{x.label}</span>
+                      <LongText text={x.value} />
+                    </div>
+                  );
+                })}
+              {sp.facts.some(function (x) {
+                return x.value.length <= FACT_MAX;
+              }) ? (
+                <V.KeyValueList
+                  className="detail-facts"
+                  items={sp.facts.filter(function (x) {
+                    return x.value.length <= FACT_MAX;
+                  })}
+                />
+              ) : null}
+            </>
+          );
+        })()}
         <p className="detail-sol">
           <span className="vl-label">Solution</span> {f.sol}
         </p>
         {f.url ? (
           <p className="detail-sol">
             <span className="vl-label">Endpoint</span>{" "}
-            <span className="vl-mono">{f.host + f.url}</span>
+            <span className="vl-mono">{/:\/\//.test(f.url) ? f.url : f.host + (/^[\/:?#]/.test(f.url) ? "" : "/") + f.url}</span>
           </p>
+        ) : null}
+        {f.pluginId ? (
+          <p className="detail-sol">
+            <span className="vl-label">Rule ID</span>{" "}
+            {/* H1: Nmap rule IDs carry every CVE; two lines here, the full ID on hover (the CVEs are listed below) */}
+            <span className="vl-mono detail-rule" title={f.pluginId}>
+              {f.pluginId}
+            </span>
+          </p>
+        ) : null}
+        {f.refs && f.refs.length ? (
+          <details className="detail-more" open>
+            <summary className="vl-label">{"References (" + f.refs.length + ")"}</summary>
+            <ul className="detail-refs">
+              {f.refs.map(function (u) {
+                return (
+                  <li key={u}>
+                    <a className="vl-mono" href={/^https?:\/\//i.test(u) ? u : undefined} target="_blank" rel="noreferrer">
+                      {u}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        ) : null}
+        {f.evidence ? (
+          <details className="detail-more" open>
+            <summary className="vl-label">Scanner evidence</summary>
+            <pre className="detail-evidence">{f.evidence}</pre>
+          </details>
         ) : null}
         {f.cves.length || (f.cwe && f.cwe.length) ? (
           <div className="vl-detail-cves">
-            {f.cves.map(function (c) {
+            {(cvAll[0] ? f.cves : f.cves.slice(0, 12)).map(function (c) {
               return (
                 <a
                   key={c}
@@ -690,6 +792,18 @@ export function Detail(p) {
                 </a>
               );
             })}
+            {f.cves.length > 12 ? (
+              <button
+                type="button"
+                className="up-edit"
+                aria-expanded={cvAll[0]}
+                onClick={function () {
+                  cvAll[1](!cvAll[0]);
+                }}
+              >
+                {cvAll[0] ? "Show fewer" : "+" + (f.cves.length - 12) + " more CVEs"}
+              </button>
+            ) : null}
             {(f.cwe || []).map(function (c) {
               return (
                 <a
@@ -780,7 +894,9 @@ export function Detail(p) {
                 </dd>
               </dl>
             ) : (
-              <span className="up-help">Fixed findings score 0.</span>
+              <span className="up-help">
+                {f.lifecycle === "Fixed" ? "Fixed findings score 0." : "Information results without a score are not rated."}
+              </span>
             )}
             <p className="up-help">
               risk = 100 × S × (0.35 + 0.65 L) × (0.55 + 0.45 A) + modifiers,
@@ -838,6 +954,12 @@ export function Detail(p) {
                   </button>
                 )}
               </dd>
+              {f.vector4 ? (
+                <>
+                  <dt>Scanner CVSS 4.0</dt>
+                  <dd className="vl-mono">{(f.cvss4 > 0 ? Number(f.cvss4).toFixed(1) + " / 10 " : "") + "(" + f.vector4 + ")"}</dd>
+                </>
+              ) : null}
               {nvdIntel && typeof nvdIntel.intel.cvss === "number" ? (
                 <>
                   <dt>
@@ -852,7 +974,7 @@ export function Detail(p) {
                     {nvdIntel.intel.severity ? " · " + nvdIntel.intel.severity : ""}
                     {(() => {
                       var sc = f.scannerCvss != null ? f.scannerCvss : f.cvss;
-                      if (sc != null && sc !== nvdIntel.intel.cvss) {
+                      if (sc > 0 && sc !== nvdIntel.intel.cvss) {
                         var diff = nvdIntel.intel.cvss - sc;
                         return (
                           <span
@@ -886,7 +1008,8 @@ export function Detail(p) {
                   </dd>
                 </>
               ) : null}
-              <dt>EPSS</dt>
+              {/* the highest of the finding's CVEs: say which one, or it reads as the selected CVE's */}
+              <dt>{"EPSS" + (cveList.length > 1 && epssInfo && epssInfo.cve ? " (highest: " + epssInfo.cve + ")" : "")}</dt>
               <dd>
                 {epssInfo ? (
                   <div>
@@ -1035,6 +1158,19 @@ export function Detail(p) {
                 (f.tool.indexOf(" + ") > 0 ? " · found by " + f.tool : "")}
             </p>
           </section>
+          <section className="dt-box">
+            <span className="vl-label">Lifecycle</span>
+            <V.ActivityTimeline label="Finding lifecycle" steps={lifecycleSteps(f, fi, gg, ctx)} />
+            {(function () {
+              var ap = approvalSteps(f, gg, ctx);
+              return ap ? (
+                <>
+                  <span className="vl-label dt-steps-h">{ap.title}</span>
+                  <V.ActivityTimeline label={ap.title} steps={ap.steps} />
+                </>
+              ) : null;
+            })()}
+          </section>
           <Timeline f={f} fi={fi} ctx={ctx} notes={gg.notes} />
         </div>
         <section className="dt-box">
@@ -1127,6 +1263,7 @@ export function Detail(p) {
               {triageSt[0].busy ? "Running 4-agent triage…" : "Run AI triage"}
             </V.Button>
           </div>
+          {triageSt[0].busy ? <V.LoadingState className="detail-triage-wait" label="Four agents are triaging this finding" /> : null}
           {triageSt[0].err ? (
             <div className="up-err" role="alert" style={{ marginTop: 8 }}>
               {triageSt[0].err}
@@ -1185,6 +1322,7 @@ export function Detail(p) {
                         <span className="vl-label">
                           {"Remediation" + (rem.status ? " (" + rem.status + ")" : "")}
                         </span>
+                        {rem._engine ? <span className="up-help">{" · " + engineNote(rem._engine)}</span> : null}
                         {rem.summary ? (
                           <p style={{ margin: "4px 0 0", fontSize: 13 }}>
                             {rem.summary}
@@ -1228,7 +1366,8 @@ export function Detail(p) {
                                   (t.passed ? "PASS" : "FAIL") +
                                   " (" +
                                   (t.latencyMs ?? t.latency_ms ?? 0) +
-                                  " ms)"}
+                                  " ms)" +
+                                  (t.output && t.output._engine ? " · " + engineNote(t.output._engine) : "")}
                               </div>
                             );
                           })}
@@ -1259,15 +1398,16 @@ export function Detail(p) {
           }}
         />
         <label className="wb-field">
-          <span className="vl-label">Status</span>
+          <span className="vl-label">Work status</span>
           <select
             className="wb-select"
             disabled={ro}
             title={ro ? RO_REASON : null}
-            value={gg.fixed ? "Remediated" : gg.status || "To Do"}
+            /* BRD1: an open finding saved as Remediated shows To Do, so choosing Remediated marks it fixed again */
+            value={shownStatus(gg, f)}
             onChange={function (e) {
               var to = e.target.value,
-                from = gg.fixed ? "Remediated" : gg.status || "To Do";
+                from = shownStatus(gg, f);
               ctx.govUndoable(
                 [f.key],
                 function () {
@@ -1331,9 +1471,17 @@ export function Detail(p) {
                 assigned: true,
               });
               flog("TICKET", t + " raised for " + f.name);
+              /* SA11: say where the ticket lives and how it reaches a tracker */
               ctx.toast({
                 title: t + " raised",
-                message: f.name,
+                message:
+                  "Tracked on the Remediation board. To send it to Jira or ServiceNow, use Export & Tickets above the findings table.",
+                action: {
+                  label: "Open board",
+                  onClick: function () {
+                    ctx.go("remediation");
+                  },
+                },
               });
             }}
           >
@@ -1343,8 +1491,7 @@ export function Detail(p) {
         <SlaPause key={f.key} f={f} ctx={ctx} ro={ro} />
         <span className="vl-label">
           {"SLA · " +
-            f.slaDays +
-            " days" +
+            (f.sev === "info" ? "none for Info" : nOf(f.slaDays, "day")) +
             (f.tier === 1 && f.slaDays !== ctx.sla[f.sev] ? " (tier 1)" : "") +
             (f.slaSource ? " · " + f.slaSource : "")}
         </span>
@@ -1353,9 +1500,10 @@ export function Detail(p) {
         ) : gg.state === "accepted" ? (
           <V.DiffBadge kind="accepted" />
         ) : (
+          /* an open finding inside its SLA shows the days left, not "Met" (U1) */
           <V.SlaPill
-            status={f.breached ? "breached" : f.atRisk ? "at-risk" : "met"}
-            days={f.breached ? -f.daysLeft : f.atRisk ? f.daysLeft : undefined}
+            status={f.sev === "info" ? "none" : f.breached ? "breached" : f.atRisk ? "at-risk" : "met"}
+            days={f.sev === "info" ? undefined : f.breached ? -f.daysLeft : f.daysLeft}
           />
         )}
         <span className="vl-label">Risk score</span>
@@ -1452,6 +1600,7 @@ export function Detail(p) {
             <input
               className="wb-select tag-in"
               placeholder="add tag ↵"
+              aria-label="Add a tag, then press Enter"
               value={tg[0]}
               onChange={function (e) {
                 tg[1](e.target.value);
@@ -1466,7 +1615,7 @@ export function Detail(p) {
           )}
         </div>
         {ro ? null : (
-          <div className="dt-actions">
+          <div className="dt-actions" ref={actRef}>
             {mode ? (
               <div className="stack-tight">
                 <label className="wb-field">
@@ -1478,6 +1627,7 @@ export function Detail(p) {
                   <textarea
                     className="sum-edit"
                     rows={3}
+                    autoFocus
                     value={rs[0]}
                     onChange={function (e) {
                       rs[1](e.target.value);
@@ -1489,6 +1639,14 @@ export function Detail(p) {
                     }
                   />
                 </label>
+                {/* U03b: say why the button waits (it stayed disabled with no reason given) */}
+                {rs[0].trim().length < 5 ? (
+                  <span className="up-help">
+                    {rs[0].trim()
+                      ? nOf(5 - rs[0].trim().length, "more character") + " needed"
+                      : "Write at least 5 characters to continue."}
+                  </span>
+                ) : null}
                 {mode === "accepted" ? (
                   <Sel
                     label="Treatment"
@@ -1519,8 +1677,7 @@ export function Detail(p) {
                     />
                     <span className="up-help">
                       {"Policy allows up to " +
-                        maxDays0 +
-                        " days for " +
+                        nOf(maxDays0, "day") + " for " +
                         SEV_LABEL[f.sev] +
                         " findings."}
                     </span>
@@ -1606,3 +1763,193 @@ export function Detail(p) {
   );
 }
 /* yyyy-mm-dd + n days, calendar-safe in any time zone */
+
+/* the run of "Label: value." facts at the end of a description (the parsers' labelled lines, which reach the page
+   on one line or several), read from the end; prose before it stays prose. A label is short, starts with a letter
+   and holds no sentence end ("CVSS v3.0 base score" is fine) and no URL. */
+var FACT_MAX = 120;
+/* the labels the parsers write (src/lib/parsers.ts). The fields start at the first of these: "Permalink:" or
+   "Spidering limited to:" in a tool's own text is not one. A label met twice is a listing inside the text. */
+var FACT_NAMES =
+  /^(?:Affected|Attachment|Author|CISA known exploited|Confidence|CPE|Credentialed scan|Data source|Detection method|Detection result|Details|Ecosystem|EPSS|Evidence|Exploit available|Exploit maturity|Extracted|File|First found|Found in|Highest CVSS listed by vulners|Host OS|Host OS \(Nmap guess\)|Image|Impact|Info|Insight|Installed versions|IP address|Issue type|Licence|MAC address|Matched at|Metasploit module|Method|Name|Nikto test|No longer supported by the vendor|OSVDB|Other IDs|Other info|Other locations|Package|Parameter|Path|Plugin family|Proof|Published|References|Request|Response|Secret|Server banner|Service|Solution type|Source|SSL|Upgrade path|Used by malware|Vulnerable service|Vulnerable software|ZAP scan health|Vulnerable service|Fname|Plugin modification date|Plugin publication date|Plugin type|Risk factor|Script version|Agent|Asset inventory|Asset inventory category|Cpe|Thorough tests|Always run|Iava|Iavb|Iavt|Vuln publication date|Patch publication date|Os identification|Stig severity|Seol date|Cvss[0-9]? [a-z0-9 ]+|Vpr[A-Za-z0-9 ]*|Epss[A-Za-z0-9 ]*)$/;
+var FACT_AT = /(^|\n|[.!?]\s+)([A-Za-z](?:[A-Za-z0-9 ()\/_-]|\.(?=\d)){0,48}): \S/g;
+export function splitFacts(t) {
+  t = String(t || "");
+  /* imported with its lines kept: a field is one "Label: value" line, everything else is text as written */
+  if (t.indexOf("\n") >= 0) {
+    var text = [],
+      lines = [];
+    var all = t.split("\n"),
+      seen = {};
+    all.forEach(function (line) {
+      var l = line.slice(0, line.indexOf(": "));
+      seen[l] = (seen[l] || 0) + 1;
+    });
+    var nessus = false;
+    all.forEach(function (line, i) {
+      var m = /^([^:\n]{1,48}): (\S.*)$/.exec(line);
+      /* Nessus writes every other field of the plugin, by its XML name ("Cea id"), after "Plugin family" */
+      var more = nessus && m && /^[A-Z][A-Za-z0-9]*( [A-Za-z0-9]+)*$/.test(m[1]);
+      if (m && m[1] === "Plugin family") nessus = true;
+      else if (!m) nessus = false;
+      /* Nessus may give one field twice (two IAVT numbers): both stay fields */
+      if (m && (more || (seen[m[1]] === 1 && FACT_NAMES.test(m[1])))) lines.push({ key: i + m[1], label: m[1], value: m[2].indexOf(". ") < 0 ? m[2].replace(/\.$/, "") : m[2] });
+      else text.push(line);
+    });
+    return { prose: text.join("\n").replace(/^#{2,4} +/gm, "").trim(), facts: lines };
+  }
+  var at = [],
+    facts = [],
+    end = t.length,
+    m;
+  FACT_AT.lastIndex = 0;
+  while ((m = FACT_AT.exec(t))) {
+    /* not a field name: "Please note the following :", the triage note "Re-rated in Nessus:" and other sentences;
+       that text stays part of what it sits in */
+    if (!/\s$|^Re-rated in Nessus$/.test(m[2]) && m[2].split(" ").length <= 6)
+      at.push({ i: m.index + m[1].length, label: m[2] });
+    FACT_AT.lastIndex = m.index + m[0].length - 1;
+  }
+  var times = {};
+  at.forEach(function (a) {
+    times[a.label] = (times[a.label] || 0) + 1;
+  });
+  at = at.filter(function (a) {
+    return times[a.label] === 1;
+  });
+  var from = at.findIndex(function (a) {
+    return FACT_NAMES.test(a.label);
+  });
+  /* a shouted word ("NOTE:", "ERROR:") is the tool's text, unless it is one of the app's ("CPE", "EPSS") */
+  at = (from < 0 ? [] : at.slice(from)).filter(function (a) {
+    return a.label !== a.label.toUpperCase() || FACT_NAMES.test(a.label);
+  });
+  for (var k = at.length - 1; k >= 0; k--) {
+    var seg = t.slice(at[k].i, end).trim(),
+      v = seg.slice(at[k].label.length + 2).trim();
+    if (!v || /\/\//.test(at[k].label)) break;
+    /* the parser ends a one-sentence value with "." so it reads as prose; a field doesn't need it */
+    if (v.indexOf(". ") < 0) v = v.replace(/\.$/, "");
+    facts.unshift({ key: k + at[k].label, label: at[k].label, value: v });
+    end = at[k].i;
+  }
+  /* what Nessus's triage did to the result gets its own line above the description */
+  var prose = t.slice(0, end).trim().replace(/^((?:Snoozed in Nessus[^.]*\.\s*)?Re-rated in Nessus: [^.]*\.)\s*/, "$1\n\n");
+  return { prose: prose, facts: facts };
+}
+
+/* H1: scanner text (e.g. Nmap vulners output) can run 40+ lines; show six with "Show all", keep its line breaks */
+function LongText(p) {
+  var o = useState(false);
+  var t = p.text || "";
+  var long = t.length > 600 || t.split("\n").length > 8;
+  return (
+    <>
+      <p className={"vl-detail-desc" + (long && !o[0] ? " is-clamped" : "")}>{t}</p>
+      {long ? (
+        <button
+          type="button"
+          className="up-edit"
+          aria-expanded={o[0]}
+          onClick={function () {
+            o[1](!o[0]);
+          }}
+        >
+          {o[0] ? "Show less" : "Show all"}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/* ---------- step trackers (owner, 31 Dec): only dates and names already stored; a step without one shows none ---- */
+function auditFor(f, ctx) {
+  var keys = [f.key].concat((ctx.gov[f.key] || {}).oldKeys || []);
+  return (ctx.audit || [])
+    .filter(function (e) {
+      return (
+        e.ref &&
+        (typeof e.ref === "string"
+          ? keys.indexOf(e.ref) >= 0
+          : e.ref.some(function (k) {
+              return keys.indexOf(k) >= 0;
+            }))
+      );
+    })
+    .sort(function (a, b) {
+      return a.at < b.at ? -1 : a.at > b.at ? 1 : 0;
+    });
+}
+function batchOf(ctx, id) {
+  return (
+    (ctx.batches || []).find(function (b) {
+      return b.id === id;
+    }) || null
+  );
+}
+export function lifecycleSteps(f, fi, gg, ctx) {
+  var gRaw = ctx.gov[f.key] || {},
+    st = shownStatus(gg, f),
+    ev = auditFor(f, ctx),
+    hist = (fi && fi.history) || [],
+    first = hist.length ? batchOf(ctx, hist[0][0]) : null,
+    fixedScan = null;
+  hist.forEach(function (h) {
+    if (h[1] === "Fixed") fixedScan = batchOf(ctx, h[0]);
+  });
+  var verified = f.lifecycle === "Fixed",
+    remediated = verified || st === "Remediated" /* not gRaw.fixed: a re-opened finding keeps that flag */,
+    working = remediated || st === "In Progress" || st === "In Review" || !!gRaw.ticket;
+  var workEv = ev.find(function (e) {
+      return e.action === "TICKET" || (e.action === "PATCH" && /→ (In Progress|In Review|Remediated)\s*$/.test(e.detail || ""));
+    }),
+    fixEv = ev.find(function (e) {
+      return e.action === "PATCH" && /→ Remediated\s*$/.test(e.detail || "");
+    });
+  var steps = [
+    { label: "First seen", done: true, at: f.firstSeen, who: first ? first.tools : "" },
+    {
+      label: gRaw.ticket ? "In progress · ticket " + gRaw.ticket : "In progress",
+      done: working,
+      at: workEv ? workEv.at : "",
+      who: workEv ? workEv.user || workEv.role : "",
+    },
+    {
+      label: "Remediated",
+      done: remediated,
+      at: gRaw.fixedAt || (fixEv ? fixEv.at : ""),
+      who: fixEv ? fixEv.user || fixEv.role : "",
+    },
+    {
+      label: "Verified by re-scan",
+      done: verified,
+      at: verified && fixedScan ? fixedScan.date : "",
+      who: verified && fixedScan ? fixedScan.tools : "",
+    },
+  ];
+  var cur = false;
+  return steps.map(function (x) {
+    var state = x.done ? "done" : cur ? "pending" : "current";
+    if (!x.done) cur = true;
+    return { label: x.label, state: state, at: x.done ? x.at : "", who: x.done ? x.who : "" };
+  });
+}
+export function approvalSteps(f, gg, ctx) {
+  var g = ctx.gov[f.key] || {};
+  if (!g.requestedBy) return null;
+  var fp = (g.requestedState || gg.state) === "fp",
+    title = fp ? "False-positive approval" : "Exception approval",
+    pending = !!gg.requested || !!g.pendingRenewal,
+    two =
+      !fp && (ctx.policy || {}).twoPerson && (f.sev === "critical" || f.kev),
+    steps: any[] = [{ label: fp ? "False positive requested" : "Exception requested", state: "done", who: g.requestedBy, at: g.requestedAt || (g.by === g.requestedBy ? g.at : "") || "" }]; /* a request stamps by/at */
+  if (pending)
+    steps.push({ label: two ? "Approval by a second administrator" : "Approval by an administrator", state: "current" });
+  else if (g.rejectedBy && (!g.approvedAt || (g.rejectedAt || "") > g.approvedAt))
+    steps.push({ label: "Rejected", state: "stopped", who: g.rejectedBy, at: g.rejectedAt || "", note: g.rejectReason || "" });
+  else if (g.approvedBy)
+    steps.push({ label: two ? "Approved by a second administrator" : "Approved", state: "done", who: g.approvedBy, at: g.approvedAt || "" });
+  else return null;
+  return { title: title, steps: steps };
+}
+

@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { days } from "@/lib/data";
 import { AS_OF } from "@/lib/engine";
 import React, { useEffect, useState } from "react";
@@ -68,7 +69,7 @@ export function SlaPause(p) {
         title: "SLA resumed",
       },
       "SLA-RESUME",
-      f.name + " after " + (open ? days(open.from, AS_OF) : 0) + " day(s)",
+      f.name + " after " + nOf(open ? days(open.from, AS_OF) : 0, "day"),
     );
   }
   if (open)
@@ -86,14 +87,14 @@ export function SlaPause(p) {
       >
         {open.reason +
           (f.pausedDays
-            ? " · " + f.pausedDays + " day(s) paused this cycle"
+            ? " · " + nOf(f.pausedDays, "day") + " paused this cycle"
             : "")}
       </V.Banner>
     );
   if (p.ro)
     return f.pausedDays ? (
       <span className="up-help">
-        {f.pausedDays + " day(s) paused this cycle"}
+        {nOf(f.pausedDays, "day") + " paused this cycle"}
       </span>
     ) : null;
   return o[0] ? (

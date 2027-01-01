@@ -1,7 +1,9 @@
+import { nOf } from "@/app/lib/common";
 import { ApprovalsModal } from "@/app/automation/ApprovalsModal";
 import { RO_REASON, count, nowIso, uniq } from "@/app/lib/common";
 import { saveFile } from "@/app/lib/export";
-import { biCtx } from "@/app/lib/filters";
+import { EMPTY_FILTERS, biCtx } from "@/app/lib/filters";
+import { DIM_LABEL } from "@/lib/dash";
 import { syncJiraCsv } from "@/app/lib/integrations";
 import { BulkBar } from "@/app/views/findings/BulkBar";
 import { Detail } from "@/app/views/findings/Detail";
@@ -10,12 +12,19 @@ import {
   TABLE_COLS,
   applyFilters,
   jiraCsv,
+  openVexDoc,
   snowCsv,
+  workCsv,
   toRow,
 } from "@/app/views/findings/utils";
 import { localDay } from "@/lib/engine";
 import { readFileText } from "@/lib/store";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AS_OF } from "@/lib/engine";
 import * as V from "@/ui";
 
@@ -73,7 +82,32 @@ export var ADV_FIELDS = [
   { key: "ageDays", label: "Age (days)", type: "number" },
   { key: "daysLeft", label: "SLA days left", type: "number" },
   { key: "firstSeen", label: "First seen", type: "date" },
+  /* B4: the rest of what a finding holds */
+  { key: "lastSeen", label: "Last seen", type: "date" },
+  { key: "port", label: "Port", type: "number" },
+  { key: "pluginId", label: "Rule ID", type: "text" },
+  { key: "cwe", label: "CWE", type: "text" },
+  { key: "owasp", label: "OWASP category", type: "text" },
+  { key: "url", label: "Page / path", type: "text" },
+  { key: "desc", label: "Description text", type: "text" },
+  { key: "sol", label: "Solution text", type: "text" },
+  { key: "evidence", label: "Evidence text", type: "text" },
+  { key: "refs", label: "Reference link", type: "text" },
+  { key: "lifecycle", label: "Lifecycle", type: "text" },
+  { key: "status", label: "Workflow status", type: "text" },
+  { key: "ticket", label: "Ticket", type: "text" },
+  { key: "tags", label: "Tag", type: "text" },
+  { key: "eol", label: "End of life", type: "bool" },
+  { key: "zeroday", label: "No vendor fix (zero-day)", type: "bool" },
+  { key: "breached", label: "SLA breached", type: "bool" },
+  { key: "atRisk", label: "SLA due within 7 days", type: "bool" },
 ];
+function PHONE_LIST() {
+  return (
+    typeof matchMedia === "function" && matchMedia("(max-width: 767px)").matches
+  );
+}
+
 export function advField(f, k, ctx) {
   switch (k) {
     case "epss":
@@ -84,9 +118,50 @@ export function advField(f, k, ctx) {
       return (f.cves || []).join(" ");
     case "owner":
       return ctx.g ? ctx.g(f).team : "";
+    case "cwe":
+    case "refs":
+      return (f[k] || []).join(" ");
+    case "status":
+    case "ticket":
+      return ctx.g ? ctx.g(f)[k] || "" : "";
+    case "tags":
+      return ctx.g ? (ctx.g(f).tags || []).join(" ") : "";
     default:
       return f[k];
   }
+}
+
+/* the dashboard filters in force, as short "Field: value" phrases (empty when none) */
+function appliedFilters(f) {
+  if (!f) return [];
+  var out = [];
+  if (f.q) out.push('Search "' + f.q + '"');
+  [
+    ["sev", "Severity"],
+    ["tools", "Tool"],
+    ["hosts", "Host"],
+    ["ports", "Port"],
+    ["bus", "Business unit"],
+  ].forEach(function (x) {
+    if ((f[x[0]] || []).length) out.push(x[1] + ": " + f[x[0]].join(", "));
+  });
+  if (f.host) out.push("Host: " + f.host);
+  if (f.since && f.since !== EMPTY_FILTERS.since) out.push("First seen: last " + f.since);
+  [
+    ["kev", "CISA KEV"],
+    ["kevOverdue", "KEV overdue"],
+    ["ransom", "Ransomware"],
+    ["zeroday", "0-Day"],
+    ["eol", "EOL"],
+    ["old", "> 6 months"],
+    ["path", "Attack path"],
+  ].forEach(function (x) {
+    if (f[x[0]]) out.push(x[1]);
+  });
+  Object.keys(f.cross || {}).forEach(function (k) {
+    out.push((DIM_LABEL[k] || k) + ": " + f.cross[k]);
+  });
+  return out;
 }
 
 export function Findings(p) {
@@ -94,7 +169,11 @@ export function Findings(p) {
     gn = useState(false),
     dn = useState("default"),
     ra = useState(false),
-    pg = useState(100),
+    /* SA2: a phone gets the findings as cards, 25 at a time */
+    pg = useState(PHONE_LIST() ? 25 : 100),
+    /* U06: the first frame gets 25 rows, the rest of the page the frame after (100 rows at once was most of a
+       230 ms task at 4x CPU when the dashboard opened) */
+    warm = useState(false),
     lib = useState(false),
     sv = [ctx.queue || "Active", ctx.setQueue],
     apv = useState(false),
@@ -184,7 +263,56 @@ export function Findings(p) {
     },
     [ctx.parked, ctx.filters, ctx.batches, ctx.gov],
   );
-  var src0 = sv[0] === "Active" ? p.rows : parkedF;
+  /* U08: the Fixed queue: one row per finding App counts as fixed (ctx.fixedKeys: fixed by a later scan, or marked
+     remediated and not seen again), the row that closed it (its fix date), same dashboard filters */
+  var fixedF = useMemo(
+    function () {
+      var want = {},
+        pos = {},
+        best = {};
+      (ctx.fixedKeys || []).forEach(function (k) {
+        want[k] = 1;
+      });
+      ctx.batches.forEach(function (b, i) {
+        pos[b.id] = i;
+      });
+      ctx.data.forEach(function (f) {
+        if (!want[f.key]) return;
+        var b = best[f.key],
+          fx = f.lifecycle === "Fixed";
+        if (
+          !b ||
+          (fx &&
+            (b.lifecycle !== "Fixed" ||
+              String(f.fixedAt || "") >= String(b.fixedAt || ""))) ||
+          (!fx &&
+            b.lifecycle !== "Fixed" &&
+            (pos[f.batch] || 0) >= (pos[b.batch] || 0))
+        )
+          best[f.key] = f;
+      });
+      var out = applyFilters(
+        Object.keys(best).map(function (k) {
+          /* marked remediated by hand: the row has no fixedAt (only a closing scan sets it); the date is the mark's */
+          var r = best[k],
+            g1 = ctx.gov[k];
+          return r.lifecycle !== "Fixed" && !r.fixedAt && g1 && g1.fixedAt
+            ? Object.assign({}, r, { fixedAt: g1.fixedAt })
+            : r;
+        }),
+        ctx.filters,
+        biCtx(ctx),
+      );
+      out.total = Object.keys(best).length; /* for the "N of M" line at the table (U1) */
+      return out;
+    },
+    [ctx.data, ctx.fixedKeys, ctx.filters, ctx.batches, ctx.gov],
+  );
+  var src0 = sv[0] === "Active" ? p.rows : sv[0] === "Fixed" ? fixedF : parkedF;
+  /* U1 (page audit): the dashboard's search and filters are saved with the account and also narrow this list;
+     say so at the table, with the count before filtering and a way to clear them */
+  var fsum = appliedFilters(ctx.filters),
+    fall = sv[0] === "Active" ? ctx.active.length : sv[0] === "Fixed" ? fixedF.total : ctx.parked.length;
   var advN = (qry[0].rules || []).filter(V.qbComplete).length;
   var src = useMemo(
     function () {
@@ -203,6 +331,14 @@ export function Findings(p) {
     },
     [src0, qry[0], advN, ctx.gov],
   );
+  useEffect(function () {
+    var id = requestAnimationFrame(function () {
+      warm[1](true);
+    });
+    return function () {
+      cancelAnimationFrame(id);
+    };
+  }, []);
   useEffect(
     function () {
       sel[1]([]);
@@ -227,16 +363,21 @@ export function Findings(p) {
         };
       },
       {
-        title: keys.length + " findings remediated",
+        title: nOf(keys.length, "finding") + " remediated",
         message:
           "Pending verification: the next scan that still finds one reopens it.",
       },
       "PATCH",
-      keys.length +
-        " findings marked remediated (Remediate all) — pending re-scan verification",
+      nOf(keys.length, "finding") +
+        " marked remediated (Remediate all) — pending re-scan verification",
     );
     ra[1](false);
   }
+  var viewKeysN = uniq(
+    p.rows.map(function (x) {
+      return x.key;
+    }),
+  ).length;
   var rows = src.map(function (f) {
     return toRow(f, ctx);
   });
@@ -256,7 +397,7 @@ export function Findings(p) {
         by[k].merged += 1;
         hs[k][hh] = 1;
         var nh = Object.keys(hs[k]).length;
-        by[k].host = nh > 1 ? nh + " hosts" : by[k].host;
+        by[k].host = nh > 1 ? nOf(nh, "host") : by[k].host;
       }
     });
     rows = Object.values(by);
@@ -268,29 +409,94 @@ export function Findings(p) {
   return (
     <V.WidgetCard
       title={
-        sv[0] === "Active"
-          ? p.title || "Findings"
-          : "Accepted & false positives · " + parkedF.length
+        (sv[0] === "Active"
+          ? fsum.length
+            ? "Findings · " + p.rows.length
+            : p.title || "Findings"
+          : sv[0] === "Fixed"
+            ? "Fixed · " + fixedF.length
+            : "Accepted & false positives · " + parkedF.length) + (fsum.length ? " of " + fall : "")
       }
       draggable={false}
       actions={[
         <V.SegmentedControl
           key="v"
           label="Queue"
-          options={["Active", "Accepted & FP · " + parkedF.length]}
+          options={[
+            "Active",
+            "Accepted & FP · " + parkedF.length,
+            "Fixed · " + fixedF.length,
+          ]}
           value={
-            sv[0] === "Active" ? "Active" : "Accepted & FP · " + parkedF.length
+            sv[0] === "Active"
+              ? "Active"
+              : sv[0] === "Fixed"
+                ? "Fixed · " + fixedF.length
+                : "Accepted & FP · " + parkedF.length
           }
           onChange={function (x) {
-            sv[1](x === "Active" ? "Active" : "Parked");
+            sv[1](
+              x === "Active"
+                ? "Active"
+                : x.indexOf("Fixed") === 0
+                  ? "Fixed"
+                  : "Parked",
+            );
           }}
         />,
         <V.DropdownMenu
           key="x"
-          label="Tickets"
+          label="Export & Tickets"
           icon="ticket"
-          align="right"
+          align="left"
           items={[
+            {
+              label: "Open and decided findings, with notes",
+              hint: ".csv",
+              onSelect: function () {
+                /* active and accepted/FP together: decisions live mostly on the parked ones */
+                var all = p.rows.concat(parkedF);
+                if (advN)
+                  all = all.filter(function (f) {
+                    return V.qbMatch(
+                      qry[0],
+                      f,
+                      function (x, k) {
+                        return advField(x, k, ctx);
+                      },
+                      AS_OF,
+                    );
+                  });
+                saveFile(
+                  ctx,
+                  "vaptlens-findings-work-" + localDay() + ".csv",
+                  workCsv(all, ctx),
+                );
+              },
+            },
+            {
+              label: "Fixed findings, with fix dates",
+              hint: ".csv",
+              onSelect: function () {
+                saveFile(
+                  ctx,
+                  "vaptlens-findings-fixed-" + localDay() + ".csv",
+                  workCsv(fixedF, ctx),
+                );
+              },
+            },
+            "-",
+            {
+              label: "Decisions as OpenVEX",
+              hint: ".json",
+              onSelect: function () {
+                saveFile(
+                  ctx,
+                  "vaptlens-decisions-" + localDay() + ".openvex.json",
+                  openVexDoc(p.rows.concat(parkedF), ctx),
+                );
+              },
+            },
             {
               label: "Jira import CSV",
               hint: ".csv",
@@ -356,34 +562,6 @@ export function Findings(p) {
         >
           {"Library · " + ctx.library.length}
         </V.Button>,
-        ctx.isAdmin && reqN ? (
-          <V.Button
-            key="ap"
-            size="sm"
-            variant="secondary"
-            icon="shield"
-            onClick={function () {
-              apv[1](true);
-            }}
-          >
-            {"Approvals · " + reqN}
-          </V.Button>
-        ) : null,
-        sv[0] === "Active" ? (
-          <V.Button
-            key="r"
-            size="sm"
-            variant="danger"
-            restricted={ctx.readOnly}
-            restrictedReason={RO_REASON}
-            disabled={!ctx.readOnly && !p.rows.length}
-            onClick={function () {
-              ra[1](true);
-            }}
-          >
-            Remediate all
-          </V.Button>
-        ) : null,
         <V.MultiSelect
           key="cols"
           label="Columns"
@@ -426,6 +604,41 @@ export function Findings(p) {
             dn[1](x.toLowerCase());
           }}
         />,
+        /* C7 (design pass): what you do with the whole view sits last, set apart from what you see and how it looks */
+        (ctx.isAdmin && reqN) || sv[0] === "Active" ? (
+          <span key="acts" className="fv-acts">
+            {ctx.isAdmin && reqN ? (
+              <V.Button
+                key="ap"
+                size="sm"
+                variant="secondary"
+                icon="shield"
+                onClick={function () {
+                  apv[1](true);
+                }}
+              >
+                {"Approvals · " + reqN}
+              </V.Button>
+            ) : null}
+            {sv[0] === "Active" ? (
+              <V.Button
+                key="r"
+                size="sm"
+                variant="secondary"
+                icon="check"
+                title="Mark every finding in this view as remediated (asks first)"
+                restricted={ctx.readOnly}
+                restrictedReason={RO_REASON}
+                disabled={!ctx.readOnly && !p.rows.length}
+                onClick={function () {
+                  ra[1](true);
+                }}
+              >
+                {"Mark " + viewKeysN + " remediated…"}
+              </V.Button>
+            ) : null}
+          </span>
+        ) : null,
       ]}
     >
       <span
@@ -434,41 +647,33 @@ export function Findings(p) {
         tabIndex={-1}
         aria-label="Findings table"
       />
-      {ra[0] ? (
-        <div className="ra-confirm">
-          <V.Banner
-            tone="danger"
-            title={
-              "Mark " +
-              uniq(
-                p.rows.map(function (x) {
-                  return x.key;
-                }),
-              ).length +
-              " findings in this view as remediated?"
-            }
-            action={
-              <span className="row-wrap">
-                <V.Button
-                  size="sm"
-                  onClick={function () {
-                    ra[1](false);
-                  }}
-                >
-                  Cancel
-                </V.Button>
-                <V.Button size="sm" variant="danger" onClick={remediateAll}>
-                  Remediate
-                </V.Button>
-              </span>
-            }
-          >
-            They move to Resolved and leave the active posture until a later
-            scan still finds them, which reopens them as regressions. Each
-            change is logged.
-          </V.Banner>
-        </div>
-      ) : null}
+      {/* U03b: the one confirm pattern (was an inline banner of its own) */}
+      <V.ConfirmDialog
+        open={!!ra[0]}
+        title={
+          "Mark " +
+          nOf(
+            uniq(
+              p.rows.map(function (x) {
+                return x.key;
+              }),
+            ).length,
+            "finding",
+          ) +
+          " in this view as remediated?"
+        }
+        confirmLabel="Remediate"
+        onCancel={function () {
+          ra[1](false);
+        }}
+        onConfirm={remediateAll}
+      >
+        <p>
+          They move to Resolved and leave the active posture until a later scan
+          still finds them, which reopens them as regressions. Each change is
+          logged.
+        </p>
+      </V.ConfirmDialog>
       {adv[0] ? (
         <div className="adv-filter" id="adv-filter">
           <V.QueryBuilder
@@ -503,7 +708,7 @@ export function Findings(p) {
           </button>
         </div>
       ) : null}
-      {!ctx.readOnly && !gn[0] && sel[0].length ? (
+      {!ctx.readOnly && !gn[0] && sv[0] !== "Fixed" && sel[0].length ? (
         <BulkBar
           ctx={ctx}
           picked={(function () {
@@ -525,10 +730,20 @@ export function Findings(p) {
           }}
         />
       ) : null}
+      {fsum.length ? (
+        <div className="adv-summary fv-applied" role="status">
+          <span className="up-help">
+            {"Filtered: " + fsum.join(" · ") + " — showing " + src0.length + " of " + fall + "."}
+          </span>
+          <button type="button" className="up-edit" onClick={p.onClear}>
+            Clear filters
+          </button>
+        </div>
+      ) : null}
       <div className="table-bleed">
         <V.VulnTable
           rows={rows}
-          limit={pg[0]}
+          limit={warm[0] ? pg[0] : Math.min(pg[0], 25)}
           extraCols={TABLE_COLS.filter(function (c) {
             return (ctx.cols || []).indexOf(c.key) >= 0;
           })}
@@ -542,13 +757,15 @@ export function Findings(p) {
               : undefined
           }
           onSortChange={ctx.setSortPref}
-          selectable={!ctx.readOnly && !gn[0]}
+          selectable={!ctx.readOnly && !gn[0] && sv[0] !== "Fixed"}
           selected={sel[0]}
           onSelectChange={sel[1]}
           density={dn[0] === "default" ? undefined : dn[0]}
           renderDetail={function (r) {
             return <Detail row={r} ctx={ctx} />;
           }}
+          /* owner, 31 Dec: a row opens its details inline under it, as before (no onOpen = VulnTable's inline
+             expansion); the drawer stays for palette, inbox and shared #f- links */
           onClearFilters={p.onClear}
         />
       </div>
@@ -560,10 +777,10 @@ export function Findings(p) {
           <V.Button
             size="sm"
             onClick={function () {
-              pg[1](pg[0] + 200);
+              pg[1](pg[0] + (PHONE_LIST() ? 25 : 200));
             }}
           >
-            Show 200 more
+            {"Show " + (PHONE_LIST() ? 25 : 200) + " more"}
           </V.Button>
           <V.Button
             size="sm"

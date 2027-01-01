@@ -774,6 +774,16 @@ function Gallery() {
             <V.StatusIndicator status="danger">Feed failing</V.StatusIndicator>
             <V.CountBadge count={128} tone="danger" />
           </div>
+          <V.LoadingState label="Saving 61,100 findings" />
+          <V.ActivityTimeline
+            label="Finding lifecycle"
+            steps={[
+              { label: "First seen", state: "done", at: "2026-12-01", who: "Nessus" },
+              { label: "In progress · ticket SEC-142", state: "done", at: "2026-12-03T09:12:00", who: "lena" },
+              { label: "Remediated", state: "current" },
+              { label: "Verified by re-scan", state: "pending" },
+            ]}
+          />
         </Card>
         <Card title="Avatar, Kbd, Copy">
           <div className="row-wrap">

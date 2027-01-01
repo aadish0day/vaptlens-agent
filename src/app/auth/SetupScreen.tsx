@@ -1,4 +1,4 @@
-import { AuthShell } from "@/app/auth/AuthShell";
+import { AuthShell, firstProblem } from "@/app/auth/AuthShell";
 import { Field } from "@/app/auth/Field";
 import { PwMeter } from "@/app/auth/PwMeter";
 import { AUTH, passwordIssues } from "@/lib/auth";
@@ -24,10 +24,20 @@ export function SetupScreen(p) {
       cta="Create administrator"
       busyLabel="Creating account…"
       busy={busy[0]}
-      disabled={!ok}
       err={err[0]}
       onSubmit={function () {
-        if (!ok) return;
+        if (!ok) {
+          err[1](
+            !/^[a-z0-9._-]{3,32}$/.test(u[0].trim().toLowerCase())
+              ? firstProblem("Username: 3 to 32 lower-case letters, digits, dots, dashes or underscores.", 0)
+              : issues.length
+                ? firstProblem("The password needs " + issues.join(", ") + ".", 2)
+                : /* the line under the repeat field already says it: only move the cursor there */
+                  (firstProblem("", 3), ""),
+          );
+          return;
+        }
+        err[1]("");
         busy[1](true);
         AUTH.setup({
           username: u[0],

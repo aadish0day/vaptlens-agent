@@ -3,6 +3,7 @@ import { openRow } from "@/app/components/utils";
 import { hostProfiles } from "@/app/views/assets/utils";
 import { subnetOf } from "@/lib/data";
 import { assetBand } from "@/lib/engine";
+import { nOf } from "@/app/lib/common";
 import React, { useEffect, useState } from "react";
 import * as V from "@/ui";
 
@@ -199,6 +200,7 @@ export function Network(ctx) {
           hpFiltered.length +
           (hasFilter ? " of " + hpAll.length : "") +
           (hpFiltered.length === 1 ? " host" : " hosts") +
+          " ever scanned" +
           (hpFiltered.length > hp.length
             ? " (map shows the " + hp.length + " riskiest)"
             : "") +
@@ -317,8 +319,8 @@ export function Network(ctx) {
                   {"Showing " +
                     sortedRows.length +
                     " of " +
-                    prof.rows.length +
-                    " findings on " +
+                    nOf(prof.rows.length, "finding") +
+                    " on " +
                     (portActive === "n/a" ? "no port" : "port " + portActive)}
                 </span>
               ) : null}
@@ -338,7 +340,17 @@ export function Network(ctx) {
                         )}
                       >
                         <V.SeverityBadge severity={x.sev} />
-                        <span className="breach-name">{x.name}</span>
+                        <span className="breach-name" title={x.name}>{x.name}</span>
+                        {/* run 5: the same check on several ports (or, from a web scanner, several URLs on one port) reads
+                            as one line repeated; the port and the URL path tell them apart */}
+                        {(x.port && String(x.port) !== "0") || x.url ? (
+                          <span
+                            className="breach-host"
+                            title={[x.port && String(x.port) !== "0" ? "port " + x.port : "", x.url || ""].filter(Boolean).join(" ")}
+                          >
+                            {[x.port && String(x.port) !== "0" ? "port " + x.port : "", x.url || ""].filter(Boolean).join(" ")}
+                          </span>
+                        ) : null}
                       </div>
                     );
                   })}
@@ -363,7 +375,7 @@ export function Network(ctx) {
                 >
                   {isExpanded
                     ? "Show fewer"
-                    : "Show all " + sortedRows.length + " findings"}
+                    : "Show all " + nOf(sortedRows.length, "finding")}
                 </V.Button>
               ) : null}
               <V.Button

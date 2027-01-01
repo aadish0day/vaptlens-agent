@@ -5,6 +5,13 @@
   var $ = function (id) {
     return document.getElementById(id);
   };
+  /* the heading once nothing is left to decide */
+  var DONE = {
+    approved: "Request approved",
+    rejected: "Request rejected",
+    cancelled: "Request cancelled",
+    expired: "Request expired",
+  };
   function say(text) {
     $("status").textContent = text;
   }
@@ -57,12 +64,26 @@
         String(a.severity || "").toUpperCase() + " · risk " + a.riskScore;
       $("asset").textContent = a.assetRef;
       $("requester").textContent = a.requestedBy;
-      if (a.status !== "pending" && a.status !== "escalated")
+      $("as").textContent =
+        (a.decidingAs || "") +
+        (a.role === "secondary" ? " (second approver: the request was escalated to you)" : "");
+      /* the reasoning the mail carried, as text only */
+      if (a.aiReasoning) {
+        $("reasoning").textContent = a.aiReasoning;
+        $("reasoning").hidden = false;
+        $("reasoningHead").hidden = false;
+      }
+      $("details").hidden = false;
+      if (a.status !== "pending" && a.status !== "escalated") {
+        $("heading").textContent = DONE[a.status] || "Already decided";
         return say(
-          "This request was already decided (" +
-            a.status +
-            "). Nothing more to do.",
+          "This request was already " +
+            (a.status === "expired" ? "closed: its links ran out" : "decided (" + a.status + ")") +
+            (a.decidedBy ? " by " + a.decidedBy : "") +
+            (a.decidedAt ? " on " + new Date(a.decidedAt).toLocaleString() : "") +
+            ". Nothing more to do.",
         );
+      }
       say("Expires " + new Date(a.expiresAt).toLocaleString() + ".");
       $("dispositionBox").hidden = approve;
       $("confirm").textContent = approve ? "Approve" : "Reject";
@@ -77,6 +98,7 @@
         }).then(
           function (r) {
             $("form").hidden = true;
+            $("heading").textContent = DONE[r.status] || "Decision recorded";
             say(
               "Recorded: " +
                 r.status +
@@ -89,7 +111,11 @@
             );
           },
           function (e) {
-            $("confirm").disabled = false;
+            /* someone else decided meanwhile (the other approver, or another click) */
+            if (/already decided/i.test(e.message)) {
+              $("form").hidden = true;
+              $("heading").textContent = "Already decided";
+            } else $("confirm").disabled = false;
             say(e.message);
           },
         );

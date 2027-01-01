@@ -51,6 +51,7 @@ export function KanbanCard(props) {
             type="button"
             className="vl-icon-btn"
             aria-label={props.backLabel || "Move back"}
+            title={props.backTitle || "Move back"}
             data-kmove={props.moveId ? props.moveId + ":back" : undefined}
             onClick={props.onBack}
             disabled={!props.onBack}
@@ -61,6 +62,7 @@ export function KanbanCard(props) {
             type="button"
             className="vl-icon-btn"
             aria-label={props.forwardLabel || "Move forward"}
+            title={props.forwardTitle || "Move forward"}
             data-kmove={props.moveId ? props.moveId + ":forward" : undefined}
             onClick={props.onForward}
             disabled={!props.onForward}

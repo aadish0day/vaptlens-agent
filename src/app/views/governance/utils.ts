@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { days } from "@/lib/data";
 import { AS_OF, assetOf, familiesOf, localDay } from "@/lib/engine";
 
@@ -230,7 +231,7 @@ export var FRAMEWORKS = [
           return ck(
             !r.length,
             "No critical finding has been open more than 30 days.",
-            r.length + " critical finding(s) open more than 30 days.",
+            nOf(r.length, "critical finding") + " open more than 30 days.",
             r,
           );
         },
@@ -246,8 +247,7 @@ export var FRAMEWORKS = [
             ? {
                 st: "fail",
                 txt:
-                  h0.length +
-                  " internal host(s) not scanned in the last 3 months.",
+                  nOf(h0.length, "internal host") + " not scanned in the last 3 months.",
                 hosts: h0,
               }
             : {
@@ -287,8 +287,7 @@ export var FRAMEWORKS = [
             ? {
                 st: "fail",
                 txt:
-                  h0.length +
-                  " internet-facing host(s) not scanned in 3 months. Quarterly external scans must be run by a PCI SSC Approved Scanning Vendor.",
+                  nOf(h0.length, "internet-facing host") + " not scanned in 3 months. Quarterly external scans must be run by a PCI SSC Approved Scanning Vendor.",
                 hosts: h0,
               }
             : {
@@ -402,8 +401,7 @@ export var FRAMEWORKS = [
             "Coverage " +
               F.m.coverage +
               "% — " +
-              F.m.stale.length +
-              " host(s) missing from the latest scan.",
+              nOf(F.m.stale.length, "host") + " missing from the latest scan.",
             staleHosts(F),
             true,
             true,
@@ -454,7 +452,7 @@ export var FRAMEWORKS = [
           return ck(
             !F.eol.length,
             "No end-of-life software in the active findings.",
-            F.eol.length + " end-of-life software finding(s).",
+            nOf(F.eol.length, "end-of-life software finding") + ".",
             F.eol,
             true,
           );
@@ -475,7 +473,7 @@ export var FRAMEWORKS = [
           return h0.length
             ? {
                 st: "warn",
-                txt: h0.length + " host(s) not scanned in the last 31 days.",
+                txt: nOf(h0.length, "host") + " not scanned in the last 31 days.",
                 hosts: h0,
               }
             : {
@@ -545,7 +543,7 @@ export var FRAMEWORKS = [
           return h0.length
             ? {
                 st: "fail",
-                txt: h0.length + " internal host(s) not scanned in 3 months.",
+                txt: nOf(h0.length, "internal host") + " not scanned in 3 months.",
                 hosts: h0,
               }
             : {
@@ -563,8 +561,7 @@ export var FRAMEWORKS = [
             ? {
                 st: "fail",
                 txt:
-                  h0.length +
-                  " internet-facing host(s) not scanned in the last month.",
+                  nOf(h0.length, "internet-facing host") + " not scanned in the last month.",
                 hosts: h0,
               }
             : {
@@ -581,7 +578,7 @@ export var FRAMEWORKS = [
           return ck(
             !r.length,
             "No critical or high finding open more than a month.",
-            r.length + " critical/high finding(s) open more than a month.",
+            nOf(r.length, "critical/high finding") + " open more than a month.",
             r,
             true,
           );
@@ -611,7 +608,7 @@ export var FRAMEWORKS = [
           return ck(
             !r.length,
             "No critical/high finding open more than 7 days.",
-            r.length + " critical/high finding(s) open more than 7 days.",
+            nOf(r.length, "critical/high finding") + " open more than 7 days.",
             r,
           );
         },
@@ -626,8 +623,7 @@ export var FRAMEWORKS = [
           return ck(
             !r.length,
             "Nothing open beyond 3 months.",
-            r.length +
-              " finding(s) open beyond 3 months — these need IT Committee approval and documented justification.",
+            nOf(r.length, "finding") + " open beyond 3 months — these need IT Committee approval and documented justification.",
             r,
           );
         },
@@ -687,8 +683,7 @@ export var FRAMEWORKS = [
             ? {
                 st: "warn",
                 txt:
-                  h0.length +
-                  " crown-jewel (Tier 1) host(s) not assessed in 6 months.",
+                  nOf(h0.length, "crown-jewel (Tier 1) host") + " not assessed in 6 months.",
                 hosts: h0,
               }
             : {
@@ -709,7 +704,7 @@ export var FRAMEWORKS = [
           return ck(
             !r.length,
             "No critical/KEV finding on a crown jewel past its SLA.",
-            r.length + " critical/KEV finding(s) on crown jewels past SLA.",
+            nOf(r.length, "critical/KEV finding") + " on crown jewels past SLA.",
             r,
           );
         },
@@ -756,7 +751,7 @@ export var FRAMEWORKS = [
           return h0.length
             ? {
                 st: "fail",
-                txt: h0.length + " Tier 1 host(s) not assessed in 12 months.",
+                txt: nOf(h0.length, "Tier 1 host") + " not assessed in 12 months.",
                 hosts: h0,
               }
             : {
@@ -793,7 +788,7 @@ export var FRAMEWORKS = [
           return ck(
             !F.kevOver.length,
             "No known-exploited (KEV) finding past its due date.",
-            F.kevOver.length + " KEV finding(s) past the CISA due date.",
+            nOf(F.kevOver.length, "KEV finding") + " past the CISA due date.",
             F.kevOver,
           );
         },
@@ -823,7 +818,7 @@ export var FRAMEWORKS = [
           return ck(
             !r.length,
             "No critical or KEV vulnerability in third-party components.",
-            r.length + " critical/KEV dependency finding(s) (SCA).",
+            nOf(r.length, "critical/KEV dependency finding") + " (SCA).",
             r,
             true,
           );
@@ -844,8 +839,7 @@ export var FRAMEWORKS = [
             ? {
                 st: "warn",
                 txt:
-                  F.kevNet.length +
-                  " known-exploited (KEV) finding(s) on internet-facing hosts. If any was exploited, report to CERT-In within 6 hours of noticing.",
+                  nOf(F.kevNet.length, "known-exploited (KEV) finding") + " on internet-facing hosts. If any was exploited, report to CERT-In within 6 hours of noticing.",
                 rows: F.kevNet,
               }
             : {

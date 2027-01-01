@@ -17,7 +17,8 @@ export function Gauge(props) {
     cy0 = 76,
     sw = 12;
   function pt(val) {
-    var a = Math.PI * (1 - (val - min) / (max - min));
+    /* L7: min = max is an empty range, not NaN */
+    var a = Math.PI * (1 - (max > min ? (val - min) / (max - min) : 0));
     return [cx0 + R * Math.cos(a), cy0 - R * Math.sin(a)];
   }
   function arc(a, b) {

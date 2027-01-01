@@ -1,4 +1,4 @@
-import { SEV_LABEL, cvssTxt, hostLabel, tagsOf } from "@/app/lib/common";
+import { SEV_LABEL, cvssTxt, hostLabel, shownStatus, tagsOf } from "@/app/lib/common";
 import { toCsv } from "@/app/lib/export";
 import { SINCE_DAYS } from "@/app/lib/filters";
 import { vlLabel } from "@/app/lib/integrations";
@@ -49,7 +49,9 @@ export function applyFilters(rows, f, bi, skipCross?, keepSince?) {
       (
         x.name +
         " " +
+        /* host:port as the HOST cell shows it (hostLabel), so "10.0.0.5:443" or a port finds it */
         x.host +
+        (x.port ? ":" + x.port : "") +
         " " +
         x.cves.join(" ") +
         " " +
@@ -94,21 +96,24 @@ export function toRow(f, ctx) {
     ticket: gg.ticket,
     sla: inactive
       ? null
-      : {
-          status: f.breached ? "breached" : f.atRisk ? "at-risk" : "met",
-          days: f.breached ? -f.daysLeft : f.atRisk ? f.daysLeft : undefined,
-        },
+      : f.sev === "info"
+        ? { status: "none" }
+        : {
+            status: f.breached ? "breached" : f.atRisk ? "at-risk" : "met",
+            days: f.breached ? -f.daysLeft : f.atRisk ? f.daysLeft : undefined,
+          },
     snippet: snippetFor(f.name),
+    sevNote: f.sevNote,
     readOnly: ctx.readOnly,
     _f: f,
     /* optional table columns */
-    slaLeft: inactive ? null : f.daysLeft,
-    slaLeftTxt: inactive
+    slaLeft: inactive || f.sev === "info" ? null : f.daysLeft,
+    slaLeftTxt: inactive || f.sev === "info"
       ? "—"
       : f.daysLeft < 0
         ? "−" + Math.abs(f.daysLeft) + "d"
         : f.daysLeft + "d",
-    status: gg.fixed ? "Remediated" : gg.status,
+    status: shownStatus(gg, f),
     age: f.ageDays,
     ageTxt: f.ageDays + "d",
     epss: f.epss != null ? f.epss : null,
@@ -142,7 +147,7 @@ export var TABLE_COLS = [
   },
   {
     key: "status",
-    label: "Work",
+    label: "Work status",
     w: "96px",
     muted: true,
   },
@@ -390,6 +395,40 @@ export function cvssVectorOf(ver, m) {
   );
 }
 
+/* the team's decisions as an OpenVEX document (X3): false positive = not_affected, accepted risk = affected with the
+   reason as the action, fixed = fixed. One statement per finding with a CVE; VAPTLens imports the same file back */
+export function openVexDoc(rows, ctx) {
+  var st = [];
+  rows.forEach(function (x) {
+    var g = (ctx.gov && ctx.gov[x.key]) || {},
+      s0 = ctx.stateOf ? ctx.stateOf(x.key) : null,
+      status = s0 === "fp" ? "not_affected" : s0 === "accepted" ? "affected" : x.lifecycle === "Fixed" ? "fixed" : "";
+    if (!status) return;
+    (x.cves || []).forEach(function (c) {
+      var o: any = {
+        vulnerability: { name: c },
+        products: [{ "@id": x.host + (x.port ? ":" + x.port : "") }],
+        status: status,
+        timestamp: g.at || undefined,
+      };
+      if (status === "not_affected") o.impact_statement = "Marked a false positive" + (g.reason ? ": " + g.reason : "") + " (" + x.name + ")";
+      if (status === "affected") o.action_statement = "Risk accepted" + (g.until ? " until " + g.until : "") + (g.reason ? ": " + g.reason : "") + " (" + x.name + ")";
+      st.push(o);
+    });
+  });
+  return JSON.stringify(
+    {
+      "@context": "https://openvex.dev/ns/v0.2.0",
+      "@id": "urn:vaptlens:vex:" + AS_OF,
+      author: (ctx.me && ctx.me.username) || "VAPTLens",
+      timestamp: new Date().toISOString(),
+      version: 1,
+      statements: st,
+    },
+    null,
+    2,
+  );
+}
 export function jiraCsv(rows, ctx) {
   var pr = {
     critical: "Highest",
@@ -435,13 +474,103 @@ export function jiraCsv(rows, ctx) {
             "\nFound by " +
             x.tool +
             " · first seen " +
-            x.firstSeen,
+            x.firstSeen +
+            (x.pluginId ? " · rule " + x.pluginId : "") +
+            /* the links and the scanner's proof (E10); Jira takes up to 32,767 characters a field */
+            (x.refs && x.refs.length ? "\n\nLinks: " + x.refs.join(" ") : "") +
+            (x.evidence
+              ? "\n\nEvidence:\n" +
+                (String(x.evidence).length > 20000 ? String(x.evidence).slice(0, 20000) + "\n… (cut; the rest is in VAPTLens)" : x.evidence)
+              : ""),
           ["vaptlens", vlLabel(x.key), "sev-" + x.sev, x.kev ? "kev" : ""]
             .concat(ctx.g(x).tags)
             .filter(Boolean)
             .join(" "),
           ctx.g(x).team,
           due,
+        ];
+      }),
+    ),
+  );
+}
+
+/* everything the team recorded on each finding (D11): status, decision, owner, ticket, tags and every note.
+   Internal: the client report leaves notes out on purpose */
+export function workCsv(rows, ctx) {
+  return toCsv(
+    [
+      [
+        "key",
+        "severity",
+        "finding",
+        "host",
+        "port",
+        "lifecycle",
+        "status",
+        "decision",
+        "decision_requested",
+        "decision_reason",
+        "decision_until",
+        "decided_by",
+        "decided_at",
+        "requested_by",
+        "owner",
+        "ticket",
+        "tags",
+        "validation",
+        "cvss",
+        "risk",
+        "ssvc",
+        "cves",
+        "tool",
+        "first_seen",
+        "last_seen",
+        "fixed_at",
+        "notes_count",
+        "notes",
+      ],
+    ].concat(
+      rows.map(function (x) {
+        var g = ctx.g(x),
+          v = g.validation,
+          raw = (ctx.gov && ctx.gov[x.key]) || {},
+          /* the approver or rejecter (the later of the two), not the person who asked (g.by) */
+          rej = raw.rejectedBy && (!raw.approvedBy || String(raw.rejectedAt || "") > String(raw.approvedAt || "")),
+          decider = rej ? raw.rejectedBy : raw.approvedBy || "",
+          decidedAt = rej ? raw.rejectedAt : raw.approvedBy ? raw.approvedAt : "";
+        return [
+          x.key,
+          SEV_LABEL[x.sev],
+          x.name,
+          x.host,
+          x.port,
+          x.lifecycle,
+          shownStatus(g, x),
+          g.state || "open",
+          g.requested ? raw.requestedState || "yes" : "",
+          g.reason || "",
+          g.until || "",
+          decider || (g.requested ? "" : g.by || ""),
+          String(decidedAt || "").slice(0, 10),
+          decider || g.requested ? g.by || "" : "",
+          g.team || "",
+          g.ticket || "",
+          (g.tags || []).join(" "),
+          v ? (typeof v === "object" ? JSON.stringify(v) : String(v)) : "",
+          cvssTxt(x),
+          x.risk,
+          x.ssvc ? x.ssvc.decision : "",
+          (x.cves || []).join(" "),
+          x.tool,
+          String(x.firstSeen || "").slice(0, 10),
+          String(x.lastSeen || "").slice(0, 10),
+          String(x.fixedAt || "").slice(0, 10),
+          (g.notes || []).length,
+          (g.notes || [])
+            .map(function (n) {
+              return String(n.at || "").slice(0, 10) + " " + (n.user || "?") + (n.role ? " (" + n.role + ")" : "") + ": " + (n.text || "");
+            })
+            .join("\n"),
         ];
       }),
     ),

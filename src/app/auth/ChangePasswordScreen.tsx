@@ -1,4 +1,4 @@
-import { AuthShell } from "@/app/auth/AuthShell";
+import { AuthShell, firstProblem } from "@/app/auth/AuthShell";
 import { Field } from "@/app/auth/Field";
 import { PwMeter } from "@/app/auth/PwMeter";
 import { AUTH, passwordIssues } from "@/lib/auth";
@@ -18,9 +18,19 @@ export function ChangePasswordScreen(p) {
       sub="An administrator created or reset this account. Choose your own password before continuing."
       cta="Save password"
       busy={busy[0]}
-      disabled={!ok}
       err={err[0]}
       onSubmit={function () {
+        if (!ok) {
+          err[1](
+            !cur[0]
+              ? firstProblem("Enter the temporary password you were given.", 0)
+              : issues.length
+                ? firstProblem("The new password needs " + issues.join(", ") + ".", 1)
+                : firstProblem("The passwords don't match.", 2),
+          );
+          return;
+        }
+        err[1]("");
         busy[1](true);
         AUTH.changePassword(cur[0], a[0]).then(p.onDone, function (e) {
           busy[1](false);

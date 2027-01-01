@@ -8,9 +8,10 @@ export default defineConfig({
   plugins: [react({ jsxRuntime: "classic" })],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: {
-    host: "0.0.0.0",
+    /* loopback only, with Vite's Host check (localhost and IPs): others on the network can't reach the dev server and
+       DNS rebinding is refused (N8). The Docker dev image passes --host 0.0.0.0 itself; on a LAN use --host */
+    host: "127.0.0.1",
     port: 5173,
-    allowedHosts: true,
     proxy: { "/api": process.env.SYNC_URL || "http://localhost:8787" },
   },
   build: {

@@ -15,7 +15,7 @@ export function PipelineStepper(props) {
   var counts = props.counts || [0, 0, 0, 0, 0];
   var cur = props.current;
   return (
-    <ol className="vl-steps">
+    <ol className="vl-steps" aria-label={props.label || "Stages"}>
       {(props.labels || STAGES).map(function (s, i) {
         return (
           <li
@@ -25,6 +25,7 @@ export function PipelineStepper(props) {
               cur === i && "is-current",
               i === 4 && "is-done",
             )}
+            aria-current={cur === i ? "step" : undefined}
           >
             {/* counts roll when cards move between stages (interior.dev task-steps / value-flash) */}
             <span className="vl-step-count">

@@ -27,15 +27,19 @@ export function BreachList(props) {
           >
             <span className="vl-breach-rank">{i + 1}</span>
             <div className="vl-breach-main">
-              <span className="vl-breach-title">{it.title}</span>
-              <span className="vl-breach-host">{it.host}</span>
+              {/* UX4: two lines and the full name on hover; the CVE tells look-alike rows apart */}
+              <span className="vl-breach-title" title={it.title}>
+                {it.title}
+              </span>
+              <span className="vl-breach-host">{it.host + (it.cve ? " · " + it.cve : "")}</span>
             </div>
             <span className="vl-breach-tags">
               {(it.tags || []).map(function (t) {
                 return <ThreatTag key={t} kind={t} />;
               })}
             </span>
-            <span className="vl-breach-risk">{it.risk}</span>
+            {/* coloured by the finding's severity when given (else the critical red, as before) */}
+            <span className={"vl-breach-risk" + (it.severity ? " vl-fg-" + it.severity : "")}>{it.risk}</span>
           </li>
         );
       })}

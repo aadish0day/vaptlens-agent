@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { openRow } from "@/app/components/utils";
 import { fmtTime, uniq } from "@/app/lib/common";
 import React, { useState } from "react";
@@ -88,7 +89,7 @@ export function AuditTrail(p) {
               action={x.action}
               detail={
                 x.detail +
-                (Array.isArray(x.ref) ? " (" + x.ref.length + " findings)" : "")
+                (Array.isArray(x.ref) ? " (" + nOf(x.ref.length, "finding") + ")" : "")
               }
               role={x.user ? x.user + " · " + x.role : x.role}
               at={x.at}

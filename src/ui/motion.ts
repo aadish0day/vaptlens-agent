@@ -9,13 +9,11 @@ export var FAST = 0.12;
 export var BASE = 0.18;
 export var SLOW = 0.28;
 
-/* surfaces (modal, drawer, popover) settle without bounce */
-export var SURFACE = {
-  type: "spring",
-  stiffness: 420,
-  damping: 36,
-  mass: 0.9,
-} as const;
+/* surfaces (modal, drawer) arrive in --duration-base on --ease-out (M1, M2); the spring they had took ~450 ms to
+   come to rest */
+export var SURFACE = { duration: BASE, ease: EASE_OUT } as const;
+/* menus, popovers and toasts arrive in --duration-fast (M3, M4) */
+export var QUICK = { duration: FAST, ease: EASE_OUT } as const;
 /* sliding indicators (tabs, segmented control) */
 export var GLIDE = {
   type: "spring",

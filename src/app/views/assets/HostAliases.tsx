@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { count, uniq } from "@/app/lib/common";
 import { canonHost } from "@/lib/engine";
 import React, { useState } from "react";
@@ -83,29 +84,24 @@ export function HostAliases(q) {
       aliases[a] && String(aliases[a]).toLowerCase() !== host
         ? aliases[a]
         : null;
-    if (!cf[0] || cf[0].a !== a) {
-      var rows0 = uniq(
-        p.data
-          .filter(function (x) {
-            return String(x.host || "").toLowerCase() === a;
-          })
-          .map(function (x) {
-            return x.key;
-          }),
-      );
-      cf[1]({
-        a: a,
-        n: rows0.length,
-        d: count(rows0, function (k) {
-          return !!p.gov[k];
+    /* the preview opens the confirm dialog */
+    var rows0 = uniq(
+      p.data
+        .filter(function (x) {
+          return String(x.host || "").toLowerCase() === a;
+        })
+        .map(function (x) {
+          return x.key;
         }),
-        other: other,
-      });
-      return;
-    }
-    cf[1](null);
-    p.addAliases([[a, p.host]], "manual");
-    v[1]("");
+    );
+    cf[1]({
+      a: a,
+      n: rows0.length,
+      d: count(rows0, function (k) {
+        return !!p.gov[k];
+      }),
+      other: other,
+    });
   }
   return (
     <div className="wb-field">
@@ -151,46 +147,55 @@ export function HostAliases(q) {
               cf[1](null);
             }}
           />
-          <V.Button
-            size="sm"
-            type="submit"
-            variant={cf[0] ? "danger" : undefined}
-            disabled={!v[0].trim()}
-          >
-            {cf[0] ? "Confirm merge" : "Add alias"}
+          <V.Button size="sm" type="submit" disabled={!v[0].trim()}>
+            Add alias
           </V.Button>
-          {cf[0] ? (
-            <span className="up-help" role="status">
-              {(cf[0].other
-                ? "Warning: " +
-                  cf[0].a +
-                  " is currently aliased to " +
-                  cf[0].other +
-                  ". Confirming reassigns it to " +
-                  p.host +
-                  " (stealing it from " +
-                  cf[0].other +
-                  "). "
-                : "") +
-                (cf[0].n
-                  ? "Merges " +
-                    cf[0].n +
-                    " finding(s) and " +
-                    cf[0].d +
-                    " decision(s) from " +
-                    cf[0].a +
-                    " into " +
-                    p.host +
-                    ". This can't be undone."
-                  : "No findings on " +
-                    cf[0].a +
-                    " yet; future scans will fold into " +
-                    p.host +
-                    ".")}
-            </span>
-          ) : null}
         </form>
       )}
+      {/* U03b: the one confirm pattern; the inline "Confirm merge" sat where "Add alias" was, so a double click merged
+          before the preview could be read */}
+      <V.ConfirmDialog
+        open={!!cf[0]}
+        title={cf[0] ? "Merge " + cf[0].a + " into " + p.host + "?" : ""}
+        confirmLabel="Merge hosts"
+        onCancel={function () {
+          cf[1](null);
+        }}
+        onConfirm={function () {
+          var a = cf[0].a;
+          cf[1](null);
+          p.addAliases([[a, p.host]], "manual");
+          v[1]("");
+        }}
+      >
+        {cf[0] ? (
+          <p>
+            {(cf[0].other
+              ? "Warning: " +
+                cf[0].a +
+                " is currently aliased to " +
+                cf[0].other +
+                ". Confirming reassigns it to " +
+                p.host +
+                " (stealing it from " +
+                cf[0].other +
+                "). "
+              : "") +
+              (cf[0].n
+                ? "Merges " +
+                  nOf(cf[0].n, "finding") + " and " + nOf(cf[0].d, "decision") + " from " +
+                  cf[0].a +
+                  " into " +
+                  p.host +
+                  ". This can't be undone."
+                : "No findings on " +
+                  cf[0].a +
+                  " yet; future scans will fold into " +
+                  p.host +
+                  ".")}
+          </p>
+        ) : null}
+      </V.ConfirmDialog>
     </div>
   );
 }

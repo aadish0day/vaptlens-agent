@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import {
   dupCampaignToast,
   openRemTab,
@@ -49,7 +50,7 @@ export function TopFixes(p) {
     ctx.log("CAMPAIGN", "Created from fix: " + x.sample);
     ctx.toast({
       title: "Campaign created",
-      message: sorted.length + " findings",
+      message: nOf(sorted.length, "finding"),
       action: {
         label: "Open campaigns",
         onClick: function () {

@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { hostLabel, mustRequest, nowIso, uniq } from "@/app/lib/common";
 import { addDays } from "@/app/views/findings/utils";
 import { TEAMS } from "@/lib/data";
@@ -17,7 +18,9 @@ export function BulkBar(p) {
     n = keys.length,
     form = useState(null),
     why = useState(""),
-    camp = useState("");
+    camp = useState(""),
+    /* U03b: an empty reason is marked on the field, not only in a toast */
+    bad = useState(false);
   if (!n) return null;
   /* every bulk change goes through govUndoable: one toast with Undo that reverts only what it changed */
   var pend = null;
@@ -31,8 +34,7 @@ export function BulkBar(p) {
     var d =
       logD +
       " · " +
-      n +
-      " findings: " +
+      nOf(n, "finding") + ": " +
       rows
         .slice(0, 5)
         .map(function (f) {
@@ -69,7 +71,7 @@ export function BulkBar(p) {
         assigned: true,
       };
     });
-    done(n + " findings → " + t, "ASSIGN", "Bulk assigned to " + t);
+    done(nOf(n, "finding") + " → " + t, "ASSIGN", "Bulk assigned to " + t);
   }
   function status(st) {
     patchAll(function () {
@@ -88,8 +90,7 @@ export function BulkBar(p) {
           };
     });
     done(
-      n +
-        " findings → " +
+      nOf(n, "finding") + " → " +
         st +
         (st === "Remediated" ? " (pending re-scan)" : ""),
       "STATUS",
@@ -117,8 +118,7 @@ export function BulkBar(p) {
       };
     }, ks);
     done(
-      ks.length +
-        " tickets raised" +
+      nOf(ks.length, "ticket") + " raised" +
         (n - ks.length ? " · " + (n - ks.length) + " already had one" : ""),
       "TICKET",
       "Bulk tickets " +
@@ -138,8 +138,7 @@ export function BulkBar(p) {
       };
     });
     done(
-      n +
-        " findings " +
+      nOf(n, "finding") + " " +
         (v === "confirmed" ? "confirmed exploitable" : "not reproducible"),
       "VALIDATE",
       "Bulk validation " + v,
@@ -147,10 +146,9 @@ export function BulkBar(p) {
   }
   function exception(kind) {
     if (!why[0].trim()) {
-      ctx.toast({
-        title: "Give a reason first",
-        tone: "danger",
-      });
+      bad[1](true);
+      var el = document.getElementById("bulk-why");
+      if (el) el.focus();
       return;
     }
     var byKey = {};
@@ -229,7 +227,7 @@ export function BulkBar(p) {
           (kind === "fp"
             ? " marked false positive"
             : " risks accepted (or sent for a second approval)")
-        : elig.length + " requests sent for approval") +
+        : nOf(elig.length, "request") + " sent for approval") +
         (skipped ? " · " + skipped + " skipped (already decided)" : ""),
       kind === "fp"
         ? ctx.isAdmin
@@ -260,7 +258,7 @@ export function BulkBar(p) {
         ]),
       );
       done(
-        "Campaign created with " + n + " findings",
+        "Campaign created with " + nOf(n, "finding"),
         "CAMPAIGN",
         "Created from selection",
       );
@@ -276,7 +274,7 @@ export function BulkBar(p) {
       }),
     );
     done(
-      n + " findings added to campaign",
+      nOf(n, "finding") + " added to campaign",
       "CAMPAIGN",
       "Added to " +
         ((
@@ -418,8 +416,12 @@ export function BulkBar(p) {
                 : "Reason (required, goes in the audit log)"
             }
             aria-label={form[0] === "camp" ? "Campaign name" : "Reason"}
+            id="bulk-why"
+            aria-invalid={bad[0] && form[0] !== "camp" ? "true" : undefined}
+            aria-describedby={bad[0] && form[0] !== "camp" ? "bulk-why-err" : undefined}
             onChange={function (e) {
               why[1](e.target.value);
+              if (bad[0]) bad[1](false);
             }}
           />
           <V.Button size="sm" variant="primary" type="submit">
@@ -434,10 +436,16 @@ export function BulkBar(p) {
             className="up-edit"
             onClick={function () {
               form[1](null);
+              bad[1](false);
             }}
           >
             Cancel
           </button>
+          {bad[0] && form[0] !== "camp" ? (
+            <p className="vl-field-error" id="bulk-why-err" role="alert">
+              Give a reason: it goes in the audit log.
+            </p>
+          ) : null}
         </form>
       ) : null}
     </div>

@@ -1,9 +1,11 @@
+import { nOf } from "@/app/lib/common";
 import { PageHead } from "@/app/components/PageHead";
 import { openRow } from "@/app/components/utils";
 import { RO_REASON, SEV_LABEL, cvssTxt, hostLabel, uniq } from "@/app/lib/common";
 import { slug, toCsv } from "@/app/lib/export";
 import { batchLabelMap } from "@/app/lib/filters";
 import { CsvBox } from "@/app/views/retest/CsvBox";
+import { isGenericTool, isStandInHost, sourcesOf } from "@/lib/engine";
 import { APPROVALS } from "@/lib/store";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as V from "@/ui";
@@ -17,11 +19,76 @@ export function Retest(ctx) {
       },
       [bs],
     );
+  /* H3: up to four scans read best as a segmented row; past that (36 scans gave 36 buttons each) a searchable list,
+     newest first, keyed by id so two scans with the same name stay apart */
+  function scanPicker(name, cur, set) {
+    if (bs.length <= 4)
+      return (
+        <V.SegmentedControl
+          label={name}
+          options={bs.map(lab)}
+          value={lab(cur)}
+          onChange={function (val) {
+            var m = bs.find(function (x) {
+              return lab(x) === val;
+            });
+            if (m) set(m.id);
+          }}
+        />
+      );
+    return (
+      <V.Select
+        ariaLabel={name}
+        filterable
+        options={bs
+          .slice()
+          .reverse()
+          .map(function (b) {
+            return { value: b.id, label: lab(b) };
+          })}
+        value={cur ? cur.id : null}
+        onChange={function (v) {
+          set(v);
+        }}
+      />
+    );
+  }
   function lab(x) {
     return x ? labelsById[x.id] || x.label || "Batch " + x.id : "";
   }
+  /* LB4: the hosts a scan looked at, and whether it scanned a finding's host with that finding's scanner */
+  function hostsOf(b) {
+    return (b && ctx.eng && ctx.eng.scope && ctx.eng.scope[b.id]) || {};
+  }
+  function scannedBy(b, x) {
+    if (!b) return false;
+    var h = String(x.host || "").toLowerCase(),
+      srcs = sourcesOf(x.tool);
+    if (b.scopeBy)
+      return srcs.some(function (src) {
+        return (b.scopeBy[src] || []).some(function (y) {
+          return String(y).toLowerCase() === h;
+        });
+      });
+    var bsrc = sourcesOf(b.tools || b.tool);
+    return !!hostsOf(b)[h] && srcs.some(function (src) {
+      return bsrc.indexOf(src) >= 0;
+    });
+  }
+  function overlaps(a, b) {
+    var ha = hostsOf(a);
+    return Object.keys(hostsOf(b)).some(function (h) {
+      return ha[h];
+    });
+  }
+  /* LB4: the baseline for the newest scan is the latest earlier scan that looked at any of the same hosts (the scan
+     just before it may be another project's) */
+  function baselineFor(i) {
+    for (var j = i - 1; j >= 0; j--) if (overlaps(bs[j], bs[i])) return bs[j].id;
+    return i > 0 ? bs[i - 1].id : bs[0].id;
+  }
   var A = useState(
-      bs.length >= 2 ? bs[bs.length - 2].id : bs[0] ? bs[0].id : null,
+      bs.length >= 2 ? baselineFor(bs.length - 1) : bs[0] ? bs[0].id : null,
     ),
     B = useState(bs.length ? bs[bs.length - 1].id : null),
     tb = useState("New risk"),
@@ -79,7 +146,7 @@ export function Retest(ctx) {
         return b.id === B[0];
       });
       if (prevIds.length < 2 || (!hasA && !hasB)) {
-        A[1](bs[bs.length - 2].id);
+        A[1](baselineFor(bs.length - 1));
         B[1](bs[bs.length - 1].id);
       } else if (newTail && B[0] === prevLast) {
         if (A[0] === B[0]) A[1](prevLast);
@@ -202,8 +269,13 @@ export function Retest(ctx) {
       var reopened = rb.filter(function (x) {
           return isReopenedInB(x);
         }),
+        /* new risk is what B found where A looked; what B found on hosts or with scanners A never used is outside the
+           comparison (LB4: a whole other project counted as "new risk", +100 %) */
         added = rb.filter(function (x) {
-          return !ka[x.key] && !isReopenedInB(x);
+          return !ka[x.key] && !isReopenedInB(x) && scannedBy(ba, x);
+        }),
+        outside = rb.filter(function (x) {
+          return !ka[x.key] && !isReopenedInB(x) && !scannedBy(ba, x);
         }),
         pers = rb.filter(function (x) {
           return !!ka[x.key];
@@ -211,9 +283,14 @@ export function Retest(ctx) {
       var sa = ra.reduce(function (t, x) {
           return t + (Number(x.cvss) || 0);
         }, 0),
-        sb = rb.concat(untested).reduce(function (t, x) {
-          return t + (Number(x.cvss) || 0);
-        }, 0);
+        sb = rb
+          .filter(function (x) {
+            return outside.indexOf(x) < 0;
+          })
+          .concat(untested)
+          .reduce(function (t, x) {
+            return t + (Number(x.cvss) || 0);
+          }, 0);
       var pct =
         sa > 0 ? Math.round(((sb - sa) / sa) * 100) : sb > 0 ? 100 : 0;
       var groups: Array<[string, any[], string]> = [
@@ -222,6 +299,7 @@ export function Retest(ctx) {
         ["Reopened", reopened, "reopened"],
         ["Persistent", pers, "persistent"],
         ["Not re-tested", untested, "unverified"],
+        ["Not in A's scope", outside, "persistent"],
       ];
       return {
         untested: untested,
@@ -229,6 +307,8 @@ export function Retest(ctx) {
         sb: sb,
         pct: pct,
         groups: groups,
+        /* the two scans looked at no host in common: nothing between them is comparable */
+        disjoint: !!(ba && bb) && !overlaps(ba, bb),
       };
     },
     [ctx.data, ctx.eng, bs, ba && ba.id, bb && bb.id],
@@ -332,7 +412,7 @@ export function Retest(ctx) {
       : idxA > idxB);
 
   var scheduledCard = (
-    <V.WidgetCard title="Scheduled Retests (n8n Workflow C)" draggable={false}>
+    <V.WidgetCard title="Scheduled re-tests (n8n workflow C)" draggable={false}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
         <V.Button
           size="sm"
@@ -341,7 +421,7 @@ export function Retest(ctx) {
           restrictedReason={
             ctx.readOnly
               ? RO_REASON
-              : "Only Administrators and Remediation Leads can check due retests."
+              : "Only Administrators and Remediation Leads can check due re-tests."
           }
           onClick={function () {
             if (rtBusy[0] || !canCheckRetests) return;
@@ -349,12 +429,12 @@ export function Retest(ctx) {
             APPROVALS.checkRetests()
               .then(function (r) {
                 rtBusy[1](false);
-                rtMsg[1]("Checked scheduled retests: " + r.dueCount + " due.");
+                rtMsg[1]("Checked scheduled re-tests: " + r.dueCount + " due.");
                 loadRetests();
               })
               .catch(function (e) {
                 rtBusy[1](false);
-                rtMsg[1]((e && e.message) || "Retest check failed.");
+                rtMsg[1]((e && e.message) || "Re-test check failed.");
               });
           }}
         >
@@ -370,7 +450,7 @@ export function Retest(ctx) {
                 <span className="ssvc ssvc-track">
                   {String(rt.status || "scheduled").toUpperCase()}
                 </span>
-                <span className="breach-name">{rt.title}</span>
+                <span className="breach-name" title={rt.title}>{rt.title}</span>
                 <span className="vl-mono diff-host">{rt.asset_ref}</span>
                 <span className="vl-mono">{String(rt.due_at || "").slice(0, 10)}</span>
               </div>
@@ -378,7 +458,7 @@ export function Retest(ctx) {
           })}
         </div>
       ) : (
-        <V.EmptyState title="No n8n scheduled retests yet. Approve a finding to schedule a retest." />
+        <V.EmptyState title="No scheduled re-tests yet. Approving a finding schedules one (n8n)." />
       )}
     </V.WidgetCard>
   );
@@ -430,31 +510,11 @@ export function Retest(ctx) {
       <section className="retest-pick">
         <div className="pick">
           <span className="vl-label">Baseline scan A</span>
-          <V.SegmentedControl
-            label="Baseline"
-            options={bs.map(lab)}
-            value={lab(ba)}
-            onChange={function (val) {
-              var m = bs.find(function (x) {
-                return lab(x) === val;
-              });
-              if (m) A[1](m.id);
-            }}
-          />
+          {scanPicker("Baseline scan A", ba, A[1])}
         </div>
         <div className="pick">
           <span className="vl-label">Re-test scan B</span>
-          <V.SegmentedControl
-            label="Re-test"
-            options={bs.map(lab)}
-            value={lab(bb)}
-            onChange={function (val) {
-              var m = bs.find(function (x) {
-                return lab(x) === val;
-              });
-              if (m) B[1](m.id);
-            }}
-          />
+          {scanPicker("Re-test scan B", bb, B[1])}
         </div>
       </section>
       {isReversed ? (
@@ -477,6 +537,11 @@ export function Retest(ctx) {
           Comparing backwards in time inverts Verified fixed and New risk. Swap A and B to compare chronologically.
         </V.Banner>
       ) : null}
+      {!same && diff.disjoint ? (
+        <V.Banner tone="warn" title="These two scans looked at different hosts">
+          Nothing in B can be compared with A: pick a baseline that scanned the same hosts.
+        </V.Banner>
+      ) : null}
       {same ? (
         <V.Banner tone="warn" title="Pick two different scans">
           Baseline and re-test are the same batch.
@@ -486,6 +551,7 @@ export function Retest(ctx) {
           <section key="s" className="retest-sum">
             <V.RiskDelta
               pct={pct}
+              notComparable={diff.disjoint}
               baseline={lab(ba)}
               retest={lab(bb)}
               before={sa.toFixed(1)}
@@ -494,7 +560,7 @@ export function Retest(ctx) {
             <div className="diff-row">
               {groups.map(function (g2) {
                 return (
-                  <V.DiffBadge key={g2[2]} kind={g2[2]} count={g2[1].length} />
+                  <V.DiffBadge key={g2[0]} kind={g2[2]} label={g2[0]} count={g2[1].length} />
                 );
               })}
             </div>
@@ -503,17 +569,57 @@ export function Retest(ctx) {
             <V.Banner
               key="u"
               tone="warn"
-              title={untested.length + " findings weren't re-tested"}
+              title={nOf(untested.length, "finding") + " weren't re-tested"}
             >
-              {"Scan " +
-                lab(bb) +
-                " didn't cover " +
-                uniq(
-                  untested.map(function (x) {
-                    return x.host;
-                  }),
-                ).join(", ") +
-                ". Re-scan those hosts to verify the fixes."}
+              {(function () {
+                /* a stand-in host (no project in the file) can't be verified by any re-scan: say how to fix that (T1) */
+                /* findings only unnamed scanners (Custom CSV) reported can't be verified by a re-scan either (D3) */
+                function unnamed(x) {
+                  return String(x.tool || "")
+                    .split(/\s*\+\s*/)
+                    .every(isGenericTool);
+                }
+                var nUnnamed = untested.filter(function (x) {
+                  return !isStandInHost(x.host, x.tool) && unnamed(x);
+                }).length;
+                function hosts(stand) {
+                  return uniq(
+                    untested
+                      .filter(function (x) {
+                        return isStandInHost(x.host, x.tool) === stand && (stand || !unnamed(x));
+                      })
+                      .map(function (x) {
+                        return x.host;
+                      }),
+                  );
+                }
+                var si = hosts(true),
+                  real = hosts(false);
+                if (bb && bb.partial)
+                  return (
+                    lab(bb) +
+                    " was imported as a partial scan (aborted, failed login or fewer checks), so it verifies no fixes. Import a complete re-scan to verify them."
+                  );
+                return (
+                  (real.length
+                    ? lab(bb) +
+                      " didn't cover " +
+                      real.join(", ") +
+                      ". Re-scan those hosts to verify the fixes. "
+                    : "") +
+                  (si.length
+                    ? si.join(", ") +
+                      (si.length === 1 ? " isn't a project name" : " aren't project names") +
+                      ": the scan file didn't say which project it was, so no re-scan can verify these. Import the re-scan with a project name in the upload dialog; matching findings saved under " +
+                      (si.length === 1 ? "it" : "them") +
+                      " move to that project with their status and notes. "
+                    : "") +
+                  (nUnnamed
+                    ? nUnnamed +
+                      " came from files whose scanner wasn't named (Custom CSV), so no re-scan can verify them. Name the tool when you import the re-scan."
+                    : "")
+                );
+              })()}
             </V.Banner>
           ) : null,
           <V.WidgetCard
@@ -522,6 +628,7 @@ export function Retest(ctx) {
             draggable={false}
             actions={
               <V.Button
+                title="Preview, copy or download the differential results as CSV"
                 size="sm"
                 variant="ghost"
                 icon="file"
@@ -529,7 +636,7 @@ export function Retest(ctx) {
                   cp[1](!cp[0]);
                 }}
               >
-                {cp[0] ? "Hide CSV" : "Export audit CSV"}
+                {cp[0] ? "Hide audit CSV" : "Audit CSV…"}
               </V.Button>
             }
           >
@@ -570,7 +677,7 @@ export function Retest(ctx) {
                           )}
                         >
                           <V.SeverityBadge severity={x.sev} />
-                          <span className="breach-name">{x.name}</span>
+                          <span className="breach-name" title={x.name}>{x.name}</span>
                           <span className="vl-mono diff-host">
                             {hostLabel(x)}
                           </span>

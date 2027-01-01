@@ -71,6 +71,17 @@ export function SlaBreachCard(props) {
       <div className="vl-slab-list">
         {SEV_ORDER.map(function (s) {
           var win = slaWindowFor(s, props);
+          /* LB7: a severity the engine never holds to an SLA (Info by default) says so instead of "360d · 0" */
+          var off = (props.exempt || ["info"]).indexOf(s) >= 0;
+          if (off)
+            return (
+              <div key={s} className="vl-slab-row is-off" title={SEV_LABEL[s] + " findings aren't held to an SLA"}>
+                <SeverityMarker severity={s} />
+                <span>{SEV_LABEL[s]}</span>
+                <span className="vl-slab-days">no SLA</span>
+                <span className="vl-slab-n">—</span>
+              </div>
+            );
           return (
             <button
               key={s}

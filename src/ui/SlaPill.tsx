@@ -8,7 +8,11 @@ export function SlaPill(props) {
   var d = props.days;
   var text =
     st === "met"
-      ? "Met"
+      ? d != null
+        ? d + "d left"
+        : "Met"
+      : st === "none"
+        ? "No SLA"
       : st === "at-risk"
         ? d != null
           ? d + "d left"

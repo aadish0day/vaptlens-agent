@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChartLegend } from "@/ui/ChartLegend";
 import { Icon } from "@/ui/Icon";
 import { SEV_LABEL, SEV_ORDER, cx, kbd, useSel } from "@/ui/core";
@@ -158,6 +158,19 @@ export function TopologyMap(props) {
   var dragSt = useState(false);
   var focusSubSt = useState(null);
   var svgRef = useRef(null);
+  /* H6: rendered width, so labels can be sized in map units to read ~text-xs on screen at any zoom */
+  var pxW = useState(0);
+  useEffect(function () {
+    var el = svgRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    var ro = new ResizeObserver(function () {
+      pxW[1](el.getBoundingClientRect().width);
+    });
+    ro.observe(el);
+    return function () {
+      ro.disconnect();
+    };
+  }, []);
   var dragRef = useRef({
     active: false,
     startX: 0,
@@ -167,6 +180,8 @@ export function TopologyMap(props) {
     moved: false,
   });
   var justDraggedRef = useRef(false);
+  var movedRef = useRef(false),
+    fitSigRef = useRef(null); /* B30: the user moved the map since the last fit */
   var viewRef = useRef({
     bx: 0,
     by: 0,
@@ -197,9 +212,33 @@ export function TopologyMap(props) {
     maxX = CX + 60,
     minY = CY - 60,
     maxY = CY + 60;
+  /* B30: what the fit frames: the scan core, zone dots, their label anchors and the host dots (map units) */
+  var ext = [Infinity, -Infinity, Infinity, -Infinity];
+  function grow(x, y) {
+    ext = [Math.min(ext[0], x), Math.max(ext[1], x), Math.min(ext[2], y), Math.max(ext[3], y)];
+  }
   var nodes = [],
+    dotHits = [],
     links = [],
     groups = [];
+
+  /* SA8: hit circles larger than the dots, clamped to half the gap to the nearest other node so a neighbour's
+     hit area never covers a dot. ponytail: O(n²) over the drawn nodes (the map draws the riskiest only) */
+  var pts = [];
+  placements.forEach(function (pl) {
+    pts.push([pl.sx, pl.sy]);
+    hostLayout(subnets[pl.idx].hosts, pl.a).items.forEach(function (it) {
+      pts.push([pl.sx + it.dx, pl.sy + it.dy]);
+    });
+  });
+  function hitR(x, y, want) {
+    var d = Infinity;
+    pts.forEach(function (q) {
+      var dd = Math.hypot(q[0] - x, q[1] - y);
+      if (dd > 0.01 && dd < d) d = dd;
+    });
+    return Math.min(want, d / 2);
+  }
 
   placements.forEach(function (pl) {
     var i = pl.idx,
@@ -224,6 +263,8 @@ export function TopologyMap(props) {
     minY = Math.min(minY, sy - clusterR - 20, ly - 18);
     maxY = Math.max(maxY, sy + clusterR + 20, ly + 18);
 
+    grow(sx, sy);
+    grow(lx, ly);
     var isSubSel = curSub === s.name,
       subDim = curSub && !isSubSel,
       nHosts = (s.hosts || []).length;
@@ -278,6 +319,8 @@ export function TopologyMap(props) {
           toggleSubnet(s.name);
         })}
       >
+        {/* invisible hit area: the map is drawn scaled down, a 14-unit dot is ~10 px on screen (SA8) */}
+        <circle className="vl-topo-hit" cx={sx} cy={sy} r={Math.max(14, hitR(sx, sy, 36))} />
         <circle className="vl-topo-subnet" cx={sx} cy={sy} r={14} />
         {isSubSel ? (
           <circle cx={sx} cy={sy} r={18} className="vl-topo-ring" />
@@ -305,6 +348,7 @@ export function TopologyMap(props) {
       <text
         key={"sl" + i}
         className="vl-topo-label"
+        data-pri={(isSubSel ? 2e13 : 1e13) + nHosts}
         x={lx}
         y={ly}
         textAnchor={anchor}
@@ -354,6 +398,9 @@ export function TopologyMap(props) {
         on ||
         totalHosts <= 10 ||
         (subnets.length <= 10 && hst.ip === topIp);
+      dotHits.push({ ip: hst.ip, x: hx, y: hy, r: r });
+      grow(hx - r, hy - r);
+      grow(hx + r, hy + r);
       nodes.push(
         <g
           key={hst.ip}
@@ -362,7 +409,7 @@ export function TopologyMap(props) {
           role="button"
           aria-pressed={!!on}
           aria-label={
-            hst.ip + ", " + hst.count + " findings, worst " + hst.severity
+            hst.ip + ", " + hst.count + (hst.count === 1 ? " finding" : " findings") + ", worst " + hst.severity
           }
           onClick={function () {
             if (justDraggedRef.current) return;
@@ -372,6 +419,22 @@ export function TopologyMap(props) {
             sel[1](hst.ip);
           })}
         >
+          {/* U5: at least 24 screen px across at any zoom or width (--topo-k = map units per px); where hosts sit
+              close these overlap, so each dot also gets a hit circle on top of the map (below) */}
+          <circle
+            className="vl-topo-hit"
+            cx={hx}
+            cy={hy}
+            r={Math.max(r, hitR(hx, hy, 35))}
+            style={
+              {
+                r:
+                  "max(" +
+                  Math.max(r, hitR(hx, hy, 35)).toFixed(1) +
+                  "px, calc((var(--control-xs) + 1px) / 2 * var(--topo-k, 1)))",
+              } as any
+            }
+          />
           <circle
             cx={hx}
             cy={hy}
@@ -386,23 +449,33 @@ export function TopologyMap(props) {
               x={hx}
               y={hy + r + 10}
               textAnchor="middle"
-              className="vl-topo-label"
-              style={{
-                fontSize: 9,
-                pointerEvents: "none",
-                paintOrder: "stroke",
-                stroke: "var(--canvas)",
-                strokeWidth: 3,
-                strokeLinejoin: "round",
-              }}
+              className="vl-topo-label is-host"
+              data-pri={(on ? 2e9 : 0) + (hst.ip === topIp ? 1e9 : 0) + (hst.count || 0)}
             >
               {shortIp(hst.ip)}
             </text>
           ) : null}
-          <title>{hst.ip + " · " + hst.count + " findings"}</title>
+          <title>{hst.ip + " · " + hst.count + (hst.count === 1 ? " finding" : " findings")}</title>
         </g>,
       );
     });
+  });
+  /* U5: each dot's own hit circle, drawn after every host, so an enlarged neighbour can't take a tap on it */
+  dotHits.forEach(function (d) {
+    nodes.push(
+      <circle
+        key={"dot-" + d.ip}
+        className="vl-topo-hit vl-topo-dot-hit"
+        cx={d.x}
+        cy={d.y}
+        r={d.r}
+        aria-hidden="true"
+        onClick={function () {
+          if (justDraggedRef.current) return;
+          sel[1](d.ip);
+        }}
+      />,
+    );
   });
 
   /* Fit base viewBox preserving 4:3 aspect ratio */
@@ -417,6 +490,47 @@ export function TopologyMap(props) {
     midY = (minY + maxY) / 2,
     bx = midX - bw / 2,
     by = midY - bh / 2;
+
+  /* B30 (owner, 31 Dec): open fitted to the panel: the zoom at which the core, zones and hosts fill it while the
+     names around them (labels keep their screen size: ~60 px each side, a line above and below) still fit inside;
+     never below 100 % (a big network already fills the frame). Centred on what it frames. */
+  var FIT_MX = 60,
+    FIT_MY = 28,
+    fitZ = 1,
+    fitPan = { x: 0, y: 0 };
+  if (pxW[0] && ext[0] < Infinity) {
+    var pxH = (pxW[0] * bh) / bw;
+    var zIn = function (e) {
+      return Math.min(
+        ((pxW[0] - 2 * FIT_MX) * bw) / (Math.max(1, e[1] - e[0]) * pxW[0]),
+        ((pxH - 2 * FIT_MY) * bh) / (Math.max(1, e[3] - e[2]) * pxH),
+      );
+    };
+    /* everything, scan core included (run 6: zooming past it for the names cut the core off at 390); names that
+       would still overlap a dot or each other are hidden by S1 below, and come back on zoom or with "Labels" */
+    var e = [Math.min(ext[0], CX - 22), Math.max(ext[1], CX + 22), Math.min(ext[2], CY - 22), Math.max(ext[3], CY + 22)];
+    fitZ = clampZoom(Math.max(1, zIn(e)));
+    if (fitZ > 1) fitPan = { x: (e[0] + e[1]) / 2 - midX, y: (e[2] + e[3]) / 2 - midY };
+  }
+  /* refit when the hosts on the map change (filters, data) or the panel resizes, unless the user zoomed or panned
+     since the last fit; a change of hosts always refits */
+  var fitSig = subnets
+    .map(function (sn) {
+      return sn.name + ":" + (sn.hosts || []).map(function (h) { return h.ip; }).join(",");
+    })
+    .join("|");
+  useLayoutEffect(
+    function () {
+      if (fitSigRef.current !== fitSig) {
+        fitSigRef.current = fitSig;
+        movedRef.current = false;
+      }
+      if (movedRef.current) return;
+      zoomSt[1](fitZ);
+      panSt[1](fitPan);
+    },
+    [fitSig, fitZ, fitPan.x, fitPan.y],
+  );
 
   var zoom = zoomSt[0],
     pan = panSt[0],
@@ -436,6 +550,51 @@ export function TopologyMap(props) {
     vy: vy,
     zoom: zoom,
   };
+
+  /* S1 (page audit): labels keep one screen size while the map scales, so close hosts' labels (and a zone name next
+     to a host, or two zone names) print over each other. After each draw, keep zone names first (the selected zone, then
+     the most hosts), then host labels (selected, the zone's top host, most findings), and hide any label that would
+     overlap one already kept. Zooming in spreads them, so more come back; "Labels" on shows them all. Every name stays
+     in its tooltip and aria-label, and a zone's circle stays its click target. */
+  useLayoutEffect(function () {
+    var el = svgRef.current;
+    if (!el) return;
+    var ts = [].slice.call(el.querySelectorAll(".vl-topo-label"));
+    ts.forEach(function (t) {
+      t.classList.remove("is-clash");
+    });
+    if (labelsSt[0]) return;
+    /* run 6: a host's name must not print over another host's dot, a zone dot or the scan core either (the selected host's
+       name always shows) */
+    var dots = [].slice.call(el.querySelectorAll(".vl-topo-host circle[class^='vl-fill-'], .vl-topo-core, .vl-topo-subnet")).map(
+      function (c) {
+        return { g: c.parentNode, r: c.getBoundingClientRect() };
+      },
+    );
+    function over(a, k) {
+      return Math.min(a.right, k.right) - Math.max(a.left, k.left) > 2 && Math.min(a.bottom, k.bottom) - Math.max(a.top, k.top) > 2;
+    }
+    var kept = [];
+    ts.map(function (t) {
+      return { t: t, r: t.getBoundingClientRect(), p: +(t.getAttribute("data-pri") || 0) };
+    })
+      .sort(function (a, b) {
+        return b.p - a.p;
+      })
+      .forEach(function (x) {
+        var clash =
+          kept.some(function (k) {
+            return over(x.r, k);
+          }) ||
+          (x.p < 2e9 &&
+            x.t.classList.contains("is-host") &&
+            dots.some(function (d) {
+              return d.g !== x.t.parentNode && over(x.r, d.r);
+            }));
+        if (clash) x.t.classList.add("is-clash");
+        else kept.push(x.r);
+      });
+  });
 
   useEffect(function () {
     var el = svgRef.current;
@@ -458,6 +617,7 @@ export function TopologyMap(props) {
         nextVy = worldY - ry * nextVh,
         baseVx = v.bx + (v.bw - nextVw) / 2,
         baseVy = v.by + (v.bh - nextVh) / 2;
+      movedRef.current = true;
       zoomSt[1](nextZoom);
       panSt[1]({ x: nextVx - baseVx, y: nextVy - baseVy });
     }
@@ -468,14 +628,17 @@ export function TopologyMap(props) {
   }, []);
 
   function stepZoom(factor) {
+    movedRef.current = true;
     zoomSt[1](function (z) {
       return clampZoom(z * factor);
     });
   }
 
+  /* B30: Reset goes back to the fitted view */
   function resetView() {
-    zoomSt[1](1);
-    panSt[1]({ x: 0, y: 0 });
+    movedRef.current = false;
+    zoomSt[1](fitZ);
+    panSt[1](fitPan);
   }
 
   return (
@@ -547,7 +710,7 @@ export function TopologyMap(props) {
             className="vl-btn vl-btn-ghost vl-btn-sm"
             aria-label="Reset zoom and pan"
             title="Reset zoom and pan"
-            disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
+            disabled={zoom === fitZ && pan.x === fitPan.x && pan.y === fitPan.y}
             onClick={resetView}
           >
             <Icon name="rotate-ccw" size={14} />
@@ -586,6 +749,7 @@ export function TopologyMap(props) {
         role="group"
         aria-label="Subnet topology"
         style={{
+          ["--topo-k" as any]: pxW[0] ? (vw / pxW[0]).toFixed(3) : 1,
           maxWidth: "100%",
           overflow: "hidden",
           touchAction: "none",
@@ -617,6 +781,7 @@ export function TopologyMap(props) {
             } catch (_err) {}
           }
           if (!d.moved || !svgRef.current) return;
+          movedRef.current = true;
           var rect = svgRef.current.getBoundingClientRect();
           if (!rect.width || !rect.height) return;
           var v = viewRef.current;

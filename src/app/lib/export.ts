@@ -75,14 +75,167 @@ export function slug(x) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 }
+/* html2canvas can't read the color(srgb r g b / a) values that color-mix() computes to, and gave up on the whole
+   capture ("unsupported color function"), so PNG and PDF export failed in Chrome. In the clone it captures, each such
+   value is written back inline as rgba(). */
+var COLOR_PROPS = [
+  "color",
+  "background-color",
+  "background-image",
+  "border-top-color",
+  "border-right-color",
+  "border-bottom-color",
+  "border-left-color",
+  "outline-color",
+  "box-shadow",
+  "text-shadow",
+  "text-decoration-color",
+  "caret-color",
+  "column-rule-color",
+  "fill",
+  "stroke",
+  "stop-color",
+];
+function srgbToRgba(v) {
+  return v.replace(/color\(srgb ([-\d.e]+) ([-\d.e]+) ([-\d.e]+)(?: \/ ([-\d.e]+))?\)/g, function (_m, r, g, b, a) {
+    function c(x) {
+      return Math.round(Math.max(0, Math.min(1, +x)) * 255);
+    }
+    return "rgba(" + c(r) + ", " + c(g) + ", " + c(b) + ", " + (a == null ? 1 : +a) + ")";
+  });
+}
+export function plainColors(doc) {
+  var win = doc.defaultView;
+  if (!win) return;
+  /* the menu the export was picked from (it closes a moment after the capture starts) and toasts aren't the page */
+  var transient = doc.querySelectorAll('[role="menu"], [role="listbox"], .toasts');
+  for (var t = 0; t < transient.length; t++) transient[t].parentNode.removeChild(transient[t]);
+  /* scroll shadows (SA5) use background-attachment: local, which html2canvas paints as fixed smudges on both edges */
+  var st = doc.createElement("style");
+  st.textContent = ".vl-table-wrap, .rail { background-image: none !important; }";
+  doc.head.appendChild(st);
+  var all = doc.querySelectorAll("*");
+  for (var i = 0; i < all.length; i++) {
+    var cs = win.getComputedStyle(all[i]);
+    for (var j = 0; j < COLOR_PROPS.length; j++) {
+      var v = cs.getPropertyValue(COLOR_PROPS[j]);
+      if (v && v.indexOf("color(") >= 0) (all[i] as any).style.setProperty(COLOR_PROPS[j], srgbToRgba(v));
+    }
+  }
+}
 export function captureCanvas(el, bg) {
   return loadPdfLibs().then(function (html2canvas) {
     return html2canvas(el, {
-      scale: 2,
-      backgroundColor: bg,
+      /* about 160 dpi on A4: sharp enough to print, and about half the file size of scale 2 */
+      scale: 1.5,
+      backgroundColor: bg && bg.indexOf("color(") >= 0 ? srgbToRgba(bg) : bg,
       useCORS: true,
       logging: false,
+      onclone: plainColors,
     });
+  });
+}
+
+/* The report to PDF one page at a time: each capture holds only that page's blocks (and what they sit in). One capture
+   of the whole report, even in slices, redrew hundreds of pages each time: over 3 GB and a crashed tab. */
+export var LONG_PDF_CSS = 20000;
+export function isLongForPdf(el) {
+  return !!el && el.getBoundingClientRect().height > LONG_PDF_CSS;
+}
+/* may a page break fall between this element's children? Not inside a row, a side-by-side layout or running text */
+function splittable(n) {
+  if (!n.children.length || n.tagName === "TR" || n.tagName.toLowerCase() === "svg") return false;
+  var c = getComputedStyle(n);
+  if (/grid/.test(c.display) || (/flex/.test(c.display) && !/column/.test(c.flexDirection))) return false;
+  return !Array.prototype.some.call(n.childNodes, function (k) {
+    return k.nodeType === 3 && k.nodeValue.trim();
+  });
+}
+/* the report's blocks, in order, grouped into pages of at most max CSS px; a heading stays with what follows it */
+function pdfPages(el, max) {
+  var blocks: any[] = [];
+  (function walk(n) {
+    Array.prototype.forEach.call(n.children, function (k) {
+      var r = k.getBoundingClientRect();
+      if (r.height < 1 || k.hasAttribute("data-html2canvas-ignore")) return;
+      /* one finding of the appendix stays whole if it fits a page */
+      if (r.height > (k.classList.contains("tech-item") ? max : max / 4) && splittable(k)) walk(k);
+      else blocks.push({ el: k, top: r.top, bottom: r.bottom });
+    });
+  })(el);
+  var pages: any[] = [],
+    cur: any[] = [];
+  blocks.forEach(function (bl) {
+    if (cur.length && bl.bottom - cur[0].top > max) {
+      var carry: any[] = [];
+      while (cur.length > 1 && /^H[1-6]$|psec-h/.test(cur[cur.length - 1].el.tagName + " " + cur[cur.length - 1].el.className)) carry.unshift(cur.pop());
+      pages.push(cur);
+      cur = carry;
+    }
+    cur.push(bl);
+  });
+  if (cur.length) pages.push(cur);
+  return pages;
+}
+export function pagedPdfBlob(el, bg, onProgress?) {
+  var m = 24;
+  return loadPdfLibs().then(function (html2canvas) {
+    var pdf = new JsPdf({ unit: "pt", format: "a4", orientation: "portrait", compress: true }),
+      pw = pdf.internal.pageSize.getWidth(),
+      ph = pdf.internal.pageSize.getHeight(),
+      iw = pw - m * 2,
+      ih = ph - m * 2,
+      first = true;
+    /* room left for the padding of what the blocks sit in */
+    var pages = pdfPages(el, (el.getBoundingClientRect().width * ih) / iw - 96),
+      scale = isLongForPdf(el) ? 1.25 : 1.5,
+      quality = isLongForPdf(el) ? 0.75 : 0.85;
+    return pages
+      .reduce(function (pr, blocks, i) {
+        return pr.then(function () {
+          if (onProgress) onProgress(i, pages.length);
+          var runs: any[] = [];
+          return html2canvas(el, {
+            /* 1.25 (about 145 dpi on A4; the text layer keeps it searchable) for a long report, to keep the file small */
+            scale: scale,
+            backgroundColor: bg,
+            useCORS: true,
+            logging: false,
+            ignoreElements: function (x) {
+              /* only inside the report is trimmed: without its neighbours the app's layout squeezes the report */
+              if (x === el || !el.contains(x)) return false;
+              return !blocks.some(function (bl) {
+                return x.contains(bl.el) || bl.el.contains(x);
+              });
+            },
+            onclone: function (doc, copy) {
+              plainColors(doc);
+              /* the text's places as laid out in this page's own copy */
+              runs = textRuns(copy, { width: copy.getBoundingClientRect().width * scale });
+            },
+          }).then(function (cv) {
+            if (!first) pdf.addPage();
+            first = false;
+            var tall = (cv.height * iw) / cv.width;
+            if (tall <= ih * 1.2) {
+              /* a page's worth (a little over is shrunk to fit, not spilled onto a nearly empty page) */
+              var fit = Math.min(1, ih / tall),
+                toPt = (iw * fit) / cv.width;
+              pdf.addImage(cv.toDataURL("image/jpeg", quality), "JPEG", m, m, iw * fit, tall * fit);
+              runs.forEach(function (r) {
+                try {
+                  pdf.setFontSize(Math.max(1, r.px * toPt));
+                  pdf.text(r.t, m + r.x * toPt, m + r.y * toPt, { baseline: "top", renderingMode: "invisible" });
+                } catch (e) {}
+              });
+            } else addCanvasPages(pdf, cv, runs, true, pw, ph, m, 0, quality);
+            cv.width = cv.height = 0;
+          });
+        });
+      }, Promise.resolve())
+      .then(function () {
+        return pdf.output("blob");
+      });
   });
 }
 
@@ -119,28 +272,21 @@ export function canvasToPdfBlob(canvas, auto?, el?) {
   var J = JsPdf;
   if (!J) throw new Error("The PDF library isn't loaded yet. Try the export again.");
   var pdf = new J({
+    compress: true,
     unit: "pt",
     format: "a4",
-    orientation:
-      auto && canvas.width > canvas.height ? "landscape" : "portrait",
+    orientation: auto && canvas.width > canvas.height ? "landscape" : "portrait",
   });
-  var pw = pdf.internal.pageSize.getWidth(),
-    ph = pdf.internal.pageSize.getHeight(),
-    m = 24;
+  addCanvasPages(pdf, canvas, el ? textRuns(el, canvas) : [], true, pdf.internal.pageSize.getWidth(), pdf.internal.pageSize.getHeight(), 24, 0);
+  return pdf.output("blob");
+}
+/* off: where this canvas starts, in the text layer's pixels */
+function addCanvasPages(pdf, canvas, allRuns, first, pw, ph, m, off?, quality?) {
   var iw = pw - m * 2,
     sliceH = Math.floor(((ph - m * 2) * canvas.width) / iw),
     y = 0,
-    first = true,
-    runs = el ? textRuns(el, canvas) : [],
     toPt = iw / canvas.width;
-  /* a canvas re-cut onto whitespace (Report's alignCanvasForPdf) says where each original band went */
-  var cuts = canvas.pdfCuts;
-  function placed(yy) {
-    if (!cuts) return yy;
-    for (var ci = 0; ci < cuts.bands.length; ci++)
-      if (yy < cuts.bands[ci][1]) return ci * cuts.sliceH + Math.max(0, yy - cuts.bands[ci][0]);
-    return yy;
-  }
+  var runs = allRuns;
   while (y < canvas.height) {
     var h2 = Math.min(sliceH, canvas.height - y),
       c = document.createElement("canvas");
@@ -160,7 +306,7 @@ export function canvasToPdfBlob(canvas, auto?, el?) {
     if (!first) pdf.addPage();
     first = false;
     pdf.addImage(
-      c.toDataURL("image/jpeg", 0.92),
+      c.toDataURL("image/jpeg", quality || 0.85),
       "JPEG",
       m,
       m,
@@ -168,7 +314,7 @@ export function canvasToPdfBlob(canvas, auto?, el?) {
       (h2 * iw) / canvas.width,
     );
     runs.forEach(function (r) {
-      var yy = placed(r.y);
+      var yy = r.y;
       if (yy < y || yy >= y + h2) return;
       try {
         pdf.setFontSize(Math.max(1, r.px * toPt));
@@ -178,9 +324,11 @@ export function canvasToPdfBlob(canvas, auto?, el?) {
         });
       } catch (e) {}
     });
+    /* one canvas a page: freed now, or hundreds of them stay until GC and the tab runs out of memory */
+    c.width = c.height = 0;
     y += h2;
   }
-  return pdf.output("blob");
+  return first;
 }
 
 /* ---------- shared bits ---------- */

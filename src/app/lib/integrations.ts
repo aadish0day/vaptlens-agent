@@ -1,4 +1,4 @@
-import { digestMd } from "@/app/automation/utils";
+import { digestMd, digestMdBig } from "@/app/automation/utils";
 import { nowIso, uniq } from "@/app/lib/common";
 import { slug, toCsv } from "@/app/lib/export";
 import { lifeLabel } from "@/app/views/findings/utils";
@@ -10,12 +10,15 @@ import {
   complianceOf,
   threatIndex,
 } from "@/lib/engine";
-import { AUDIT, P, WS } from "@/lib/store";
+import { AUDIT, FINDINGS, P, WS } from "@/lib/store";
 import Papa from "papaparse";
 
-/* CMDB / asset inventory CSV: host, owner, business unit, tier, exposure, well-being, tags, device, os, retired */
-export function parseAssetCsv(text, ctx) {
+/* CMDB / asset inventory CSV: host, owner, business unit, tier, exposure, well-being, tags, device, os, retired.
+   D3: a tier, exposure or well-being it can't read is left out (the stored value stays) and listed in skipped
+   ({ host, field, value }), never turned into another value (tier 9 was 3, tier 0 a crown jewel, "maybe" internal) */
+export function parseAssetCsv(text, ctx, skipped?: { host: string; field: string; value: string }[]) {
   ctx = ctx || {};
+  skipped = skipped || [];
   var r = Papa.parse(text.replace(/^﻿/, ""), {
     header: true,
     skipEmptyLines: true,
@@ -90,29 +93,39 @@ export function parseAssetCsv(text, ctx) {
       var tv = String(row0[C.tier]).toLowerCase().trim(),
         lead = /^\s*(\d)/.exec(tv),
         n = lead ? +lead[1] : parseInt(tv.replace(/\D/g, ""), 10);
-      if (lead || (!isNaN(n) && /^\d+$/.test(tv)))
-        a.tier = n <= 1 ? 1 : n === 2 ? 2 : 3;
-      else if (/not|less|low|minimal|bronze|tier ?3\b/.test(tv)) a.tier = 3;
+      /* 1–3, or ServiceNow's 1–4 (4 - not critical = 3); any other number isn't a tier */
+      if (lead || (!isNaN(n) && /^\d+$/.test(tv))) {
+        if (n >= 1 && n <= 4) a.tier = n === 1 ? 1 : n === 2 ? 2 : 3;
+      } else if (/not|less|low|minimal|bronze|tier ?3\b/.test(tv)) a.tier = 3;
       else if (/somewhat|medium|moderate|support|silver|tier ?2\b/.test(tv))
         a.tier = 2;
       else if (/crown|most|critical|high|essential|gold|tier ?1\b/.test(tv))
         a.tier = 1;
+      if (!a.tier) skipped.push({ host: hh, field: "tier", value: String(row0[C.tier]).trim() });
     }
     if (C.exposure && row0[C.exposure]) {
-      var ev = String(row0[C.exposure]).toLowerCase();
-      a.exposure = /isol|segment|air/.test(ev)
+      var ev = String(row0[C.exposure]).toLowerCase().trim();
+      var ex = /isol|segment|air/.test(ev)
         ? "isolated"
         : /yes|true|internet|external|public|dmz/.test(ev)
           ? "internet"
-          : "internal";
+          : /^(no|false|n)$|internal|private|intranet|\blan\b|corporate|inside/.test(ev)
+            ? "internal"
+            : null;
+      if (ex) a.exposure = ex;
+      else skipped.push({ host: hh, field: "exposure", value: String(row0[C.exposure]).trim() });
     }
     if (C.wellbeing && row0[C.wellbeing]) {
-      var wv = String(row0[C.wellbeing]).toLowerCase();
-      a.wellbeing = /irrevers|catastroph|life|safety/.test(wv)
+      var wv = String(row0[C.wellbeing]).toLowerCase().trim();
+      var wb = /irrevers|catastroph|life|safety/.test(wv)
         ? "irreversible"
         : /material|significant|high/.test(wv)
           ? "material"
-          : "minimal";
+          : /minimal|low|none|negligible|limited|^(no|n|false)$/.test(wv)
+            ? "minimal"
+            : null;
+      if (wb) a.wellbeing = wb;
+      else skipped.push({ host: hh, field: "well-being", value: String(row0[C.wellbeing]).trim() });
     }
     if (C.tags && row0[C.tags])
       a.tags = String(row0[C.tags])
@@ -132,13 +145,20 @@ export function parseAssetCsv(text, ctx) {
   return out;
 }
 
-export function assetsCsv(ctx) {
+/* big: the server's per-host counts in server mode (server/screens.mjs assetsData), no rows in the page */
+export function assetsCsv(ctx, big?) {
+  var byHost = {};
+  if (big)
+    big.hosts.forEach(function (h) {
+      byHost[h.host] = h;
+    });
   var hosts = uniq(
-    ctx.data
-      .map(function (x) {
-        return x.host;
-      })
-      .concat(Object.keys(ctx.assets)),
+    (big
+      ? big.allHosts
+      : ctx.data.map(function (x) {
+          return x.host;
+        })
+    ).concat(Object.keys(ctx.assets)),
   ).sort();
   return toCsv(
     [
@@ -159,9 +179,12 @@ export function assetsCsv(ctx) {
     ].concat(
       hosts.map(function (hh) {
         var a = assetOf(hh, ctx.assets),
-          r = ctx.active.filter(function (x) {
-            return x.host === hh;
-          });
+          bh = byHost[hh],
+          r = big
+            ? []
+            : ctx.active.filter(function (x) {
+                return x.host === hh;
+              });
         return [
           hh,
           a.owner,
@@ -173,8 +196,8 @@ export function assetsCsv(ctx) {
           a.device,
           a.os,
           a.retired ? "yes" : "",
-          assetRisk(r),
-          r.length,
+          big ? (bh ? Math.round(1000 * (1 - Math.exp(bh.ls || 0))) : 0) : assetRisk(r),
+          big ? (bh ? bh.n : 0) : r.length,
         ];
       }),
     ),
@@ -186,16 +209,8 @@ export function assetsCsv(ctx) {
 
 /* Jira round-trip: exports carry a vl: label; importing a Jira CSV export syncs ticket keys and statuses */
 /* stable 64-bit label per finding (djb2 + FNV-1a): Jira label, evidence file name and deep-link token */
-export function vlLabel(k) {
-  var a = 5381,
-    b = 2166136261;
-  for (var i = 0; i < k.length; i++) {
-    var c = k.charCodeAt(i);
-    a = ((a << 5) + a + c) >>> 0;
-    b = Math.imul(b ^ c, 16777619) >>> 0;
-  }
-  return "vl-" + a.toString(36) + b.toString(36);
-}
+export { vlLabel } from "../../../server/csv.mjs";
+import { vlLabel } from "../../../server/csv.mjs";
 
 export function vlLabel32(k) {
   var h0 = 5381;
@@ -303,6 +318,23 @@ export function syncJiraCsv(text, ctx) {
 /* Evidence pack: one ZIP an auditor can keep */
 export var JSZipLib;
 
+import { PACK_FILES, PACK_ACTIVE_HEAD, packActiveRow, PACK_HISTORY_HEAD, packHistoryRow, PACK_EXC_HEAD, packExcRow, isException, PACK_SCANS_HEAD, packScanRow, PACK_AUDIT_HEAD, packAuditRow, packKpis, packEvidenceName } from "../../../server/csv.mjs";
+/* server mode: the server writes the pack (GET /api/ws/:ws/export/evidence/:id) as it sends it, straight to a file; the
+   page sends only the digest it writes from the server's numbers */
+export function evidencePackBig(ctx) {
+  return FINDINGS.screen("report")
+    .then(function (rd) {
+      return FINDINGS.evidencePack(digestMdBig(ctx, rd));
+    })
+    .then(function (r) {
+      var aEl = document.createElement("a");
+      aEl.href = "/api/ws/" + encodeURIComponent(WS.current()) + "/export/evidence/" + encodeURIComponent(r.id);
+      aEl.download = "";
+      document.body.appendChild(aEl);
+      aEl.click();
+      aEl.remove();
+    });
+}
 export function buildEvidencePack(ctx) {
   return import("jszip")
     .then(function (m) {
@@ -340,80 +372,16 @@ export function buildEvidencePack(ctx) {
               : "BROKEN at entry " + chain.at + " — " + chain.reason),
           "",
           "Files:",
-          " findings-active.csv   every open finding with risk, SSVC, SLA and compliance mapping",
-          " findings-history.csv  every finding's lifecycle across scans",
-          " exceptions.csv        accepted risks and false positives with approver and reason",
-          " scans.csv             scan batches, dates, tools and host scope",
-          " audit-log.csv         governance audit trail with SHA-256 chain",
-          " kpis.csv              program metrics",
-          " digest.md             weekly digest",
-          " evidence/             screenshots attached to findings",
-        ].join("\r\n"),
+        ]
+          .concat(PACK_FILES)
+          .join("\r\n"),
       );
       Z.file(
         "findings-active.csv",
         toCsv(
-          [
-            [
-              "key",
-              "severity",
-              "finding",
-              "host",
-              "port",
-              "cvss",
-              "vector",
-              "epss",
-              "kev",
-              "risk",
-              "ssvc",
-              "lifecycle",
-              "first_seen",
-              "sla_days",
-              "days_left",
-              "breached",
-              "owner",
-              "ticket",
-              "status",
-              "cves",
-              "cwe",
-              "owasp",
-              "pci_dss",
-              "iso_27001",
-              "nist_800_53",
-              "tool",
-            ],
-          ].concat(
+          [PACK_ACTIVE_HEAD].concat(
             top.map(function (x) {
-              var gg = ctx.g(x),
-                cm = x.compliance || complianceOf(x);
-              return [
-                x.key,
-                x.sev,
-                x.name,
-                x.host,
-                x.port,
-                x.cvss || "",
-                x.vector || "",
-                x.epss != null ? x.epss : "",
-                x.kev ? "yes" : "",
-                x.risk,
-                x.ssvc.decision,
-                lifeLabel(x, ctx),
-                x.firstSeen,
-                x.slaDays,
-                x.daysLeft,
-                x.breached ? "yes" : "",
-                gg.team,
-                gg.ticket || "",
-                gg.status,
-                x.cves.join(" "),
-                (x.cwe || []).join(" "),
-                x.owasp || "",
-                cm.pci.join(" "),
-                cm.iso.join(" "),
-                cm.nist.join(" "),
-                x.tool,
-              ];
+              return packActiveRow(x, ctx.g(x), x.compliance || complianceOf(x), lifeLabel(x, ctx));
             }),
           ),
         ),
@@ -421,40 +389,9 @@ export function buildEvidencePack(ctx) {
       Z.file(
         "findings-history.csv",
         toCsv(
-          [
-            [
-              "key",
-              "finding",
-              "host",
-              "first_seen",
-              "last_seen",
-              "state",
-              "reopened",
-              "fix_cycles",
-              "history",
-            ],
-          ].concat(
+          [PACK_HISTORY_HEAD].concat(
             Object.keys(ctx.eng.findings).map(function (k) {
-              var f = ctx.eng.findings[k];
-              return [
-                k,
-                f.name,
-                f.host,
-                f.firstSeen,
-                f.lastSeen,
-                f.state,
-                f.reopenCount,
-                (f.cycles || [])
-                  .map(function (c) {
-                    return c.start + "→" + c.end;
-                  })
-                  .join(" "),
-                f.history
-                  .map(function (x) {
-                    return x[1];
-                  })
-                  .join(" > "),
-              ];
+              return packHistoryRow(k, ctx.eng.findings[k]);
             }),
           ),
         ),
@@ -462,49 +399,14 @@ export function buildEvidencePack(ctx) {
       Z.file(
         "exceptions.csv",
         toCsv(
-          [
-            [
-              "key",
-              "finding",
-              "host",
-              "decision",
-              "in_latest_scan",
-              "treatment",
-              "reason",
-              "requested_by",
-              "approved_by",
-              "until",
-              "at",
-            ],
-          ].concat(
+          [PACK_EXC_HEAD].concat(
             Object.keys(ctx.gov)
               .filter(function (k) {
-                var x = ctx.gov[k];
-                return (
-                  x &&
-                  (x.state === "fp" ||
-                    x.state === "accepted" ||
-                    x.state === "requested")
-                );
+                return isException(ctx.gov[k]);
               })
               .map(function (k) {
-                var x = ctx.gov[k],
-                  f = ctx.eng.findings[k] || {};
-                return [
-                  k,
-                  f.name || "",
-                  f.host || "",
-                  x.state === "requested"
-                    ? "pending " + (x.requestedState || "accepted")
-                    : ctx.stateOf(k) || x.state,
-                  f.lastBatch === ctx.latest ? "yes" : "no",
-                  x.treatment || "",
-                  x.reason || "",
-                  x.by || "",
-                  x.approvedBy || "",
-                  x.until || "",
-                  x.at || "",
-                ];
+                var f = ctx.eng.findings[k] || {};
+                return packExcRow(k, ctx.gov[k], f, ctx.stateOf(k), f.lastBatch === ctx.latest);
               }),
           ),
         ),
@@ -512,83 +414,21 @@ export function buildEvidencePack(ctx) {
       Z.file(
         "scans.csv",
         toCsv(
-          [
-            [
-              "id",
-              "label",
-              "date",
-              "tools",
-              "file",
-              "full_scope",
-              "hosts_in_scope",
-              "imported_at",
-              "imported_by",
-            ],
-          ].concat(
+          [PACK_SCANS_HEAD].concat(
             ctx.batches.map(function (b) {
-              return [
-                b.id,
-                b.label,
-                b.date,
-                b.tools,
-                b.file || "",
-                b.full ? "yes" : "",
-                Object.keys(ctx.eng.scope[b.id] || {}).length,
-                b.importedAt || "",
-                b.importedBy || "",
-              ];
+              return packScanRow(b, Object.keys(ctx.eng.scope[b.id] || {}).length);
             }),
           ),
         ),
       );
       Z.file(
         "audit-log.csv",
-        toCsv(
-          [
-            [
-              "at",
-              "user",
-              "role",
-              "action",
-              "detail",
-              "ref_json",
-              "prev_hash",
-              "hash",
-            ],
-          ].concat(
-            ctx.audit
-              .slice()
-              .reverse()
-              .map(function (x) {
-                return [
-                  x.at,
-                  x.user || "",
-                  x.role,
-                  x.action,
-                  x.detail,
-                  x.ref ? JSON.stringify(x.ref) : "",
-                  x.prev || "",
-                  x.hash || "",
-                ];
-              }),
-          ),
-        ),
+        toCsv([PACK_AUDIT_HEAD].concat(ctx.audit.slice().reverse().map(packAuditRow))),
       );
       var m = ctx.metrics;
       Z.file(
         "kpis.csv",
-        toCsv([
-          ["metric", "value"],
-          ["mttr_days", m.mttrAll],
-          ["sla_compliance_pct", m.slaCompliance],
-          ["recurrence_pct", m.recurrence],
-          ["coverage_pct", m.coverage],
-          ["acceptance_rate_pct", m.acceptanceRate],
-          ["kev_overdue", m.kevOverdue],
-          ["open", m.open],
-          ["verified_closed", m.closed],
-          ["threat_index", threatIndex(a)],
-        ]),
+        toCsv(packKpis(m, threatIndex(a))),
       );
       Z.file("digest.md", digestMd(ctx));
       /* every evidence set in the workspace, read from the server (not only the ones opened this session) */
@@ -604,13 +444,7 @@ export function buildEvidencePack(ctx) {
                   var b64s = String(e.url).split(",")[1];
                   if (b64s)
                     Z.file(
-                      "evidence/" +
-                        slug(k.slice(3)).slice(0, 48) +
-                        "-" +
-                        vlLabel(k.slice(3)).slice(3) +
-                        "-" +
-                        (i + 1) +
-                        ".jpg",
+                      packEvidenceName(k.slice(3), i),
                       b64s,
                       {
                         base64: true,

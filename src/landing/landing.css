@@ -45,6 +45,8 @@
     "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --gutter: clamp(16px, 4vw, 48px);
   --top: env(safe-area-inset-top, 0px);
+  --shine: rgba(255, 250, 240, 0.95);
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
   color-scheme: dark;
 }
 * {
@@ -248,6 +250,16 @@ a.lx-btn {
   color: var(--label);
   pointer-events: none;
 }
+/* one line: on a phone the tagline wrapped to three lines and ran up over the rule above it */
+.lx-foot-meta > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lx-foot-meta > span:last-child {
+  flex: none;
+}
 .lx-bar {
   position: absolute;
   left: var(--gutter);
@@ -424,6 +436,58 @@ a.lx-btn {
 }
 .lx-btn.pri:hover {
   background: var(--amber-ink);
+}
+
+/* main button: a light runs round its edge. Only a rotate is animated (compositor);
+   it runs while the cover plate is on screen and stops under Pause motion / reduced motion. */
+.lx-btn.lx-shine {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-width: 0;
+  padding: 14px 17px;
+}
+.lx-shine::before,
+.lx-shine::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+.lx-shine::before {
+  z-index: -2;
+  left: 50%;
+  top: 50%;
+  width: 140%;
+  aspect-ratio: 1;
+  background: conic-gradient(
+    transparent 0 68%,
+    var(--shine) 82%,
+    transparent 94%
+  );
+  transform: translate(-50%, -50%) rotate(0turn);
+  animation: lx-spin 3.6s linear infinite paused;
+}
+.lx-shine::after {
+  z-index: -1;
+  inset: 1.5px;
+  border-radius: inherit;
+  background: var(--amber);
+  transition: background 0.2s;
+}
+.lx-shine:hover::after {
+  background: var(--amber-ink);
+}
+.lx-frame.on .lx-shine::before {
+  animation-play-state: running;
+}
+.lx-off .lx-shine::before,
+.lx-static .lx-shine::before {
+  animation: none;
+}
+@keyframes lx-spin {
+  to {
+    transform: translate(-50%, -50%) rotate(1turn);
+  }
 }
 
 /* cover */
@@ -815,6 +879,91 @@ a.lx-btn {
 .lx-nav button[aria-current="step"]::after {
   width: 28px;
   background: var(--amber);
+}
+
+/* figures: blur-fade in (opacity, transform and a one-shot blur), digits roll up by translateY */
+.lx-figs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 28px clamp(16px, 3vw, 40px);
+  padding: clamp(56px, 9vw, 112px) var(--gutter);
+  border-top: 1px solid var(--line);
+}
+.lx-fig {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-2);
+}
+.lx-fig.arm {
+  transition:
+    opacity 0.6s var(--ease-out),
+    transform 0.6s var(--ease-out),
+    filter 0.6s var(--ease-out);
+  transition-delay: calc(var(--i, 0) * 80ms);
+}
+.lx-fig.arm:not(.in) {
+  opacity: 0;
+  transform: translateY(14px);
+  filter: blur(6px);
+}
+.lx-num {
+  display: flex;
+  font: 600 clamp(44px, 6vw, 84px)/1 var(--display);
+  font-variation-settings: "opsz" 96;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.lx-fig:first-child .lx-num {
+  color: var(--amber);
+}
+.lx-dg {
+  display: block;
+  height: 1.15em;
+  overflow: hidden;
+}
+.lx-dg > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateY(calc(var(--d) * -10%));
+}
+.lx-dg > span > span {
+  height: 1.15em;
+  line-height: 1.15;
+}
+.lx-fig.arm .lx-dg > span {
+  transition: transform 1.4s var(--ease-out);
+  transition-delay: calc(var(--i, 0) * 80ms + 150ms + var(--j, 0) * 90ms);
+}
+.lx-fig.arm:not(.in) .lx-dg > span {
+  transform: none;
+}
+.lx-fig-l {
+  font: 500 11px/1.5 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+.lx-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .lx-figs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lx-fig.arm,
+  .lx-fig.arm .lx-dg > span {
+    transition: none;
+  }
 }
 
 /* after */

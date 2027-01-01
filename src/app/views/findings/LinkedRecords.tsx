@@ -16,7 +16,7 @@ function ageDays(iso) {
 
 function checkedLabel(iso) {
   var d = ageDays(iso);
-  if (d === null) return "not checked here";
+  if (d === null) return "link only, not fetched";
   if (d < 1) return "checked today";
   return "checked " + Math.floor(d) + "d ago";
 }
@@ -42,7 +42,7 @@ function fallbackRows(cve: string, intel: CveIntel): LinkedRecord[] {
 }
 
 /* What the source says, in one line. */
-function valueOf(r: LinkedRecord, intel: CveIntel, scannerKev?: boolean): { text: string; tone?: string } {
+function valueOf(r: LinkedRecord, intel: CveIntel, scannerKev?: boolean, otherCves?: number): { text: string; tone?: string } {
   if (r.source === "NVD") {
     if (typeof intel.cvss !== "number") return { text: "No CVSS on file yet" };
     return { text: "CVSS " + intel.cvss.toFixed(1) + (intel.severity ? " · " + intel.severity : "") + (intel.version ? " (v" + intel.version + ")" : "") };
@@ -60,9 +60,11 @@ function valueOf(r: LinkedRecord, intel: CveIntel, scannerKev?: boolean): { text
     if (r.state === "listed")
       return { text: "Known exploited" + (k.due ? " · fix due " + k.due : "") + (k.ransom ? " · ransomware use" : ""), tone: "danger" };
     if (r.state === "not_listed")
-      return scannerKev
-        ? { text: "Not in this server's catalog, but the scanner flags KEV. Check the KEV feed date.", tone: "warn" }
-        : { text: "Not listed" };
+      if (!scannerKev) return { text: "Not listed" };
+      /* the scanner flags the finding, not one CVE: with several, another of them may be the listed one */
+      return otherCves
+        ? { text: "Not listed under this CVE. The scanner's KEV flag is for the whole finding: check its other CVE" + (otherCves > 1 ? "s" : "") + "." }
+        : { text: "Not in this server's catalog, but the scanner flags KEV. Check the KEV feed date.", tone: "warn" };
     return { text: "Unknown: KEV feed not loaded on this server. Absence is not evidence of safety.", tone: "warn" };
   }
   if (r.source === "FIRST EPSS") {
@@ -213,7 +215,7 @@ export function LinkedRecords(props: {
                   </span>
                   <span className="lr-via">
                     <span className="lr-meta">
-                      {(edbCount ? edbCount + " in this server's copy" : "None in this server's copy") +
+                      {(edbCount ? edbCount + " in this server's copy" : "None in this server's copy" + (cves.length > 1 ? " for this CVE (check the others)" : "")) +
                         (intel && intel.offline
                           ? " · offline mode uses a bundled sample, so exploit-db.com may list more"
                           : " · exploit-db.com may list newer ones")}
@@ -221,7 +223,7 @@ export function LinkedRecords(props: {
                   </span>
                 </li>
               ) : null;
-            var v = valueOf(r, intel, props.scannerKev);
+            var v = valueOf(r, intel, props.scannerKev, cves.length - 1);
             var isKev = r.state === "listed" && r.source === "CISA KEV";
             var age = ageDays(r.checked);
             var stale = age !== null && age > STALE_DAYS;

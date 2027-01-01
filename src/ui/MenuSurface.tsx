@@ -1,11 +1,10 @@
 import React, { useId, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { LEAVE, NONE, useReduced } from "@/ui/motion";
+import { LEAVE, NONE, QUICK, useReduced } from "@/ui/motion";
 
 /* ---------- MenuSurface + menu highlight (ported from interior.dev dropdown / popover) ----------
    Floating surfaces grow from their trigger and leave faster than they arrive; one highlight
    slides between items instead of every row flashing its own hover colour. */
-var OPEN = { type: "spring", stiffness: 620, damping: 38, mass: 0.6 } as const;
 var NUDGE = { type: "spring", stiffness: 700, damping: 46, mass: 0.5 } as const;
 
 export var MenuSurface = React.forwardRef(function MenuSurface(p: any, ref) {
@@ -22,13 +21,13 @@ export var MenuSurface = React.forwardRef(function MenuSurface(p: any, ref) {
           ref={ref as any}
           {...(rest as any)}
           initial={
-            reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: dy }
+            reduced ? false : { opacity: 0, scale: 0.96, y: dy }
           }
           animate={{
             opacity: 1,
             scale: 1,
             y: 0,
-            transition: reduced ? NONE : OPEN,
+            transition: reduced ? NONE : QUICK,
           }}
           exit={
             reduced

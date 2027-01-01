@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { Field } from "@/app/auth/Field";
 import { openRow } from "@/app/components/utils";
 import { RO_REASON, hostLabel, nowIso, uniq } from "@/app/lib/common";
@@ -143,7 +144,7 @@ export function Campaigns(p) {
               }}
             />
             <p className="up-help">
-              {ed[0].keys.length + " findings in scope"}
+              {nOf(ed[0].keys.length, "finding") + " in scope"}
             </p>
           </div>
           {err[0] || !(ed[0].due || "").trim() ? (
@@ -201,8 +202,7 @@ export function Campaigns(p) {
                           " · due " +
                           (c.due || "—") +
                           " · " +
-                          c.keys.length +
-                          " findings · from " +
+                          nOf(c.keys.length, "finding") + " · from " +
                           (c.source || "manual")}
                       </span>
                     </div>
@@ -247,7 +247,7 @@ export function Campaigns(p) {
                   >
                     <span
                       style={{
-                        width: s.pct + "%",
+                        ["--pct" as any]: s.pct + "%",
                       }}
                     />
                   </div>
@@ -377,13 +377,13 @@ export function Campaigns(p) {
                               }
                               ctx.log(
                                 "CAMPAIGN",
-                                add.length + " findings added to " + c.name,
+                                nOf(add.length, "finding") + " added to " + c.name,
                                 add.slice(0, 50),
                               );
                               var prevKeys = (c.keys || []).slice();
                               var tidA = ctx.toast({
                                 title:
-                                  add.length + " findings added to " + c.name,
+                                  nOf(add.length, "finding") + " added to " + c.name,
                                 action: {
                                   label: "Undo",
                                   onClick: function () {
@@ -404,7 +404,7 @@ export function Campaigns(p) {
                                       });
                                     });
                                     ctx.log(
-                                      "UNDO",
+                                      "CAMPAIGN",
                                       "Campaign " +
                                         c.name +
                                         ": " +
@@ -432,7 +432,7 @@ export function Campaigns(p) {
                             )}
                           >
                             <V.SeverityBadge severity={f.sev} />
-                            <span className="breach-name">{f.name}</span>
+                            <span className="breach-name" title={f.name}>{f.name}</span>
                             <span className="vl-mono diff-host">
                               {hostLabel(f)}
                             </span>

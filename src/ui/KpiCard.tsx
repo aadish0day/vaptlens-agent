@@ -33,7 +33,8 @@ export function KpiCard(props) {
 
 /* ---------- ValueRoll (ported from interior.dev value-flash) ----------
    A changed number rolls in from the direction it moved (up from below, down from above).
-   No green/red tint: whether "up" is good depends on the metric. */
+   No green/red tint: whether "up" is good depends on the metric. Transform and opacity only (M5: the blur was a
+   filter animation). */
 var ROLL = { type: "spring", stiffness: 460, damping: 32, mass: 0.55 } as const;
 var DROP = { duration: 0.14, ease: [0.4, 0, 1, 1] } as const;
 function num(v) {
@@ -59,28 +60,30 @@ export function ValueRoll(props) {
   }
   if (!plain) return v == null ? null : v;
   var d = dir.current;
+  /* run 6: while the old value rolls out both spans are in the page; assistive tech and copied text get only the
+     final value (the visible roll is aria-hidden) */
   return (
     <span className="vl-roll">
+      <span className="vl-sr">{v}</span>
       <AnimatePresence initial={false} mode="popLayout">
         <motion.span
           key={String(v)}
+          aria-hidden="true"
           initial={
             reduced
               ? { opacity: 0 }
               : {
                   opacity: 0,
                   y: d > 0 ? "0.8em" : "-0.8em",
-                  filter: "blur(4px)",
                 }
           }
-          animate={{ opacity: 1, y: "0em", filter: "blur(0px)" }}
+          animate={{ opacity: 1, y: "0em" }}
           exit={
             reduced
               ? { opacity: 0, transition: NONE }
               : {
                   opacity: 0,
                   y: d > 0 ? "-0.7em" : "0.7em",
-                  filter: "blur(3px)",
                   transition: DROP,
                 }
           }

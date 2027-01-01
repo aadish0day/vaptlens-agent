@@ -3,7 +3,8 @@ import React from "react";
 /* ---------- RiskMeter ---------- */
 export function RiskMeter(props) {
   var max = props.max || 100;
-  var pct = Math.max(0, Math.min(100, (props.score / max) * 100));
+  /* L7: no score is 0, not width:NaN% */
+  var pct = Math.max(0, Math.min(100, ((+props.score || 0) / max) * 100)) || 0;
   var band = props.band
     ? String(props.band).toLowerCase() === "severe"
       ? "critical"
@@ -31,7 +32,7 @@ export function RiskMeter(props) {
         aria-valuemin={0}
         aria-valuemax={max}
         aria-valuenow={props.score}
-        aria-label={"Risk score for " + props.host}
+        aria-label={"Risk score for " + (props.host || "this asset")}
       >
         <div
           className={"vl-risk-fill vl-bg-" + band}

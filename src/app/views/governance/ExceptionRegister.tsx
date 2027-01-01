@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { RejectButton } from "@/app/components/RejectButton";
 import {
   SEV_LABEL,
@@ -55,7 +56,7 @@ export function ExceptionRegister(p) {
               (!g0.reason || !(g0.approvedBy || g0.by))
             ? "Missing reason or approver"
             : st === "Accepted" && left != null && left <= 14
-              ? "Expires in " + left + " days"
+              ? "Expires in " + nOf(left, "day")
               : st === "Expired"
                 ? "Expired — back in the queue"
                 : "";

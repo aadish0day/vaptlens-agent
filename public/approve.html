@@ -43,6 +43,14 @@
         font: inherit;
         cursor: pointer;
       }
+      h2 {
+        font-size: 1rem;
+        margin: 1rem 0 0.25rem;
+      }
+      #reasoning {
+        white-space: pre-wrap;
+        margin: 0;
+      }
       [hidden] {
         display: none;
       }
@@ -52,7 +60,7 @@
     <main>
       <h1 id="heading">Approval request</h1>
       <p id="status" role="status">Loading the request…</p>
-      <div id="form" hidden>
+      <div id="details" hidden>
         <dl>
           <dt>Finding</dt>
           <dd id="title"></dd>
@@ -62,7 +70,13 @@
           <dd id="asset"></dd>
           <dt>Requested by</dt>
           <dd id="requester"></dd>
+          <dt>Deciding as</dt>
+          <dd id="as"></dd>
         </dl>
+        <h2 id="reasoningHead" hidden>Triage reasoning</h2>
+        <p id="reasoning" hidden></p>
+      </div>
+      <div id="form" hidden>
         <label for="reason">Reason (optional)</label>
         <textarea id="reason" rows="3" maxlength="1000"></textarea>
         <div id="dispositionBox" hidden>

@@ -6,22 +6,30 @@ import {
   hostLabel,
   tagsOf,
   uniq,
+  nOf,
+  toolName,
 } from "@/app/lib/common";
 import {
-  canvasToPdfBlob,
-  captureCanvas,
+  pagedPdfBlob,
+  isLongForPdf,
   saveFile,
   slug,
   toCsv,
 } from "@/app/lib/export";
-import { buildEvidencePack } from "@/app/lib/integrations";
-import { hostProfiles } from "@/app/views/assets/utils";
+import { buildEvidencePack, evidencePackBig } from "@/app/lib/integrations";
+import { biCtx } from "@/app/lib/filters";
+import { applyFilters } from "@/app/views/findings/utils";
+import { hostProfiles, hostProfilesBig } from "@/app/views/assets/utils";
+import { LEDGER_HEAD, ledgerRow } from "../../../../server/csv.mjs";
+import { APPROVALS, WS } from "@/lib/store";
+import { BigWait, useBigScreen } from "@/app/views/big/Big";
 import { EngagementModal } from "@/app/views/report/EngagementModal";
-import { ENG_DEFAULT, GLOSSARY, buildDocx } from "@/app/views/report/utils";
+import { ENG_DEFAULT, GLOSSARY, approvalHistoryRows, buildDocx, remediationPlanRows, reportNumbers, reportNumbersBig } from "@/app/views/report/utils";
 import { decisionTxt, slaRange } from "@/app/views/sla/utils";
 import { SEV } from "@/lib/data";
 import { AS_OF, COMPLIANCE, complianceOf, threatIndex } from "@/lib/engine";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import * as V from "@/ui";
 
 function readSheetRules(sheet: CSSStyleSheet | null | undefined): string {
@@ -107,135 +115,148 @@ function afterRender(fn: () => void) {
   }
 }
 
-/**
- * Shift PDF page slice boundaries onto whitespace / between DOM blocks so
- * canvasToPdfBlob never slices a line of text or table row in half.
- */
-function alignCanvasForPdf(paperEl: Element | null, cv: HTMLCanvasElement) {
-  try {
-    if (!paperEl || !cv || !cv.width || !cv.height) return cv;
-    var iw = 595.28 - 48;
-    var sliceH = Math.floor(((841.89 - 48) * cv.width) / iw);
-    if (!sliceH || cv.height <= sliceH) return cv;
-
-    var ctx2d = cv.getContext("2d");
-    if (!ctx2d) return cv;
-
-    var paperRect = paperEl.getBoundingClientRect();
-    var scale = paperRect.width > 0 ? cv.width / paperRect.width : 2;
-    var intervals: [number, number][] = [];
-    var blocks = paperEl.querySelectorAll(
-      "tr, .psec > h2, .psec p, .kv, .threat-index, .rep-brand, .vl-breach-row, .vl-risk, svg",
-    );
-    Array.prototype.forEach.call(blocks, function (node: Element) {
-      var r = node.getBoundingClientRect();
-      if (!r.height) return;
-      var top = Math.max(0, Math.floor((r.top - paperRect.top) * scale));
-      var bot = Math.min(
-        cv.height,
-        Math.ceil((r.bottom - paperRect.top) * scale),
-      );
-      if (node.tagName === "H2") {
-        bot = Math.min(cv.height, bot + Math.round(36 * scale));
-      }
-      if (bot - top > 2 && bot - top < sliceH * 0.72) {
-        intervals.push([top, bot]);
-      }
+/* U06: the appendices are one block per finding (509 with the sample data, ~6,500 nodes); built at once they were
+   a ~1 s task at 4x CPU when the report opened. Stepped renders the first `first` items with the page, then `step`
+   more each frame, in its own state so a step doesn't re-render the report. full (set by the exports that read the
+   page) and printing render the rest at once. children(n) renders the first n items. */
+/* appendix findings above a section get their real height only as the scroll passes them (content-visibility), so
+   a smooth jump can stop short or long: when it ends, align the section again without animation, twice (the
+   findings that come into view after the first correction are drawn a frame later) */
+/* ledger cells wrap at spaces only; a long token (path, URL, package id: 24+ characters) also gets break
+   points after / . : _ - , ? & = @ so the table fits the page without breaking every word anywhere */
+function soft(s, min?) {
+  s = String(s == null ? "" : s);
+  min = min || 24; /* host cells pass 12: a host:port is one token */
+  if (!new RegExp("\\S{" + min + ",}").test(s)) return s;
+  var out = [],
+    k = 0;
+  s.split(/(\s+)/).forEach(function (w) {
+    if (w.length < min) return out.push(w);
+    w.split(/(?<=[\/.:_\-,?&=@])/).forEach(function (seg, i, a) {
+      out.push(seg);
+      if (i < a.length - 1) out.push(<wbr key={k++} />);
     });
-
-    var isUnsafe = function (y: number) {
-      for (var i = 0; i < intervals.length; i++) {
-        if (intervals[i][0] < y && y < intervals[i][1]) return true;
-      }
-      return false;
-    };
-
-    var isBlankRow = function (
-      bandData: Uint8ClampedArray,
-      bandStartY: number,
-      y: number,
-    ) {
-      if (y <= 0 || y >= cv.height) return true;
-      var base = (y - bandStartY) * cv.width * 4;
-      for (var x = 4; x < cv.width - 4; x += 4) {
-        var idx = base + x * 4;
-        if (
-          bandData[idx] < 248 ||
-          bandData[idx + 1] < 248 ||
-          bandData[idx + 2] < 248
-        ) {
-          return false;
-        }
-      }
-      return true;
-    };
-
-    var slices: [number, number][] = [];
-    var y = 0;
-    while (y < cv.height) {
-      if (y + sliceH >= cv.height) {
-        slices.push([y, cv.height]);
-        break;
-      }
-      var target = y + sliceH;
-      var minY = y + Math.floor(sliceH * 0.65);
-      var bandH = target - minY + 1;
-      var bandData = ctx2d.getImageData(0, minY, cv.width, bandH).data;
-      var chosen = -1;
-      var blankFallback = -1;
-      var domFallback = -1;
-      for (var cand = target; cand >= minY; cand--) {
-        var blank = isBlankRow(bandData, minY, cand);
-        var safe = !isUnsafe(cand);
-        if (blank && safe) {
-          chosen = cand;
-          break;
-        }
-        if (blank && blankFallback < 0) blankFallback = cand;
-        if (safe && domFallback < 0) domFallback = cand;
-      }
-      var breakY =
-        chosen > y
-          ? chosen
-          : blankFallback > y
-            ? blankFallback
-            : domFallback > y
-              ? domFallback
-              : target;
-      slices.push([y, breakY]);
-      y = breakY;
-    }
-
-    if (slices.length <= 1) return cv;
-    var lastH = slices[slices.length - 1][1] - slices[slices.length - 1][0];
-    var totalH = (slices.length - 1) * sliceH + lastH;
-    if (totalH > 24000) return cv;
-
-    var out = document.createElement("canvas");
-    out.width = cv.width;
-    out.height = totalH;
-    var outCtx = out.getContext("2d");
-    if (!outCtx) return cv;
-    outCtx.fillStyle = "#ffffff";
-    outCtx.fillRect(0, 0, out.width, out.height);
-    for (var s = 0; s < slices.length; s++) {
-      var sy = slices[s][0];
-      var sh = slices[s][1] - sy;
-      if (sh > 0) {
-        outCtx.drawImage(cv, 0, sy, cv.width, sh, 0, s * sliceH, cv.width, sh);
-      }
-    }
-    (out as any).pdfCuts = { bands: slices, sliceH: sliceH };
-    return out;
-  } catch (_e) {
-    return cv;
+  });
+  return out;
+}
+function jumpTo(el) {
+  var done = false;
+  function fix() {
+    if (done) return;
+    done = true;
+    removeEventListener("scrollend", fix);
+    el.scrollIntoView({ block: "start" });
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        el.scrollIntoView({ block: "start" });
+      });
+    });
   }
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+  addEventListener("scrollend", fix);
+  setTimeout(fix, 1500);
+}
+function Stepped(p) {
+  var lim = useState(p.first);
+  var n = p.full ? Infinity : lim[0];
+  useEffect(
+    function () {
+      if (n >= p.total) return;
+      var id = requestAnimationFrame(function () {
+        lim[1](function (x) {
+          return x + p.step;
+        });
+      });
+      return function () {
+        cancelAnimationFrame(id);
+      };
+    },
+    [n, p.total],
+  );
+  useEffect(function () {
+    function all() {
+      flushSync(function () {
+        lim[1](Infinity);
+      });
+    }
+    addEventListener("beforeprint", all);
+    return function () {
+      removeEventListener("beforeprint", all);
+    };
+  }, []);
+  return p.children(n);
+}
+var APPENDIX_TOP = 500;
+function TechAppendix(p) {
+  var total = p.byFinding
+    ? p.groups.length
+    : p.groups.reduce(function (n, g) {
+        return n + g.items.length;
+      }, 0);
+  return (
+    <Stepped first={8} step={60} total={total} full={p.full}>
+      {function (n) {
+        var left = n;
+        return p.groups.map(function (g) {
+          if (left <= 0) return null;
+          var items = p.byFinding ? g.items : g.items.slice(0, left);
+          left -= p.byFinding ? 1 : items.length;
+          return (
+            <div key={g.k} className="tech-grp">
+              <h3>
+                {p.byFinding
+                  ? g.items[0].name + " · " + g.items.length + (g.items.length === 1 ? " host" : " hosts")
+                  : g.k + " · " + g.items.length + (g.items.length === 1 ? " finding" : " findings")}
+              </h3>
+              {p.byFinding ? (
+                <React.Fragment>
+                  <p className="tech-meta vl-mono">
+                    {"Affected: " +
+                      g.items
+                        .map(function (x) {
+                          return hostLabel(x);
+                        })
+                        .join(", ")}
+                  </p>
+                  {p.item(g.items[0], g.items[0].name)}
+                </React.Fragment>
+              ) : (
+                items.map(function (x) {
+                  return p.item(x, x.name);
+                })
+              )}
+            </div>
+          );
+        });
+      }}
+    </Stepped>
+  );
 }
 
 export function Report(ctx) {
+  /* server mode: the counts, the 500 riskiest open findings, fixes, compliance, exceptions and metrics from the server
+     (FINDINGS.screen("report")), hosts and per-scan trends from the Assets and SLA numbers */
+  var big = !!ctx.big;
+  var bigRep = useBigScreen(ctx, "report"),
+    bigA = useBigScreen(ctx, "assets"),
+    bigSla = useBigScreen(ctx, "sla");
+  var rd = bigRep.data;
+  /* the report can follow the Findings filter (E7); by default it covers every active finding */
   var t0 = useState((ctx.report && ctx.report.theme) || "Slate"),
-    a = ctx.active,
+    a = big
+      ? (rd && rd.top) || []
+      : ctx.report && ctx.report.filtered && ctx.filters
+        ? applyFilters(ctx.active, ctx.filters, biCtx(ctx))
+        : ctx.active,
     eo = useState(false);
+  var RN: any = big ? reportNumbersBig(ctx, rd, bigSla.data) : reportNumbers(ctx, a);
+  var sumOf = function (f) {
+    return SEV.reduce(function (t, s) {
+      return t + RN.sev[s][f];
+    }, 0);
+  };
+  /* how many open findings the report covers (in server mode a holds only the riskiest of them) */
+  var aN = sumOf("n");
   var t = [
     t0[0],
     function (v) {
@@ -251,49 +272,37 @@ export function Report(ctx) {
   ];
   var theme = t[0].toLowerCase(),
     eng = Object.assign({}, ENG_DEFAULT, ctx.engagement || {});
-  var crit = count(a, function (x) {
-      return x.sev === "critical";
-    }),
-    br = count(a, function (x) {
-      return x.breached;
-    });
+  var crit = RN.sev.critical.n,
+    br = sumOf("breached");
   var threat = threatIndex(a);
   var top = a.slice().sort(function (x, y) {
     return y.risk - x.risk;
   });
-  var hp = hostProfiles(ctx);
+  var hp = big ? hostProfilesBig(ctx, bigA.data) : hostProfiles(ctx);
   var tools = uniq(
-    ctx.data.map(function (x) {
-      return x.tool;
+    (big ? (rd && rd.tools) || [] : ctx.data).map(function (x) {
+      return toolName(big ? x : x.tool);
     }),
   );
+  var scopeN = big ? (rd ? rd.scopeLatest : 0) : Object.keys(ctx.eng.scope[ctx.latest] || {}).length;
   var toolsTxt =
     tools.length > 1
       ? tools.slice(0, -1).join(", ") + " and " + tools[tools.length - 1]
       : tools[0] || "the uploaded tools";
-  var kevN = count(a, function (x) {
-      return x.kev;
-    }),
-    zdN = count(a, function (x) {
-      return x.zeroday;
-    }),
-    actN = count(a, function (x) {
-      return x.ssvc.decision === "Act";
-    });
+  var kevN = sumOf("kev"),
+    zdN = sumOf("zeroday"),
+    actN = sumOf("act");
   var defSummary =
     "The latest assessment found " +
-    a.length +
+    aN +
     " active findings across " +
-    hp.length +
-    " hosts, " +
+    nOf(hp.length, "host") + ", " +
     crit +
     " of them Critical. " +
-    br +
-    " findings are past their remediation SLA" +
+    nOf(br, "finding") + " are past their remediation SLA" +
     (top[0] ? ", led by " + top[0].name + " on " + hostLabel(top[0]) : "") +
     ".\n\n" +
-    kevN +
-    " findings match the CISA Known Exploited Vulnerabilities list and " +
+    nOf(kevN, "finding") + " match the CISA Known Exploited Vulnerabilities list and " +
     actN +
     ' reach the SSVC "Act" decision' +
     (zdN
@@ -309,7 +318,13 @@ export function Report(ctx) {
   }
   var hidden = rep.hidden || {},
     summary = rep.summary != null ? rep.summary : defSummary,
-    ed = useState(false);
+    ed = useState(false),
+    /* U06: Appendix A renders in steps; exports that read the page set this first so the whole report is there */
+    fullTech = useState(false);
+  function whenFull(fn) {
+    fullTech[1](true);
+    afterRender(fn);
+  }
   function show(i) {
     return !hidden[i];
   }
@@ -329,14 +344,109 @@ export function Report(ctx) {
     "Risk Acceptances & Exceptions",
     "Sign-off",
     "Glossary of Terms",
+    "Appendix A: Technical Details",
+    "Appendix B: Remediations",
+    /* added 31 Dec: new sections go at the end of this list (hidden sections are saved by number); ORDER places them */
+    "Approval History",
+    "Remediation Plan",
   ];
+  var ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18, 13, 14, 15, 16];
+  /* Appendix A (E1, E3, E4, E6): every finding with its description, fix, CVEs, rule ID, proof and links, grouped
+     by host or by finding. Appendix B (E5): one row per fix with what it closes */
+  var byFinding = rep.techBy === "finding";
+  /* thousands of full entries made the page slow to open and the PDF hundreds of pages: the riskiest APPENDIX_TOP
+     unless "All findings" is chosen (server mode holds only that many; the ledger CSV always has every one) */
+  var techTop = rep.techAll ? top : top.slice(0, APPENDIX_TOP);
+  var techGroups = (function () {
+    var g = {},
+      order = [];
+    techTop.forEach(function (x) {
+      var k = byFinding ? x.pluginId || x.name : hostLabel(x);
+      if (!g[k]) {
+        g[k] = [];
+        order.push(k);
+      }
+      g[k].push(x);
+    });
+    return order.map(function (k) {
+      return { k: k, items: g[k] };
+    });
+  })();
+  var fixes = big
+    ? ((rd && rd.fixes) || []).map(function (f) {
+        /* the hosts a fix closes: the first 50 by name, then how many more */
+        var h = {};
+        f.labels.forEach(function (l) {
+          h[l] = 1;
+        });
+        if (f.hostsN > f.labels.length) h["… +" + (f.hostsN - f.labels.length) + " more"] = 1;
+        return { sol: f.sol, n: f.n, hosts: h, risk: f.risk, sev: f.sev };
+      })
+    : (function () {
+    var g = {};
+    a.forEach(function (x) {
+      var k = String(x.sol || "").trim() || "No fix in the scan";
+      var e = (g[k] = g[k] || { sol: k, n: 0, hosts: {}, risk: 0, sev: "info" });
+      e.n++;
+      e.hosts[hostLabel(x)] = 1;
+      e.risk += x.risk || 0;
+      if (SEV.indexOf(x.sev) < SEV.indexOf(e.sev)) e.sev = x.sev;
+    });
+    return Object.keys(g)
+      .map(function (k) {
+        return g[k];
+      })
+      .sort(function (p, q) {
+        return q.risk - p.risk;
+      });
+  })();
+  function techItem(x, head) {
+    var ev = String(x.evidence || "");
+    return (
+      <div key={x.id} className="tech-item">
+        <h4>
+          <V.SeverityBadge severity={x.sev} /> {head}
+        </h4>
+        <p className="tech-meta vl-mono">
+          {[
+            x.cves.concat(x.cwe || []).join(" "),
+            x.pluginId ? "Rule " + x.pluginId : "",
+            "CVSS " + cvssTxt(x),
+            x.tool,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        {/* one ZAP finding carried 2.3 MB of "other info": 700 pages of it */}
+        <p>
+          {String(x.desc || "").length > 4000
+            ? x.desc.slice(0, 4000) + "\n… (" + (x.desc.length - 4000) + " more characters on the finding page)"
+            : x.desc}
+        </p>
+        <p>
+          <strong>Fix:</strong> {x.sol}
+        </p>
+        {ev ? (
+          <pre className="detail-evidence">
+            {ev.length > 1500 ? ev.slice(0, 1500) + "\n… (" + (ev.length - 1500) + " more characters on the finding page)" : ev}
+          </pre>
+        ) : null}
+        {x.refs && x.refs.length ? (
+          /* some findings list sixty links: most of a long report was URLs. The ledger CSV has them all */
+          <p className="tech-meta vl-mono">
+            {x.refs.slice(0, 5).join("  ") + (x.refs.length > 5 ? "  … (" + (x.refs.length - 5) + " more links on the finding page)" : "")}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
   var scopeDefault =
     "Scans from " +
     toolsTxt +
     " covering " +
     (function (n) {
       return n + (n === 1 ? " host" : " hosts");
-    })(Object.keys(ctx.eng.scope[ctx.latest] || {}).length) +
+    })(scopeN) +
     " in the latest batch (" +
     ctx.batches.length +
     " batches in total" +
@@ -348,8 +458,12 @@ export function Report(ctx) {
       : "") +
     ").";
   var methodDefault =
-    "Findings were parsed, de-duplicated and scored entirely in the analyst's browser; no scan data, hostnames or credentials left the device. Risk combines CVSS severity, exploit likelihood (CISA KEV, FIRST EPSS, exploit signals) and asset criticality; priority follows the CISA SSVC decision tree.";
-  var comp = uniq(
+    "Findings were parsed, de-duplicated and scored in the analyst's browser and are stored on the organisation's own VAPTLens server. Risk combines CVSS severity, exploit likelihood (CISA KEV, FIRST EPSS, exploit signals) and asset criticality; priority follows the CISA SSVC decision tree.";
+  var comp = big
+    ? ((rd && rd.comp) || []).map(function (c) {
+        return { cat: c.cat, n: c.n, m: COMPLIANCE[c.cat] || { pci: ["11.3.1"], iso: ["A.8.8"], nist: ["RA-5"] } };
+      })
+    : uniq(
     a.map(function (x) {
       return x.owasp || "Unmapped";
     }),
@@ -371,13 +485,41 @@ export function Report(ctx) {
       return y.n - x.n;
     });
   /* exceptions register for the report: current, pending and expired decisions on findings in the latest scan */
-  var exc = ctx.data.filter(function (x) {
+  var exc = big ? (rd && rd.exc) || [] : ctx.data.filter(function (x) {
     if (x.batch !== ctx.latest || x.lifecycle === "Fixed") return false;
     var g0 = ctx.gov[x.key] || {};
     return (
       g0.state === "fp" || g0.state === "accepted" || g0.state === "requested"
     );
   });
+  /* approval history and the plan's retests: email approvals and retests live on the server (vl_approvals, vl_retests) */
+  var apList = useState(null);
+  useEffect(function () {
+    var live = true;
+    APPROVALS.list().then(
+      function (r) {
+        if (live) apList[1](r || {});
+      },
+      function () {
+        if (live) apList[1]({ approvals: [], retests: [], failed: true });
+      },
+    );
+    return function () {
+      live = false;
+    };
+  }, []);
+  var nameByKey = {};
+  (big ? top : ctx.data).forEach(function (x) {
+    if (x && x.key && !nameByKey[x.key]) nameByKey[x.key] = x.name + " · " + hostLabel(x);
+  });
+  var history = approvalHistoryRows(ctx.gov, (apList[0] && apList[0].approvals) || [], function (k) {
+    return nameByKey[k];
+  });
+  var plan = remediationPlanRows(top, ctx.gov, (apList[0] && apList[0].retests) || []);
+  /* how many could be in the plan (open, not informational): the note says so when the plan shows fewer */
+  var planOf = big ? Math.max(0, aN - RN.sev.info.n) : top.filter(function (x) {
+    return x.lifecycle !== "Fixed" && x.sev !== "info";
+  }).length;
   var latestLabel = ctx.batches.length
     ? ctx.batches[ctx.batches.length - 1].label
     : "Latest scan";
@@ -391,13 +533,23 @@ export function Report(ctx) {
     a: a,
     hp: hp,
     top: top,
+    fixes: fixes,
     comp: comp,
     exc: exc,
+    history: history,
+    plan: plan,
+    planOf: planOf,
     scopeDefault: scopeDefault,
     methodDefault: methodDefault,
+    /* per-severity numbers, RACI, per-scan threat counts, how many open findings, metrics: both modes (reportNumbers) */
+    N: RN,
+    topN: aN,
+    m: big ? (rd ? rd.metrics : {}) : ctx.metrics,
   };
   var base = "vaptlens-report-" + slug(eng.client || latestLabel);
-  var m = ctx.metrics;
+  var m = R.m;
+  if (big && !(bigRep.data && bigA.data && bigSla.data) && !(bigRep.error || bigA.error || bigSla.error))
+    return <BigWait title="Executive Report" />;
   return (
     <div className="page">
       <PageHead
@@ -457,17 +609,16 @@ export function Report(ctx) {
                   if (ed[0]) ed[1](false);
                   ctx.toast({
                     title: "Building PDF…",
+                    message: isLongForPdf(document.querySelector(".paper"))
+                      ? "A long report takes a minute or two. You can keep working; the file downloads when it's ready."
+                      : undefined,
                     tone: "info",
                   });
-                  afterRender(function () {
+                  whenFull(function () {
                     var paperEl = document.querySelector(".paper");
-                    captureCanvas(paperEl, "#ffffff")
-                      .then(function (cv) {
-                        return saveFile(
-                          ctx,
-                          base + ".pdf",
-                          canvasToPdfBlob(alignCanvasForPdf(paperEl, cv), false, paperEl),
-                        );
+                    pagedPdfBlob(paperEl, "#ffffff")
+                      .then(function (blob) {
+                        return saveFile(ctx, base + ".pdf", blob);
                       })
                       .catch(function (e) {
                         ctx.toast({
@@ -486,6 +637,9 @@ export function Report(ctx) {
                 onSelect: async function () {
                   try {
                     if (ed[0]) ed[1](false);
+                    await new Promise(function (res) {
+                      whenFull(res);
+                    });
                     var css = await collectDocumentCss();
                     var doc =
                       '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
@@ -535,6 +689,13 @@ export function Report(ctx) {
                     title: "Building evidence pack…",
                     tone: "info",
                   });
+                  /* server mode: the server writes the pack straight to a file */
+                  if (ctx.big) {
+                    evidencePackBig(ctx).catch(function (e) {
+                      ctx.toast({ title: "Couldn't build the evidence pack", message: e.message, tone: "danger" });
+                    });
+                    return;
+                  }
                   buildEvidencePack(ctx)
                     .then(
                       function (b) {
@@ -563,62 +724,23 @@ export function Report(ctx) {
                 icon: "download",
                 hint: ".csv",
                 onSelect: function () {
+                  /* server mode: every open finding, streamed by the server straight to a file (no rows in the page) */
+                  if (big) {
+                    var aEl = document.createElement("a");
+                    aEl.href = "/api/ws/" + encodeURIComponent(WS.current()) + "/export/ledger";
+                    aEl.download = base + "-findings.csv";
+                    document.body.appendChild(aEl);
+                    aEl.click();
+                    aEl.remove();
+                    return;
+                  }
                   saveFile(
                     ctx,
                     base + "-findings.csv",
                     toCsv(
-                      [
-                        [
-                          "rank",
-                          "severity",
-                          "finding",
-                          "host",
-                          "port",
-                          "cvss",
-                          "vector",
-                          "epss",
-                          "risk",
-                          "ssvc",
-                          "sla",
-                          "cves",
-                          "cwe",
-                          "owasp",
-                          "pci_dss",
-                          "iso_27001",
-                          "nist_800_53",
-                          "tool",
-                          "owner",
-                          "first_seen",
-                        ],
-                      ].concat(
+                      [LEDGER_HEAD].concat(
                         top.map(function (x, i) {
-                          var cm = x.compliance || complianceOf(x);
-                          return [
-                            i + 1,
-                            SEV_LABEL[x.sev],
-                            x.name,
-                            x.host,
-                            x.port,
-                            cvssTxt(x),
-                            x.vector || "",
-                            x.epss != null ? x.epss : "",
-                            x.risk,
-                            x.ssvc.decision,
-                            x.breached
-                              ? "Breached"
-                              : x.atRisk
-                                ? "At risk"
-                                : "Met",
-                            x.cves.join(" "),
-                            (x.cwe || []).join(" "),
-                            x.owasp || "",
-                            cm.pci.join(" "),
-                            cm.iso.join(" "),
-                            cm.nist.join(" "),
-                            x.tool,
-                            ctx.g(x).team,
-                            x.firstSeen,
-                          ];
+                          return ledgerRow(x, i, ctx.g(x).team, x.compliance || complianceOf(x));
                         }),
                       ),
                     ),
@@ -648,7 +770,8 @@ export function Report(ctx) {
                 eo[1](true);
               }}
             >
-              Engagement
+              {/* C12 (design pass): names the step, so it doesn't read as a second "Engagement" button */}
+              Add details
             </V.Button>
           }
         >
@@ -660,7 +783,8 @@ export function Report(ctx) {
         <nav className="report-toc" aria-label="Report sections">
           <span className="vl-label">Sections</span>
           <ol>
-            {sections.map(function (s, i) {
+            {ORDER.map(function (i) {
+              var s = sections[i];
               return (
                 <li key={s} className={show(i) ? "" : "is-off"}>
                   {i ? (
@@ -680,18 +804,22 @@ export function Report(ctx) {
                       }}
                     />
                   ) : (
-                    <span className="toc-chk-sp" />
+                    /* SA14: the cover can't be left out; show a locked tick that says so */
+                    <input
+                      type="checkbox"
+                      className="toc-chk"
+                      checked
+                      disabled
+                      aria-label={s + ": always included"}
+                      title="The cover is always included"
+                    />
                   )}
                   <a
                     href="#report"
                     onClick={function (e) {
                       e.preventDefault();
                       var el = document.getElementById("rs-" + i);
-                      if (el)
-                        el.scrollIntoView({
-                          behavior: "smooth",
-                          block: "start",
-                        });
+                      if (el) jumpTo(el);
                     }}
                   >
                     {s}
@@ -703,9 +831,23 @@ export function Report(ctx) {
           <p className="toc-help">
             Unticked sections are left out of the Word, PDF and HTML.
           </p>
+          <label className="toc-help">
+            <input
+              type="checkbox"
+              className="toc-chk"
+              disabled={ctx.readOnly || big}
+              checked={!!rep.filtered && !big}
+              onChange={function (e) {
+                setRep({ filtered: e.target.checked });
+              }}
+            />{" "}
+            {big
+              ? "Only findings that match the Findings filter (not for a workspace shown from the server)"
+              : "Only findings that match the Findings filter (" + a.length + " of " + ctx.active.length + ")"}
+          </label>
         </nav>
         <article
-          className={"paper" + (eng.status !== "Approved" ? " is-draft" : "")}
+          className={"paper" + (eng.status !== "Approved" ? " is-draft" : "") + (fullTech[0] ? " is-full" : "")}
           data-vt-paper="1"
           data-watermark={eng.status === "In review" ? "IN REVIEW" : "DRAFT"}
         >
@@ -716,7 +858,11 @@ export function Report(ctx) {
               meta={[
                 eng.project,
                 eng.start && eng.end ? eng.start + " → " + eng.end : null,
-                hp.length + " hosts",
+                /* W4: say what the host count counts */
+                nOf(hp.length, "host") +
+                  " ever scanned (" +
+                  scopeN +
+                  " in the latest scan)",
                 "Generated " + AS_OF,
                 eng.classification || "Confidential",
                 eng.status +
@@ -819,9 +965,7 @@ export function Report(ctx) {
                     return {
                       label: SEV_LABEL[s],
                       severity: s,
-                      value: count(a, function (x) {
-                        return x.sev === s;
-                      }),
+                      value: RN.sev[s].n,
                     };
                   }).filter(function (x) {
                     return x.value;
@@ -836,26 +980,14 @@ export function Report(ctx) {
                 <V.SlaProjectionTable
                   rows={["critical", "high", "medium", "low"]
                     .map(function (s) {
-                      var r = a.filter(function (x) {
-                        return x.sev === s;
-                      });
+                      var r = RN.sev[s];
                       return {
                         severity: s,
-                        sla: slaRange(r, s, ctx),
-                        active: r.length,
-                        breached: count(r, function (x) {
-                          return x.breached;
-                        }),
-                        atRisk: count(r, function (x) {
-                          return x.atRisk;
-                        }),
-                        avgDays: r.length
-                          ? Math.round(
-                              r.reduce(function (t2, x) {
-                                return t2 + x.daysLeft;
-                              }, 0) / r.length,
-                            )
-                          : 0,
+                        sla: r.sla,
+                        active: r.n,
+                        breached: r.breached,
+                        atRisk: r.atRisk,
+                        avgDays: r.avgDays,
                       };
                     })
                     .filter(function (x) {
@@ -900,17 +1032,7 @@ export function Report(ctx) {
                       label: t2[0],
                       color: t2[2],
                       values: ctx.batches.map(function (b) {
-                        return count(ctx.data, function (x) {
-                          var s2 = ctx.stateOf(x.key);
-                          return (
-                            x.batch === b.id &&
-                            x.lifecycle !== "Fixed" &&
-                            s2 !== "fp" &&
-                            s2 !== "accepted" &&
-                            !ctx.isManFixed(x) &&
-                            x[t2[1]]
-                          );
-                        });
+                        return RN.trajOf(b, t2[1]);
                       }),
                     };
                   })}
@@ -923,15 +1045,7 @@ export function Report(ctx) {
                 <h2>RACI responsibility matrix</h2>
                 <div className="scroll-x">
                   <V.RaciMatrix
-                    data={(function () {
-                      var r2 = {};
-                      a.forEach(function (x) {
-                        var gg = ctx.g(x);
-                        r2[gg.team] = r2[gg.team] || {};
-                        r2[gg.team][gg.raci] = (r2[gg.team][gg.raci] || 0) + 1;
-                      });
-                      return r2;
-                    })()}
+                    data={RN.raci}
                   />
                 </div>
               </section>
@@ -954,11 +1068,10 @@ export function Report(ctx) {
             {show(9) && (
               <section id="rs-9" className="psec">
                 <h2>Detailed findings ledger</h2>
-                {top.length > 50 ? (
+                {aN > 50 ? (
                   <p className="toc-help">
                     {"Showing top 50 of " +
-                      top.length +
-                      " findings — download Findings ledger (.csv) for the full list."}
+                      nOf(aN, "finding") + " — download Findings ledger (.csv) for the full list."}
                   </p>
                 ) : null}
                 <div className="scroll-x">
@@ -970,6 +1083,7 @@ export function Report(ctx) {
                           "Severity",
                           "Finding",
                           "Host",
+                          "CVE",
                           "CVSS",
                           "EPSS",
                           "Risk",
@@ -985,15 +1099,31 @@ export function Report(ctx) {
                       </tr>
                     </thead>
                     <tbody>
-                      {top.slice(0, 50).map(function (x, i) {
+                      <Stepped first={10} step={40} total={Math.min(50, top.length)} full={fullTech[0]}>
+                        {function (n) {
+                          return top.slice(0, Math.min(50, n)).map(function (x, i) {
                         return (
                           <tr key={x.id}>
                             <td>{i + 1}</td>
                             <td>
                               <V.SeverityBadge severity={x.sev} />
                             </td>
-                            <td>{x.name}</td>
-                            <td className="vl-mono">{hostLabel(x)}</td>
+                            <td className="ledger-name">{soft(x.name)}</td>
+                            <td className="vl-mono">{soft(hostLabel(x), 12)}</td>
+                            <td className="vl-mono">
+                              <span className="ledger-cves">
+                                {x.cves.length
+                                  ? x.cves.map(function (c, i) {
+                                      return (
+                                        <React.Fragment key={c}>
+                                          {i ? " " : null}
+                                          <span>{c}</span>
+                                        </React.Fragment>
+                                      );
+                                    })
+                                  : "—"}
+                              </span>
+                            </td>
                             <td className="vl-mono">{cvssTxt(x)}</td>
                             <td className="vl-mono">
                               {x.epss != null
@@ -1003,15 +1133,13 @@ export function Report(ctx) {
                             <td className="vl-mono">{x.risk}</td>
                             <td>{x.ssvc.decision}</td>
                             <td>
-                              {x.breached
-                                ? "Breached"
-                                : x.atRisk
-                                  ? "At risk"
-                                  : "Met"}
+                              {x.sev === "info" ? "No SLA" : x.breached ? "Breached" : x.daysLeft + "d left"}
                             </td>
                           </tr>
                         );
-                      })}
+                          });
+                        }}
+                      </Stepped>
                     </tbody>
                   </table>
                 </div>
@@ -1025,7 +1153,7 @@ export function Report(ctx) {
                     {[
                       [
                         "Mean time to remediate",
-                        m.mttrAll == null ? "—" : m.mttrAll + " days",
+                        m.mttrAll == null ? "—" : nOf(m.mttrAll, "day"),
                       ],
                       [
                         "SLA compliance (incl. open breaches)",
@@ -1108,8 +1236,8 @@ export function Report(ctx) {
                         var gg = ctx.g(x);
                         return (
                           <tr key={x.id}>
-                            <td>{x.name}</td>
-                            <td className="vl-mono">{hostLabel(x)}</td>
+                            <td className="ledger-name">{soft(x.name)}</td>
+                            <td className="vl-mono">{soft(hostLabel(x), 12)}</td>
                             <td>{decisionTxt(x, ctx)}</td>
                             <td className="vl-mono">{gg.until || "—"}</td>
                             <td>{gg.reason || ""}</td>
@@ -1120,6 +1248,97 @@ export function Report(ctx) {
                   </table>
                 ) : (
                   <p>No exceptions, false positives or pending requests.</p>
+                )}
+              </section>
+            )}
+            {show(17) && (
+              <section id="rs-17" className="psec">
+                <h2>Approval history</h2>
+                {apList[0] && apList[0].failed ? (
+                  <p className="toc-help">{"Email approvals couldn't be loaded; only decisions on findings are listed."}</p>
+                ) : null}
+                {history.length ? (
+                  <div className="scroll-x">
+                    <table className="ledger">
+                      <thead>
+                        <tr>
+                          {["When", "Finding", "Request", "Asked by", "Decision", "Decided by", "Note"].map(function (c) {
+                            return (
+                              <th key={c} scope="col">
+                                {c}
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {history.map(function (h, i) {
+                          return (
+                            <tr key={i}>
+                              <td className="vl-mono">{String(h.at || "").slice(0, 16).replace("T", " ") || "—"}</td>
+                              <td className="ledger-name">{soft(h.finding)}</td>
+                              <td>{h.kind}</td>
+                              <td>{h.requestedBy || "—"}</td>
+                              <td>{h.decision}</td>
+                              <td>{h.decidedBy || "—"}</td>
+                              <td>{h.note}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p>No approval requests or decisions.</p>
+                )}
+              </section>
+            )}
+            {show(18) && (
+              <section id="rs-18" className="psec">
+                <h2>Remediation plan</h2>
+                <p className="toc-help">
+                  {(planOf > plan.length
+                    ? "The " + plan.length + " riskiest of " + nOf(planOf, "open finding") + " to fix, in order. Download the Findings ledger (.csv) for every finding. "
+                    : "Open findings in the order to fix them, riskiest first. ") +
+                    (RN.sev.info.n ? "Informational findings (" + RN.sev.info.n + ") need no fix and are left out." : "")}
+                </p>
+                {plan.length ? (
+                  <div className="scroll-x">
+                    <table className="ledger">
+                      <thead>
+                        <tr>
+                          {["#", "Finding", "Host", "Severity", "Fix", "Owner", "Due", "Ticket", "Retest"].map(function (c) {
+                            return (
+                              <th key={c} scope="col">
+                                {c}
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {plan.map(function (p) {
+                          return (
+                            <tr key={p.n}>
+                              <td className="vl-mono">{p.n}</td>
+                              <td className="ledger-name">{soft(p.finding)}</td>
+                              <td className="vl-mono">{soft(p.host, 12)}</td>
+                              <td>
+                                <V.SeverityBadge severity={p.sev} />
+                              </td>
+                              <td>{soft(p.fix || "—")}</td>
+                              <td>{p.owner || "—"}</td>
+                              <td className="vl-mono">{p.due || "—"}</td>
+                              <td className="vl-mono">{p.ticket || "—"}</td>
+                              <td>{p.retest || "—"}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p>No open findings to plan.</p>
                 )}
               </section>
             )}
@@ -1158,6 +1377,88 @@ export function Report(ctx) {
                     );
                   })}
                 </dl>
+              </section>
+            )}
+            {show(15) && (
+              <section id="rs-15" className="psec">
+                <div className="psec-h">
+                  <h2>Appendix A: technical details</h2>
+                  {ctx.readOnly ? null : (
+                    <span className="psec-tools" data-html2canvas-ignore="true">
+                      {!big && top.length > APPENDIX_TOP ? (
+                        <button
+                          type="button"
+                          className="up-edit"
+                          aria-pressed={!!rep.techAll}
+                          onClick={function () {
+                            setRep({ techAll: !rep.techAll });
+                          }}
+                        >
+                          {"All " + top.length.toLocaleString() + " findings"}
+                        </button>
+                      ) : null}
+                      {[["host", "By host"], ["finding", "By finding"]].map(function (o) {
+                        return (
+                          <button
+                            key={o[0]}
+                            type="button"
+                            className="up-edit"
+                            aria-pressed={(rep.techBy || "host") === o[0]}
+                            onClick={function () {
+                              setRep({ techBy: o[0] });
+                            }}
+                          >
+                            {o[1]}
+                          </button>
+                        );
+                      })}
+                    </span>
+                  )}
+                </div>
+                {aN > techTop.length ? (
+                  <p className="toc-help">
+                    {"The " + techTop.length + " riskiest of " + nOf(aN, "open finding") + ". Download the Findings ledger (.csv) for every finding."}
+                  </p>
+                ) : null}
+                <TechAppendix groups={techGroups} byFinding={byFinding} item={techItem} full={fullTech[0]} />
+              </section>
+            )}
+            {show(16) && (
+              <section id="rs-16" className="psec">
+                <h2>Appendix B: remediations</h2>
+                <div className="scroll-x">
+                  <table className="ledger">
+                    <thead>
+                      <tr>
+                        {["Fix", "Worst", "Findings", "Hosts"].map(function (c) {
+                          return (
+                            <th key={c} scope="col">
+                              {c}
+                            </th>
+                          );
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <Stepped first={10} step={120} total={fixes.length} full={fullTech[0]}>
+                        {function (n) {
+                          return fixes.slice(0, n).map(function (f) {
+                        return (
+                          <tr key={f.sol}>
+                            <td>{soft(f.sol)}</td>
+                            <td>
+                              <V.SeverityBadge severity={f.sev} />
+                            </td>
+                            <td className="vl-mono">{f.n}</td>
+                            <td className="vl-mono">{soft(Object.keys(f.hosts).join(", "))}</td>
+                          </tr>
+                        );
+                          });
+                        }}
+                      </Stepped>
+                    </tbody>
+                  </table>
+                </div>
               </section>
             )}
           </div>

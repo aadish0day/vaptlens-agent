@@ -1,3 +1,4 @@
+import { nOf } from "@/app/lib/common";
 import { digestMd } from "@/app/automation/utils";
 import { PageHead } from "@/app/components/PageHead";
 import { openRow } from "@/app/components/utils";
@@ -13,6 +14,8 @@ import React, { useState } from "react";
 import * as V from "@/ui";
 
 /* ================= Metrics & KPIs ================= */
+export { funnelOf } from "@/app/views/metrics/funnel";
+import { clearLine, funnelOf } from "@/app/views/metrics/funnel";
 export function Metrics(ctx) {
   var m = ctx.metrics,
     sevs = SEV,
@@ -234,30 +237,20 @@ export function Metrics(ctx) {
           tone={fc.net > 0 ? "danger" : "info"}
           title={
             fc.net > 0
-              ? "Backlog is growing by about " + fc.net + " findings per scan"
+              ? "Backlog is growing by about " + nOf(fc.net, "finding") + " per scan"
               : fc.net < 0
-                ? "Backlog is shrinking by about " +
-                  -fc.net +
-                  " findings per scan"
+                ? "Backlog is shrinking by about " + nOf(-fc.net, "finding") + " per scan"
                 : "Backlog is flat"
           }
         >
-          {"Over the last scans " +
+          {/* LB8: one unit (per scan), with the scan cadence stated first */
+          "Scans arrive about every " +
+            nOf(fc.gapDays, "day") + ". Per scan, " +
             fc.inflow +
-            " new or reopened findings arrive and " +
+            " new or reopened findings come in and " +
             fc.outflow +
-            " are fixed per scan (about every " +
-            fc.gapDays +
-            " days). " +
-            (fc.clearIn === 0
-              ? "Backlog is already clear (0 open findings)."
-              : fc.clearIn != null
-                ? "At this rate the backlog is cleared in about " +
-                  fc.clearIn +
-                  " scans (~" +
-                  fc.clearIn * fc.gapDays +
-                  " days)."
-                : "At this rate it won't clear; add capacity or cut inflow.")}
+            " are fixed. " +
+            clearLine(fc)}
         </V.Banner>
       ) : null}
       <section className="kpis kpis-6">
@@ -306,8 +299,7 @@ export function Metrics(ctx) {
           m.coverage + "%",
           m.hostsLatest +
             " of " +
-            m.hostsKnown +
-            " known hosts in the latest scan",
+            nOf(m.hostsKnown, "host") + " seen in the last 180 days were in the latest scan",
           m.coverage < 90 ? "critical" : "ok",
           "server",
           function () {
@@ -398,7 +390,7 @@ export function Metrics(ctx) {
                   )}
                 >
                   <V.Icon name="shield" size={14} />
-                  <span className="breach-name">{x.name + " · " + x.host}</span>
+                  <span className="breach-name" title={x.name + " · " + x.host}>{x.name + " · " + x.host}</span>
                   <span className="up-help">
                     {(x.g.treatment || "accept") + " · " + (x.g.reason || "")}
                   </span>
@@ -411,6 +403,8 @@ export function Metrics(ctx) {
       ) : null}
       <section className="grid-2">
         <V.WidgetCard title="MTTR by severity vs target" draggable={false}>
+          {/* H4: five columns don't fit a phone card; the table scrolls instead of losing "Status" off the edge */}
+          <div className="scroll-x">
           <table className="ledger mttr">
             <thead>
               <tr>
@@ -468,6 +462,7 @@ export function Metrics(ctx) {
               })}
             </tbody>
           </table>
+          </div>
           <p className="up-help">
             Targets follow common guidance: Critical 15d, High 30d, Medium 90d,
             Low 180d, Info 360d. Click a severity to filter findings.
@@ -693,63 +688,6 @@ export function Metrics(ctx) {
   );
 }
 
-/* stages of the fix pipeline, counted over every unique finding key */
-export function funnelOf(ctx) {
-  var keys = Object.keys(ctx.eng.findings || {}),
-    g = ctx.gov || {};
-  function n(fn) {
-    return keys.filter(function (k) {
-      return fn(g[k] || {}, ctx.eng.findings[k] || {});
-    }).length;
-  }
-  var parked = function (g0) {
-    return g0.state === "fp" || g0.state === "accepted";
-  };
-  return [
-    { label: "Found", value: keys.length, color: "var(--chart-1)" },
-    {
-      label: "Triaged",
-      value: n(function (g0, f) {
-        return (
-          parked(g0) ||
-          !!g0.ticket ||
-          (g0.status && g0.status !== "To Do") ||
-          !!g0.fixed ||
-          f.state === "fixed"
-        );
-      }),
-      color: "var(--chart-2)",
-    },
-    {
-      label: "Ticketed",
-      value: n(function (g0, f) {
-        return (
-          !!g0.ticket ||
-          !!g0.fixed ||
-          g0.status === "Remediated" ||
-          f.state === "fixed"
-        );
-      }),
-      color: "var(--chart-3)",
-    },
-    {
-      label: "Remediated (claimed)",
-      value: n(function (g0, f) {
-        return (
-          !!g0.fixed || g0.status === "Remediated" || f.state === "fixed"
-        );
-      }),
-      color: "var(--chart-4)",
-    },
-    {
-      label: "Verified by re-scan",
-      value: n(function (g0, f) {
-        return f.state === "fixed";
-      }),
-      color: "var(--status-ok)",
-    },
-  ];
-}
 /* audit entries per local day */
 export function activityOf(audit) {
   var out = {};
