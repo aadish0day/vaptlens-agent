@@ -45,10 +45,10 @@ Building upon the visual analytics foundation of VAPTLens, **VAPTLens Agent** tr
 ## 3. Project Objectives
 
 1. **Unified Normalization:** Ingest and normalize scan reports from 5+ scanners (CSV, XML, JSON) into a strict, unified security finding schema.
-2. **Privacy by Default:** Ensure raw scan data is parsed locally in the browser; enforce client-side pseudonymization/redaction before any finding reaches the server or AI models.
+2. **Privacy by Default:** Ensure raw scan data is parsed locally in the browser; pseudonymize hosts, IPs and accounts before any finding reaches an AI model. The workspace itself (findings, decisions, evidence) is stored on the VAPTLens server as entered, so protect the server with HTTPS and disk encryption.
 3. **Multi-Agent Triage Pipeline:** Architect a 4-agent collaborative pipeline (Enrichment, Prioritizer, Remediation, Evaluator) following a _Plan → Act → Evaluate → Revise_ paradigm.
 4. **Hallucination Elimination:** Ground AI outputs against authoritative NVD CVE metadata and implement cross-model evaluation to reject hallucinations and enforce explicit abstention (`insufficient_data`).
-5. **Workflow Automation with n8n:** Automate manager approvals, Jira/GitHub ticketing, escalation, and retesting via signed n8n webhooks.
+5. **Workflow Automation with n8n:** Automate manager approvals, escalation and retest reminders via signed n8n webhooks. Tickets are exported from the app as Jira and ServiceNow CSV files.
 6. **Full Decision Explainability:** Provide an interactive reasoning trace drawer displaying every prompt, agent deliberation step, verifier score, and model call.
 
 ---
@@ -57,11 +57,11 @@ Building upon the visual analytics foundation of VAPTLens, **VAPTLens Agent** tr
 
 | Dimension           | In Scope                                                                                        | Out of Scope                                           |
 | ------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| **Input Data**      | CSV, XML, JSON imports from Nessus, OpenVAS, ZAP, Burp Suite, Nuclei                            | Executing live network/web penetration scans           |
+| **Input Data**      | CSV, XML, JSON imports from the scanners listed in [Supported scan formats](#supported-scan-formats)                         | Executing live network/web penetration scans           |
 | **AI Capabilities** | Multi-agent triage, CVE grounding, risk scoring, remediation drafting, adversarial verification | Training custom foundational LLM models from scratch   |
-| **Automation**      | Multi-step approval workflows, signed expiring tokens, ticketing webhooks, retest scheduling    | Automatic zero-click server patching or exploit firing |
+| **Automation**      | Multi-step approval workflows, signed expiring tokens, ticket CSV export, retest scheduling     | Automatic zero-click server patching or exploit firing |
 | **Platforms**       | Responsive modern web application (Desktop & Tablet)                                            | Native mobile applications (iOS/Android)               |
-| **Access Control**  | Role-Based Access Control (Analyst, Manager, Administrator) with session authentication         | Enterprise SAML/SSO federation (future scope)          |
+| **Access Control**  | Role-Based Access Control (Security Auditor, Remediation Lead, Administrator) with sessions     | Enterprise SAML/SSO federation (future scope)          |
 
 ---
 
@@ -95,15 +95,15 @@ Building upon the visual analytics foundation of VAPTLens, **VAPTLens Agent** tr
                                ┌────────────────┴───────────────┐               │
                                │  LLM Layer & External Grounding │               ├─► Manager Email
                                │  • Claude (Anthropic)          │               │   (Signed Link)
-                               │  • Gemini (Google DeepMind)    │               ├─► Ticket Creation
-                               │  • GPT-4o (OpenAI)             │               │   (GitHub/Jira)
+                               │  • Gemini (Google DeepMind)    │               ├─► Escalation
+                               │  • GPT-4o (OpenAI)             │               │   (after 24 h)
                                │  • NVD REST API & Local Cache  │               └─► Retest Trigger
                                └────────────────────────────────┘
 ```
 
 ### Architectural Principles
 
-- **Privacy by Default:** Raw scan uploads are parsed locally. Server triage is opt-in and operates solely on pseudonymized records.
+- **Privacy by Default:** Raw scan uploads are parsed locally. AI triage is opt-in and operates solely on pseudonymized records; the workspace data on the VAPTLens server is not pseudonymized.
 - **Provider-Agnostic LLM Adapter:** Unified `generate(prompt, schema, provider)` interface with automatic retry and cross-provider fallback.
 - **Explainability First:** Every agent deliberation, prompt token count, and evaluator check is persisted in `agent_runs` and visualized.
 - **Human in the Loop:** Critical remediation actions and risk acceptances require cryptographic manager approval.
@@ -116,10 +116,17 @@ Building upon the visual analytics foundation of VAPTLens, **VAPTLens Agent** tr
 
 #### Module 1: Scan Ingestion, Normalization & Client-Side Redaction Engine
 
-- **Heuristic Auto-Detection:** Automatically detects scanner origin based on headers, XML namespaces, and JSON keys (Nessus, OpenVAS, Burp, ZAP, Nuclei).
+- **Heuristic Auto-Detection:** Automatically detects scanner origin based on headers, XML namespaces, and JSON keys (see [Supported scan formats](#supported-scan-formats)).
 - **Canonical Schema Mapping:** Standardizes disparate titles, severities, CVSS scores, CVE identifiers, endpoints, and solutions.
 - **Client-Side Redaction:** Scans hostnames, private IPs (RFC 1918), public IPs, internal URLs, and user accounts. Replaces them with deterministic session-stable tokens (`HOST-xxxx`, `NET-xxxx`, `USER-xxxx`). The real-to-pseudonym lookup table never leaves the user's browser.
-- **Cross-Scan De-duplication:** Automatically identifies identical vulnerabilities across overlapping scanner outputs using composite hash keys `(cve_id, asset_ref, port, service)`.
+- **Cross-Scan De-duplication:** Automatically identifies identical vulnerabilities across overlapping scanner outputs: one finding per `(host, port, scanner rule ID)` (plus the page for web scanners), and findings from different scanners that share a CVE on the same host and port are merged.
+
+#### Supported scan formats
+
+Nessus, OpenVAS, Burp, ZAP, Nmap, Nexpose, Grype, SARIF, CycloneDX JSON, OpenVEX, OSV, Snyk, Qualys CSV,
+Nikto JSON, Wapiti JSON, Acunetix, Nuclei, Trivy and Dependency-Check.
+
+Acunetix: the XML, JSON and Vulnerabilities CSV exports are read the same way and give the same findings. The Locations CSV is the crawled site map, not findings, so it is refused.
 
 #### Module 2: Multi-Agent AI Triage Pipeline
 
@@ -148,7 +155,7 @@ Containerized n8n service providing visual, transparent, and auditable automatio
 ### 6.2 Basic / Supporting Modules
 
 - **Module 4: Interactive Analytics Dashboard:** Real-time metrics, risk distribution, scanner comparison charts, customizable layout, and an expandable finding drawer displaying the complete **agent reasoning trace**.
-- **Module 5: Role-Based Access Control (RBAC) & Audit:** Analyst, Manager, and Administrator roles with scrypt password hashing, rate limiting, and an immutable SHA-256 chained audit log.
+- **Module 5: Role-Based Access Control (RBAC) & Audit:** Security Auditor (read-only), Remediation Lead and Administrator roles with scrypt password hashing, rate limiting, and an immutable SHA-256 chained audit log.
 - **Module 6: Report Generation Engine:** Client-side generation of comprehensive executive and technical PDF/CSV/Word reports, preserving data confidentiality.
 - **Module 7: Notification Center & Retest Scheduler:** In-app status center tracking approval requests, scheduled re-tests, and system events.
 
@@ -178,11 +185,13 @@ The academic core of the project includes a formal benchmarking experiment evalu
 | **T5: Explicit Abstention**     | Instructions to return `insufficient_data` if confidence < 80% | Eliminates speculative security advice              |
 | **T6: Dual-Model Verification** | Secondary independent model verification pass                  | Lowest net error rate across all categories         |
 
-> **Evaluation Metric:** Hallucinated CVE Rate (%), Inaccurate Remediation Rate (%), and Explicit Abstention Rate (%) measured across 200 ground-truth findings.
+> **Evaluation Metric:** Hallucinated CVE Rate (%), Inaccurate Remediation Rate (%), and Explicit Abstention Rate (%), to be measured on the labelled dataset (section 10). No measured results are in the repository yet.
 
 ---
 
 ## 8. Database Schema (PostgreSQL)
+
+A simplified view of the main records. The server creates 24 `vl_*` tables (accounts, sessions, workspace stores, evidence, audit, scans, triage, intel feeds and more): see `server/server.mjs`.
 
 ```
 ┌──────────────────┐       ┌──────────────────┐       ┌──────────────────┐
@@ -238,10 +247,10 @@ The academic core of the project includes a formal benchmarking experiment evalu
 
 | Layer                      | Technologies                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------------- |
-| **Frontend UI**            | React 18, TypeScript, Vite, Tailwind CSS, Radix UI, Lucide Icons, react-grid-layout |
-| **Client-Side Processing** | PapaParse, fast-xml-parser, jsPDF, html2canvas, docx, DOMPurify                     |
+| **Frontend UI**            | React 18, TypeScript, Vite, CSS design tokens, Radix Slot, Lucide Icons, react-grid-layout, motion |
+| **Client-Side Processing** | PapaParse, the browser's DOMParser (XML), jsPDF, html2canvas, docx, JSZip           |
 | **Backend API**            | Node.js 22 LTS, Express / native HTTP, REST, scrypt password hashing                |
-| **Database**               | PostgreSQL 16 (required); node:sqlite only for tests and local hacking              |
+| **Database**               | PostgreSQL 16 (required, also for tests)                                            |
 | **Workflow Automation**    | n8n (Docker container, Webhook integrations, signed expiring URLs)                  |
 | **AI & LLM Services**      | Anthropic Claude API, Google Gemini API, OpenAI API, NVD REST API v2                |
 | **Container & Hosting**    | Docker, Docker Compose, Nginx (TLS, CSP `connect-src 'self'`)                       |
@@ -259,7 +268,7 @@ The academic core of the project includes a formal benchmarking experiment evalu
   - Metasploitable 2/3
   - Ateion Staging Environment _(strictly with written management authorization)_
 - **Tools Used:** OWASP ZAP, Nuclei, OpenVAS / Greenbone, Burp Suite Community.
-- **Dataset Size:** 150–300 verified, manually labeled findings covering Web, Network, and Configuration flaws.
+- **Dataset Size (planned):** 150–300 verified, manually labeled findings covering Web, Network, and Configuration flaws. Not collected yet: `dataset/labeled/` and `dataset/raw/` are empty.
 - **Ground Truth Labels:** Real severity, validated CVE IDs, verified exploitability status, true/false positive flag, and optimal remediation steps.
 
 ### 10.2 Industry Manager Authentication
@@ -271,7 +280,7 @@ The academic core of the project includes a formal benchmarking experiment evalu
 
 ## 11. Quick Start & Setup
 
-Postgres is required to run VAPTLens. SQLite is only for `npm test` and quick local hacking (`npm run server:sqlite`).
+Postgres is required to run and to test VAPTLens. There is no SQLite mode.
 
 ### Prerequisites
 
@@ -307,8 +316,6 @@ Postgres is required to run VAPTLens. SQLite is only for `npm test` and quick lo
    ```bash
    # Terminal 1: Start API server (needs DATABASE_URL; it refuses to start without Postgres)
    npm run server
-   # or, for quick hacking without Postgres (SQLite, dev/test only):
-   # npm run server:sqlite
 
    # Terminal 2: Start Vite frontend
    npm run dev
@@ -318,24 +325,27 @@ Postgres is required to run VAPTLens. SQLite is only for `npm test` and quick lo
 
 5. **Run tests:**
    ```bash
-   npm test                                   # engine self-tests, regression suite, API check (temporary SQLite) and the module suites, offline
-   DATABASE_URL=postgres://… node server/check.mjs   # the API check against Postgres
+   npm test        # every suite on Postgres, offline: DATABASE_URL if set (each suite gets its own database), else a throwaway Docker container
    npm run typecheck
    ```
 
+### HTTPS (for anyone on your network)
+
+`docker compose up -d` serves the app on `http://127.0.0.1:8080`, this machine only. Before others sign in from their machines, turn on HTTPS, or their passwords cross the network in plain text (the sign-in page warns when that happens):
+
+1. In `.env`, set `VL_HOSTNAME` to the name or IP people will type (`vaptlens.lan`, `192.168.1.20`).
+2. `docker compose --profile https up -d`. Caddy answers on ports 443 and 80 (80 redirects to HTTPS); open `https://<VL_HOSTNAME>`.
+3. Certificates:
+   - **On a LAN (default, `VL_TLS=internal`):** Caddy makes its own certificate authority. Copy its root certificate once, `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt vaptlens-ca.crt`, and import it on each user's machine (or browser) as a trusted authority. Until then the browser warns about the certificate.
+   - **A real domain that points to this server:** set `VL_TLS` to your email address; Caddy gets a free Let's Encrypt certificate and renews it (ports 80 and 443 must be reachable from the internet).
+
+The name in `VL_HOSTNAME` is accepted by the API like `ALLOWED_HOSTS`, cookies are marked `Secure` and HSTS is sent over HTTPS, and the sign-in rate limit sees each user's own address. `http://127.0.0.1:8080` keeps working on the server itself. Have your own TLS proxy instead? Point it at `127.0.0.1:8080`, have it send `X-Forwarded-Proto: https`, and list its hostname in `ALLOWED_HOSTS`.
+
 ### Moving data from SQLite to Postgres
 
-If you ran an older version that stored data in `./vaptlens.db`, move it with `scripts/backup.mjs`. The restore verifies the archive's SHA-256 checksum and the audit hash chain first, then replaces everything in the target database.
+SQLite support was removed. If you still have data in an old `./vaptlens.db`, move it with the previous VAPTLens version first (its `scripts/backup.mjs backup` with `DB_PATH`, then `restore` with `DATABASE_URL`, as described in that version's README), then upgrade.
 
-```bash
-# 1. Back up the SQLite database (writes a .json.gz and a .sha256 file to ./backups, or BACKUP_DIR)
-DB_PATH=./vaptlens.db node scripts/backup.mjs backup
-
-# 2. Restore it into Postgres (keep the .sha256 file next to the archive)
-DATABASE_URL=postgres://… node scripts/backup.mjs restore backups/<file>.json.gz
-```
-
-Set `BACKUP_SECRET` (or pass `--secret <key>`) on both commands to sign and verify the archive with an HMAC. `verify` and `restore` refuse an unsigned archive, because anyone who edits it can recompute its `.sha256`. Pass `--allow-unsigned` to accept a checksum-only check, for example for a one-off migration on your own machine.
+`scripts/backup.mjs` (backup, verify, restore, schedule) works on Postgres. Set `BACKUP_SECRET` (or pass `--secret <key>`) when backing up and restoring to sign and verify the archive with an HMAC. `verify` and `restore` refuse an unsigned archive, because anyone who edits it can recompute its `.sha256`. Pass `--allow-unsigned` to accept a checksum-only check.
 
 ### Operations runbook
 
@@ -359,6 +369,7 @@ Set `BACKUP_SECRET` (or pass `--secret <key>`) on both commands to sign and veri
   Migrations run at startup and only add to the schema.
 - **Roll back:** check out the previous version and `docker compose up -d --build`. If a newer version already changed data you need to undo,
   restore the backup taken before the upgrade (`node scripts/backup.mjs restore <file>`, which replaces everything in the target database).
+  From the version that stores each scan separately (`vl_scan_parts`) on, a workspace saved by it looks empty to an older version: roll back only by restoring that backup, never by running the older version on the same database.
 
 ---
 
@@ -381,11 +392,11 @@ flowchart LR
 1. **Why multi-agent instead of a single prompt?**
    Single-prompt LLMs conflate generation and verification. Decomposing into Enrichment, Prioritizer, Remediation, and Evaluator enforces separation of concerns and enables automated retries when verification fails.
 2. **How does client-side redaction protect privacy?**
-   The browser strips hostnames, private IPs, and credentials and generates deterministic pseudonyms (`HOST-A3F2`). The backend and LLM only ever see the pseudonyms; the translation table remains strictly in the client's memory.
+   Before AI triage the browser strips hostnames, private IPs, and credentials and generates deterministic pseudonyms (`HOST-A3F2`). The LLM only ever sees the pseudonyms; the translation table remains strictly in the client's memory. The workspace stored on the VAPTLens server holds the real data.
 3. **Why n8n for approval workflows?**
    n8n provides visual, auditable, and easily modifiable workflow orchestration with execution histories, preventing vendor lock-in and avoiding hardcoded notification logic in the application.
 4. **How is hallucination scientifically measured?**
-   Using a 200-finding ground truth corpus, we quantitatively benchmark 7 prompt strategies, recording the hallucinated CVE rate, incorrect remediation rate, and abstention rate.
+   With a labelled ground-truth corpus (planned, section 10), we will benchmark 7 prompt strategies, recording the hallucinated CVE rate, incorrect remediation rate, and abstention rate.
 
 ---
 

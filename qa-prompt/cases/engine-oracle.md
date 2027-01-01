@@ -30,7 +30,7 @@ atRisk    = open && !exempt && 0 <= daysLeft <= 7
 | C-ENG-08 | tier-specific SLA matrix (Metrics → SLA matrix) | `slaFor(sev, tier)` overrides the base window |
 | C-ENG-09 | AS_OF on Feb 29 / month end / DST day, timezones NY vs Kolkata | `localDay()` is the local date, so the same finding can differ by one day between timezones. Record it. A breach must never flip from an hour of DST |
 
-## Risk (`riskModel`, `riskcore.mjs:135`)
+## Risk (`riskModel`, `riskcore.mjs:165`)
 ```
 if Fixed or (sev=info and !cvss): risk 0
 S = (cvss || DEFAULT_CVSS[sev]) / 10
@@ -47,7 +47,7 @@ risk = min(100, round(100*S*(0.35+0.65L)*(0.55+0.45A) + ransomware 6 + eol 4 + b
 | C-ENG-24 | cvss 5.0, EOL, nothing else, tier 2 (`140a9e2`) | L = max(0.05, EOL 0.3) = 0.3 → 100·0.5·0.545·0.8875 = 24.2, + EOL 4 = **28** (21 before that commit). `parts`: likelihood 0.30, base 24, bonus 4. Checked by running `riskModel` on 2026-12-23 |
 | C-ENG-25 | the same as 24, `not_reproducible` | L = max(0.02, 0.3·0.4) = 0.12 → base 19, + 4 = **23** |
 
-## SSVC (`ssvcOf`, `riskcore.mjs:72`)
+## SSVC (`ssvcOf`, `riskcore.mjs:102`)
 - **exploitation:**
   - KEV → `active`
   - otherwise validation `confirmed` → `poc`

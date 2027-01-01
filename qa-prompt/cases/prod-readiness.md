@@ -4,7 +4,7 @@ Sources as of 2026-12-17: `server/server.mjs`, `server/workflows/approval.mjs`, 
 Why this file exists: routes, views and roles are covered elsewhere. These rows cover what decides whether the product survives a real deployment: config, versions, upgrades, restarts, load, time and data growth.
 
 Rules:
-- **Scratch instance** (`[shell]`, never the live stack): `DB_PATH=<scratch>/x.db PORT=8899 npm run server:sqlite` (SQLite is dev-only, so it doesn't cover Postgres-only behaviour; say so in the row). Use it whenever a row needs a fresh database, a restart with different env, or a deliberately broken config.
+- **Scratch instance** (`[shell]`, never the live stack): a throwaway Postgres container, then `DATABASE_URL=… PORT=8899 npm run server`. Use it whenever a row needs a fresh database, a restart with different env, or a deliberately broken config.
 - **Read-only DB checks:** `docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "<SELECT …>"`. SELECT only; never INSERT/UPDATE/DELETE/DDL on the live database (core.md rule 3).
 - `BUG?` = a hypothesis from the code: confirm or reject it.
 

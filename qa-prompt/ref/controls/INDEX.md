@@ -1,18 +1,22 @@
-# Static control seed (467 controls)
+# Static control seed (521 controls)
 
 | area | controls |
 |---|---|
-| assets | 23 |
+| account | 3 |
+| admin | 1 |
+| assets | 24 |
 | attack | 14 |
-| dashboard | 59 |
-| findings | 80 |
+| big | 9 |
+| dashboard | 63 |
+| errors | 1 |
+| findings | 83 |
 | governance | 26 |
 | metrics | 20 |
 | network | 10 |
-| priority | 15 |
-| remediation | 21 |
-| report | 19 |
+| priority | 16 |
+| remediation | 22 |
+| report | 22 |
 | retest | 10 |
-| shell-app | 127 |
-| shell-components | 25 |
-| sla | 18 |
+| shell-app | 145 |
+| shell-components | 35 |
+| sla | 17 |

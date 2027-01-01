@@ -4,17 +4,17 @@ A row never seen in any DOM state = missing crawl state or dead UI. `{…}` = dy
 
 | file:line | tag | label / name | handlers | action | gate | extra |
 |---|---|---|---|---|---|---|
-| AttackPaths.tsx:164 | V.Button | Explain with AI | onClick | {function () { ctx.openAssistant({ preset: "paths", }); }} |  |  |
-| AttackPaths.tsx:177 | V.KpiCard | Entry points | onClick | {g.entry.length ? function () { ctx.setFilters( Object.assign({}, EMPTY_FILTERS, { hosts: g} |  |  |
-| AttackPaths.tsx:199 | V.KpiCard | Crown jewels reachable | onClick | {g.reached.length ? function () { ctx.setFilters( Object.assign({}, EMPTY_FILTERS, { hosts:} |  |  |
-| AttackPaths.tsx:345 | g | {nodeLabel} | onClick,onKeyDown | {function () { ctx.openHost(hh); }} |  |  |
-| AttackPaths.tsx:443 | V.Button | {"Filter findings to " + c.host + " " + c.finding.name} | onClick | {function () { filterChoke(c); }} |  | variant=ghost |
-| AttackPaths.tsx:458 | V.Button | Campaign | onClick | {function () { campaignFrom(c); }} | restricted={ctx.readOnly} | variant=secondary |
-| AttackPaths.tsx:479 | button | {…} Internet {p.steps.map(function (s, j) { return ( {…} {…} {…} ); }) | onClick | {function () { sp[1](i); }} |  | type=button |
-| AttackPaths.tsx:519 | button | {…} | onClick | {function () { var next = !pm[0]; pm[1](next); if (!next && sp[0] >= 8) sp[1](0); }} |  | type=button |
-| AttackPaths.tsx:540 | V.Button | Go to Asset Inventory | onClick | {function () { ctx.go("assets"); }} |  | variant=secondary |
-| AttackPaths.tsx:568 | a | {…} {…} {…} |  |  |  | href={"https://attack.mitre.org/techniques/" + x.id + "/"} |
-| TopFixes.tsx:177 | V.Button | {"Inspect top finding for " + x.sample} | onClick | {function () { ctx.openFinding(lead.key); }} |  | variant=ghost |
-| TopFixes.tsx:187 | V.Button | {"Findings for " + x.sample} | onClick | {function () { filterFix(x, lead); }} |  | variant=ghost |
-| TopFixes.tsx:197 | V.Button | Campaign | onClick | {function () { campaign(x, sorted); }} | restricted={ctx.readOnly} | variant=secondary |
-| TopFixes.tsx:218 | V.Button | {…} | onClick | {function () { showAll[1](!showAll[0]); }} |  | variant=secondary |
+| AttackPaths.tsx:165 | V.Button | Explain with AI | onClick | {function () { ctx.openAssistant({ preset: "paths", }); }} |  |  |
+| AttackPaths.tsx:178 | V.KpiCard | Entry points | onClick | {g.entry.length ? function () { ctx.setFilters( Object.assign({}, EMPTY_FILTERS, { hosts: g} |  |  |
+| AttackPaths.tsx:200 | V.KpiCard | Crown jewels reachable | onClick | {g.reached.length ? function () { ctx.setFilters( Object.assign({}, EMPTY_FILTERS, { hosts:} |  |  |
+| AttackPaths.tsx:346 | g | {nodeLabel} | onClick,onKeyDown | {function () { ctx.openHost(hh); }} |  |  |
+| AttackPaths.tsx:444 | V.Button | {"Filter findings to " + c.host + " " + c.finding.name} | onClick | {function () { filterChoke(c); }} |  | variant=ghost |
+| AttackPaths.tsx:459 | V.Button | Campaign | onClick | {function () { campaignFrom(c); }} | restricted={ctx.readOnly} | variant=secondary |
+| AttackPaths.tsx:480 | button | {…} Internet {p.steps.map(function (s, j) { return ( {…} {…} {…} ); }) | onClick | {function () { sp[1](i); }} |  | type=button |
+| AttackPaths.tsx:520 | button | {…} | onClick | {function () { var next = !pm[0]; pm[1](next); if (!next && sp[0] >= 8) sp[1](0); }} |  | type=button |
+| AttackPaths.tsx:541 | V.Button | Go to Asset Inventory | onClick | {function () { ctx.go("assets"); }} |  | variant=secondary |
+| AttackPaths.tsx:569 | a | {x.id + " " + x.name + " on attack.mitre.org (opens a new tab)"} |  |  |  | href={"https://attack.mitre.org/techniques/" + x.id + "/"} |
+| TopFixes.tsx:178 | V.Button | {"Inspect top finding for " + x.sample} | onClick | {function () { ctx.openFinding(lead.key); }} |  | variant=ghost |
+| TopFixes.tsx:188 | V.Button | {"Findings for " + x.sample} | onClick | {function () { filterFix(x, lead); }} |  | variant=ghost |
+| TopFixes.tsx:198 | V.Button | Campaign | onClick | {function () { campaign(x, sorted); }} | restricted={ctx.readOnly} | variant=secondary |
+| TopFixes.tsx:219 | V.Button | {…} | onClick | {function () { showAll[1](!showAll[0]); }} |  | variant=secondary |
