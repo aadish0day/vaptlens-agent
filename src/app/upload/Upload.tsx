@@ -678,6 +678,18 @@ export function Upload(p) {
     });
     return { n: n, of: of, hosts: uniq(hosts) };
   })();
+  /* opened with files fetched from Nessus: import them unasked, unless a file can't be read, the scan stopped early or it
+     would mark half of the open findings fixed. Then the dialog stays for a person to decide */
+  var autoDone = useRef(false);
+  useEffect(function () {
+    if (!p.auto || autoDone.current || p.saving || busy[0] !== false || !files.length) return;
+    autoDone.current = true;
+    var bad = files.some(function (f) {
+      return f.error || missing(f).length;
+    });
+    if (bad || partial || (wouldFix.n >= 5 && wouldFix.n * 2 >= wouldFix.of)) return;
+    importAll();
+  });
   function importAll() {
     if (p.saving) return;
     if (!ok.length) {

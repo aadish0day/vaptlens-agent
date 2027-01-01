@@ -23,7 +23,7 @@ FROM node:24-alpine AS sync
 WORKDIR /app
 RUN npm install --no-save --no-audit --no-fund pg@8.23.1
 # every file the server imports (scripts/check-image.mjs, run by npm test, checks this list)
-COPY --chmod=0444 server/server.mjs server/passwords.mjs server/approvers.mjs server/scans.mjs server/facts.mjs server/derive.mjs server/derive-worker.mjs server/intel.mjs server/screens.mjs server/fold.mjs server/zip.mjs server/csv.mjs server/shapes.mjs server/kev-bundled.json server/exploitdb-bundled.json ./
+COPY --chmod=0444 server/server.mjs server/passwords.mjs server/approvers.mjs server/scans.mjs server/facts.mjs server/derive.mjs server/derive-worker.mjs server/intel.mjs server/screens.mjs server/fold.mjs server/nessus.mjs server/zip.mjs server/csv.mjs server/shapes.mjs server/kev-bundled.json server/exploitdb-bundled.json ./
 # the engine the derive worker runs, bundled from src/lib/engine.ts by npm run build
 COPY --chmod=0444 --from=build /src/server/engine.bundle.mjs ./
 COPY --chmod=0555 server/agents ./agents

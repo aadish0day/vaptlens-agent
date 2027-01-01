@@ -1613,6 +1613,73 @@ export function App(props) {
     });
     return b ? (batchLabelMap(batchesRaw)[b.id] || b.label || "scan " + b.id) + " (" + b.date + ")" : null;
   }
+  /* Nessus (server/nessus.mjs; nothing unless the server has it set up for this workspace): new finished scans are
+     fetched and opened in the upload dialog, which imports them unasked. Offered once per page load, so one left for a
+     person to decide doesn't come back every few minutes */
+  var nessus = useRef<any>({ offered: {}, busy: false, error: "" }),
+    uploadBusy = useRef(false);
+  uploadBusy.current = !!uploadOpen || !!importing;
+  useEffect(
+    function () {
+      if (readOnly) return;
+      var N = nessus.current;
+      function failed(msg) {
+        if (msg !== N.error) toast({ title: "Nessus scans not fetched", message: msg, tone: "danger", keep: true });
+        N.error = msg;
+      }
+      function look() {
+        if (N.busy || uploadBusy.current) return;
+        N.busy = true;
+        var base = "/api/ws/" + encodeURIComponent(WS.current()) + "/nessus";
+        api(base)
+          .then(function (r: any) {
+            if (r.error) return failed(r.error);
+            var fresh = (r.scans || []).filter(function (s: any) {
+              return !N.offered[s.file];
+            });
+            if (!fresh.length) return;
+            /* one at a time: an export is work for the scanner; one that fails doesn't hold back the others */
+            var files: any = [],
+              got: string[] = [];
+            return fresh
+              .reduce(function (chain: Promise<any>, s: any) {
+                return chain.then(function () {
+                  return api(base + "/" + s.id, { timeout: 600000 }).then(
+                    function (x: any) {
+                      files.push(new File([x.text], s.file));
+                      got.push(s.file);
+                    },
+                    function (e: any) {
+                      failed(s.name + ": " + e.message);
+                    },
+                  );
+                });
+              }, Promise.resolve())
+              .then(function () {
+                /* someone opened the dialog meanwhile: next time */
+                if (!files.length || uploadBusy.current) return;
+                got.forEach(function (f) {
+                  N.offered[f] = true;
+                });
+                files.nessus = true;
+                setUploadOpen(files);
+              });
+          })
+          .catch(function (e: any) {
+            failed(e.message);
+          })
+          .then(function () {
+            N.busy = false;
+          });
+      }
+      look();
+      var t = setInterval(look, 5 * 60 * 1000);
+      return function () {
+        clearInterval(t);
+      };
+    },
+    [readOnly],
+  );
   function runImport(steps, dups?) {
     /* R1: files left out because they were imported before: said, never silent */
     if (dups && dups.length)
@@ -3505,6 +3572,7 @@ export function App(props) {
       {uploadOpen ? (
         <Upload
           initialFiles={Array.isArray(uploadOpen) ? uploadOpen : null}
+          auto={!!(uploadOpen as any).nessus}
           latestLabel={
             batches.length
               ? batchLabelMap(batches)[batches[batches.length - 1].id] ||

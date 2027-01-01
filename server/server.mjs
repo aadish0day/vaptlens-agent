@@ -3110,6 +3110,39 @@ route("POST", "/api/ws/:ws/aliases", {}, async (req, ctx) => {
   if (out.body.added) scheduleDerive(ws);
   return out;
 });
+/* ---------- Nessus (optional, server/nessus.mjs): finished scans that aren't in the workspace yet ----------
+   Only for the workspace NESSUS_WORKSPACE names, so a scan never lands in another one. The server downloads; the page
+   imports the file as an upload does. "Already imported" = a scan of the workspace lists the downloaded file's name. */
+async function nessusFor(ctx) {
+  const ws = ctx.params.ws;
+  await requireWorkspace(ws, ctx.user);
+  const N = await import("./nessus.mjs");
+  const c = N.config();
+  return c && c.workspace === ws && canWriteStore(ctx.user, "scans") ? { N, c, ws } : null;
+}
+route("GET", "/api/ws/:ws/nessus", {}, async (req, ctx) => {
+  const on = await nessusFor(ctx);
+  if (!on) return { body: { scans: [] } };
+  try {
+    const row = (await q("SELECT value FROM vl_stores WHERE workspace = $1 AND name = 'scans'", [on.ws]))[0];
+    const names = ((row && JSON.parse(row.value).batches) || []).flatMap((b) => [].concat(b.files || [], b.file || []));
+    const scans = (await on.N.finishedScans(on.c)).filter((s) => !names.some((n) => String(n).startsWith(on.N.fileName(s))));
+    return { body: { scans: scans.map((s) => ({ id: s.id, name: s.name, file: on.N.fileName(s) })) } };
+  } catch (e) {
+    log({ level: "error", msg: "nessus list failed", err: e.message });
+    return { body: { scans: [], error: e.message } };
+  }
+});
+route("GET", "/api/ws/:ws/nessus/:id", {}, async (req, ctx) => {
+  const on = await nessusFor(ctx);
+  if (!on || !/^\d{1,12}$/.test(ctx.params.id)) fail(404, "No such Nessus scan.");
+  try {
+    return { body: { text: await on.N.exportScan(on.c, ctx.params.id) } };
+  } catch (e) {
+    log({ level: "error", msg: "nessus export failed", err: e.message });
+    fail(502, "Nessus: " + e.message);
+  }
+});
 /* ---------- scale design stage 4: imports into a workspace shown from the server ----------
    The browser has no rows to fold an import into, so it sends each new scan's rows in pieces (staged here), then
    commits: one transaction adds the scans, one stored part per piece (the API thread parses one piece at a time),

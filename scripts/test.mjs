@@ -23,6 +23,7 @@ const SUITES = [
   "tests/test-provider-quota.mjs",
   "tests/test-server-screens.mjs",
   "tests/test-server-fold.mjs",
+  "tests/test-nessus.mjs",
 ];
 const NEED =
   "npm test needs PostgreSQL: set DATABASE_URL=postgres://user:password@host:5432/postgres (a user allowed to CREATE DATABASE; " +
