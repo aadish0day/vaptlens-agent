@@ -179,6 +179,26 @@ await check("server scrub: secrets go, versions and package names stay (BUG-P06-
   assert.equal(scrubPii(keep), keep);
 });
 
+await check("AI1: password hashes, SNMP community strings, password 'x' and user / password are masked", () => {
+  const cases = [
+    ["root:$6$Ab1cD2eF$Xy9.z/abcdefghijklmnopqrstuvwxyz0123456789ABCDEF:19000:0:99999:7:::", "Xy9.z/abcdef"],
+    ["msfadmin:$1$XN10Zj2c$Rt/zzCW3mLtUWA.ihZjA5/:14684:0:99999:7:::", "Rt/zzCW3"],
+    ["svc:$2b$12$KIXQJbN0pYxqL8b7xQ1yUeWq5yZ8nOHq3o7mWkY9hJm1Yc2kVZ8Ka", "KIXQJbN0"],
+    ["Administrator:500:aad3b435b51404eeaad3b435b51404ee:31d6cfe0d16ae931b73c59d7e0c089c0:::", "31d6cfe0"],
+    ["SNMP community : public", "public"],
+    ["The remote SNMP server replies to the following default community strings :\n\n  - private\n  - s3cretcomm\n\nDisable it.", "s3cretcomm"],
+    ['snmpwalk -c with community "s3cr3t"', "s3cr3t"],
+    ["It accepts password 'Tr0ub4dor' for root", "Tr0ub4dor"],
+    ["Credentials: admin / Passw0rd!", "Passw0rd"],
+    ["login tomcat/s3cretpw worked", "s3cretpw"],
+  ];
+  for (const [text, secret] of cases) {
+    assert.ok(!scrubPii(text).includes(secret), secret + " leaked: " + scrubPii(text));
+  }
+  const keep = "Upgrade to 2.17.1 / 2.12.4. Community edition is fine. The account was locked / disabled. See /etc/passwd.";
+  assert.equal(scrubPii(keep), keep);
+});
+
 await check("N-29: redacting 5,000 distinct hosts is linear (was 35 s, froze the upload tab)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "vl-n29-"));
   const outFile = join(dir, "redaction.cjs");

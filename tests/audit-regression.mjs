@@ -6,8 +6,10 @@ import { readFileSync, writeFileSync, existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { requirePg } from "./pg.mjs";
 import { createServer } from "node:http";
 
+requirePg("tests/audit-regression.mjs");
 console.log("=== VAPTLens Multi-Agent Security Audit Regression Suite ===");
 
 /* Build unified in-memory bundle of engine, parsers, data, export */
@@ -22,6 +24,13 @@ const bundle = await build({
       export * from "./src/app/views/governance/utils";
       export { digestMd } from "./src/app/automation/utils";
       export * from "./src/app/views/dashboard/layout";
+      export { cleanScans, migrateScans } from "./src/app/users/utils";
+      export { workCsv, applyFilters, toRow } from "./src/app/views/findings/utils";
+      export { shownStatus, packActiveRow } from "./server/csv.mjs";
+      export { parseAssetCsv } from "./src/app/lib/integrations";
+      export { topHosts, filteredCsv } from "./src/app/views/dashboard/utils";
+      export { slaNumbers, slaNumbersBig } from "./src/app/views/sla/utils";
+      export { funnelOf, clearLine } from "./src/app/views/metrics/funnel";
     `,
     resolveDir: process.cwd(),
     sourcefile: "test-entry.ts",
@@ -69,6 +78,205 @@ async function asyncTest(name, fn) {
 /* Layer 1: Parsers & Format Normalization Tests                              */
 /* -------------------------------------------------------------------------- */
 console.log("\n[1] Parser Security and Correctness Tests");
+
+test("D3: an asset CSV cell it can't read is skipped and named, never turned into another tier or exposure", () => {
+  const csv = "host,tier,exposure,well-being\nweb01,9,maybe,unknown\ndb01,0,internet,high\napp01,4 - not critical,internal,low\nsn01,1 - most critical,no,minimal\ncrown,crown jewel,DMZ,safety\n";
+  const skipped = [];
+  const got = core.parseAssetCsv(csv, {}, skipped);
+  assert.equal(got.web01.tier, undefined, "tier 9 is no tier (was 3)");
+  assert.equal(got.web01.exposure, undefined, "'maybe' is no exposure (was internal)");
+  assert.equal(got.web01.wellbeing, undefined, "'unknown' is no well-being (was minimal)");
+  assert.equal(got.db01.tier, undefined, "tier 0 is no tier (was 1, a crown jewel)");
+  assert.equal(got.db01.exposure, "internet");
+  assert.equal(got.app01.tier, 3, "ServiceNow 4 - not critical");
+  assert.equal(got.app01.exposure, "internal");
+  assert.equal(got.sn01.tier, 1);
+  assert.equal(got.sn01.exposure, "internal");
+  assert.equal(got.crown.tier, 1);
+  assert.equal(got.crown.exposure, "internet");
+  assert.equal(got.crown.wellbeing, "irreversible");
+  assert.deepEqual(skipped, [
+    { host: "web01", field: "tier", value: "9" },
+    { host: "web01", field: "exposure", value: "maybe" },
+    { host: "web01", field: "well-being", value: "unknown" },
+    { host: "db01", field: "tier", value: "0" },
+  ]);
+  /* the screen merges what was read into the stored asset: a skipped cell keeps the stored value */
+  const stored = { tier: 1, exposure: "internal", owner: "Ops" };
+  assert.deepEqual(Object.assign({}, stored, got.web01), stored);
+});
+
+test("D4: a business unit of one host scores what its host does (the 0.9 weight is not applied twice)", () => {
+  const host = core.assetRisk([{ risk: 90 }]);
+  assert.equal(host, 810);
+  assert.equal(core.unitRisk([host]), host, "was 729");
+  assert.ok(core.unitRisk([host, core.assetRisk([{ risk: 50 }])]) > host, "a second host only adds");
+  assert.equal(core.unitRisk([1000, 1000]), 1000);
+  assert.equal(core.unitRisk([]), 0);
+});
+
+test("D5: Top hosts by risk ranks by the host's asset score, as Asset Inventory does (not a sum of risks)", () => {
+  const rows = [{ host: "a", sev: "critical", risk: 95 }].concat(Array.from({ length: 10 }, (_, i) => ({ host: "b", sev: "low", risk: 20 + i * 0 })));
+  const t = core.topHosts(rows, 5);
+  assert.deepEqual(t.map((x) => x.host), ["a", "b"], "one critical outranks ten lows (the sum put b first: 200 > 95)");
+  assert.equal(t[0].score, core.assetRisk([{ risk: 95 }]));
+  assert.equal(t[0].crit, 1);
+});
+
+test("D6: a heatmap cell's filter (host and severity together) keeps only that cell's findings", () => {
+  const rows = [{ host: "a", sev: "critical" }, { host: "a", sev: "low" }, { host: "b", sev: "critical" }].map((x, i) => Object.assign({ key: "k" + i, name: "n" + i, tool: "t", cves: [], cwe: [] }, x));
+  const f = { q: "", sev: [], tools: [], hosts: [], ports: [], bus: [], cross: { host: "a", severity: "Critical" } };
+  assert.deepEqual(core.applyFilters(rows, f, {}).map((x) => x.key), ["k0"], "host a · Critical: 1 (the host alone gave 2)");
+  /* the widget source: Heatmap cells call onCell(host, severity) and are keyboard-reachable buttons */
+  const src = readFileSync("src/ui/Heatmap.tsx", "utf8");
+  assert.ok(/props\.onCell\(r\.host, s\)/.test(src) && /tabIndex=\{0\}/.test(src) && /onKeyDown/.test(src));
+  assert.ok(/dc\.setCross\(\{ host: same \? null : hh, severity: same \? null : SEV_LABEL\[s\] \}\)/.test(readFileSync("src/app/views/dashboard/WidgetBody.tsx", "utf8")));
+});
+
+test("D7: the Metrics funnel doesn't count a re-scan fix nobody acted on as triaged, ticketed or claimed", () => {
+  const ctx = {
+    eng: { findings: { a: { state: "fixed" }, b: { state: "open" }, c: { state: "fixed" }, d: { state: "open" } } },
+    gov: { b: { ticket: "JIRA-1" }, c: { fixed: true, status: "Remediated", ticket: "JIRA-2" }, d: { state: "fp" } },
+  };
+  const v = Object.fromEntries(core.funnelOf(ctx).map((s) => [s.label, s.value]));
+  assert.deepEqual(v, { Found: 4, Triaged: 3, Ticketed: 2, "Remediated (claimed)": 1, "Verified by re-scan": 1 }, "a: gone at a re-scan with no action is only Found");
+  const st = core.funnelOf(ctx).map((s) => s.value);
+  assert.ok(st.every((x, i) => i === 0 || x <= st[i - 1]), "each stage inside the one before");
+});
+
+test("D8: a backlog that would take more than a year to clear is said not to be clearing", () => {
+  assert.equal(core.clearLine({ clearIn: 135, gapDays: 116 }), "At this rate it won't clear within a year; add capacity or cut inflow.");
+  assert.equal(core.clearLine({ clearIn: 4, gapDays: 7 }), "At this rate the backlog is cleared in about 4 scans (~28 days).");
+  assert.equal(core.clearLine({ clearIn: null, gapDays: 7 }), "At this rate it won't clear; add capacity or cut inflow.");
+  assert.equal(core.clearLine({ clearIn: 0, gapDays: 7 }), "Backlog is already clear (0 open findings).");
+});
+
+test("D9: the SLA projection says Info has no SLA (no window, no days left), as the page says", () => {
+  const B = [{ id: 1, date: "2026-10-01", label: "s", tool: "Nessus" }];
+  const rows = [{ host: "a", port: "80", pluginId: "n:1", name: "Banner", sev: "info", cves: [], tool: "Nessus" }, { host: "a", port: "80", pluginId: "n:2", name: "XSS", sev: "high", cvss: 7.5, cves: [], tool: "Nessus" }].map((x, i) => Object.assign(x, { id: "r" + i, batch: 1, key: core.fingerprint(x) }));
+  const eng = core.runEngine(rows, B, core.engineEnvOf({}, { intel: {} }));
+  const ctx = { active: core.activeOf(eng.data, eng.latest, {}, eng.findings, B), batches: B, eng, gov: {}, sla: core.SLA_DEFAULTS, stateOf: () => null, g: () => ({}), isManFixed: () => false };
+  const info = core.slaNumbers(ctx).proj.find((x) => x.severity === "info");
+  assert.equal(info.sla, "No SLA");
+  assert.equal(info.avgDays, "—");
+  const high = core.slaNumbers(ctx).proj.find((x) => x.severity === "high");
+  assert.ok(typeof high.avgDays === "number" && /d$/.test(high.sla));
+  const big = core.slaNumbersBig(ctx, { sev: { info: { active: 3, avgDays: 239 } }, raci: {}, perScan: {} }, null).proj.find((x) => x.severity === "info");
+  assert.equal(big.sla, "No SLA", "server mode too");
+  assert.equal(big.avgDays, "—");
+});
+
+test("D10: the dashboard card that lists only exploitable / KEV / zero-day findings says so in its title", () => {
+  const src = readFileSync("src/app/views/dashboard/Dashboard.tsx", "utf8");
+  assert.ok(/return x\.exploitable \|\| x\.kev \|\| x\.zeroday;/.test(src), "the list is still exploitable, KEV or zero-day");
+  assert.ok(src.includes('title="Highest-risk exploitable findings"') && !src.includes('title="Highest-risk open findings"'));
+});
+
+test("D11: an Info result gets no OWASP class (Samba Version, Nessus Scan Information were A07)", () => {
+  const base = { host: "10.0.0.5", cves: [], tool: "Tenable Nessus", lifecycle: "Open", firstSeen: "2026-12-01" };
+  const samba = core.enrich(Object.assign({}, base, { name: "Samba Version", sev: "info", desc: "It was possible to obtain the samba version from the remote operating system. Credentials were not required." }));
+  const scan = core.enrich(Object.assign({}, base, { name: "Nessus Scan Information", sev: "info", desc: "Information about this scan: credentialed checks: no, authentication." }));
+  assert.equal(samba.owasp, undefined);
+  assert.equal(scan.owasp, undefined);
+  const weak = core.enrich(Object.assign({}, base, { name: "SSH Weak Password Authentication", sev: "high", desc: "The SSH server accepts weak credentials for authentication." }));
+  assert.ok(/A07/.test(weak.owasp || ""), "a real weakness keeps its class: " + weak.owasp);
+});
+
+test("Gap: the dashboard's Filtered findings CSV has owner, business unit, SSVC, KEV and solution (at the end)", () => {
+  const x = { sev: "high", name: "XSS", host: "a", port: "443", cvss: 7.5, risk: 70, lifecycle: "Open", tool: "ZAP", cves: ["CVE-1"], firstSeen: "2026-12-01", daysLeft: 10, bu: "Web", ssvc: { decision: "Act" }, kev: true, sol: "Encode output.", team: "Scanner team" };
+  const lines = core.filteredCsv([x], { g: () => ({ team: "Web Team" }) }).trim().split(/\r?\n/);
+  assert.equal(lines[0], "severity,finding,host,port,cvss,risk,lifecycle,tool,cves,first_seen,sla_due,sla_state,fixed_at,owner,business_unit,ssvc,kev,solution");
+  assert.ok(lines[1].endsWith(",Web Team,Web,Act,yes,Encode output."), lines[1]);
+  assert.ok(lines[1].startsWith("High,XSS,a,443,7.5,70,Open,ZAP,CVE-1,2026-12-01,"), "the earlier columns keep their places");
+});
+
+test("BRD1 follow-up: an open finding saved as Remediated shows To Do everywhere (display only), so Remediated can be chosen again", () => {
+  const open = { key: "k", lifecycle: "Open", regressed: true, sev: "high", name: "n", host: "h", cves: [], cwe: [], refs: [], evidence: [], daysLeft: 5, ageDays: 3 };
+  const saved = { status: "Remediated", fixed: true, ticket: "T-1" };
+  assert.equal(core.shownStatus(saved, open), "To Do", "server mode: still marked fixed, found again");
+  assert.equal(core.shownStatus({ status: "Remediated", fixed: false }, open), "To Do", "normal mode: the regression step cleared the mark");
+  assert.equal(core.shownStatus({ status: "Remediated", fixed: true }, { lifecycle: "Open" }), "Remediated", "marked remediated, waiting for a re-scan");
+  assert.equal(core.shownStatus({ status: "Remediated" }, { lifecycle: "Fixed" }), "Remediated", "not open: as saved");
+  assert.equal(core.shownStatus({ status: "In Review" }, open), "In Review");
+  assert.deepEqual(saved, { status: "Remediated", fixed: true, ticket: "T-1" }, "nothing rewritten");
+  const ctx = { g: () => ({ status: "Remediated", fixed: false, team: "Ops", notes: [], tags: [] }), stateOf: () => null, gov: {} };
+  assert.equal(core.toRow(open, ctx).status, "To Do", "findings list");
+  assert.ok(core.workCsv([Object.assign({ port: "443", tool: "Nessus" }, open)], ctx).split(/\r?\n/)[1].includes(",Open,To Do,"), "work export");
+  assert.ok(core.packActiveRow(open, { team: "Ops", ticket: "T-1", status: "Remediated" }, { pci: [], iso: [], nist: [] }, "Reopened").includes("To Do"), "evidence pack (both modes)");
+  /* the detail box: from = shownStatus, so choosing Remediated is a change and marks it fixed (Detail.tsx) */
+  const src = readFileSync("src/app/views/findings/Detail.tsx", "utf8");
+  assert.ok(/value=\{shownStatus\(gg, f\)\}/.test(src) && /from = shownStatus\(gg, f\);/.test(src));
+});
+
+test("MSF1: a weaker export of a scan already imported (Nessus CSV after its .nessus, same date) keeps the fuller values", () => {
+  /* the owner's Metasploitable case in small: the .nessus row re-rated to Low with its vector, CWE and the scanner's
+     exploit/KEV flags; the CSV's Risk column says Medium (the plugin's default) and has none of those */
+  const base = { host: "192.168.29.13", port: 5432, pluginId: "nessus:78479", tool: "Tenable Nessus", name: "SSLv3 Padding Oracle (POODLE)", cves: ["CVE-2014-3566"], sol: "Disable SSLv3." };
+  const nes = Object.assign({}, base, { sev: "low", cvss: 3.4, vector: "CVSS:3.0/AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:N/A:N", cwe: ["CWE-310"], scanExploit: true, scanKev: true, desc: "Re-rated in Nessus: the plugin rates it Medium.", evidence: "SSLv3 is enabled" });
+  const csv = Object.assign({}, base, { sev: "medium", cvss: 3.4, cwe: [], desc: "The remote host is affected by a man-in-the-middle vulnerability.", evidence: "SSLv3 is enabled" });
+  const B = (id, date) => ({ id, date, label: "s" + id, tool: "Tenable Nessus" });
+  const run = (rows, batches) => {
+    const eng = core.runEngine(rows.map((x, i) => Object.assign({}, x, { id: "r" + i })), batches, core.engineEnvOf({}, { intel: {} }));
+    return eng.data.filter((x) => x.batch === eng.latest)[0];
+  };
+  const kept = (f, why) => {
+    assert.equal(f.sev, "low", why + ": the .nessus rating stands");
+    assert.equal(f.vector, nes.vector, why + ": vector kept");
+    assert.deepEqual(f.cwe, ["CWE-310"], why + ": CWE kept");
+    assert.ok(f.scanExploit && f.scanKev, why + ": the scanner's exploit and KEV flags kept");
+    assert.equal(f.desc, nes.desc, why + ": the fuller text kept");
+  };
+  kept(run([Object.assign({}, nes, { batch: 1 }), Object.assign({}, csv, { batch: 2 })], [B(1, "2026-10-15"), B(2, "2026-10-15")]), "CSV uploaded after, same date");
+  kept(run([Object.assign({}, csv, { batch: 1 }), Object.assign({}, nes, { batch: 2 })], [B(1, "2026-10-15"), B(2, "2026-10-15")]), ".nessus uploaded after, same date");
+  kept(run([Object.assign({}, csv, { batch: 1 }), Object.assign({}, nes, { batch: 1 })], [B(1, "2026-10-15")]), "both in one upload");
+  /* the weaker export still adds what the fuller one lacks, and two rows' proof is still joined */
+  const extra = run([Object.assign({}, nes, { batch: 1, refs: [] }), Object.assign({}, csv, { batch: 2, refs: ["https://example.org/poodle"], evidence: "port 5432 too" })], [B(1, "2026-10-15"), B(2, "2026-10-15")]);
+  assert.deepEqual(extra.refs, ["https://example.org/poodle"], "an empty field is filled from the weaker export");
+  const one = run([Object.assign({}, csv, { batch: 1, evidence: "port 5432 too" }), Object.assign({}, nes, { batch: 1 })], [B(1, "2026-10-15")]);
+  assert.ok(one.evidence.includes("SSLv3 is enabled") && one.evidence.includes("port 5432 too"), "in one scan both rows' evidence is kept");
+  /* a re-scan on another day is a new rating: it replaces, as before */
+  const next = run([Object.assign({}, nes, { batch: 1 }), Object.assign({}, csv, { batch: 2 })], [B(1, "2026-10-15"), B(2, "2026-10-16")]);
+  assert.equal(next.sev, "medium", "a later day's scan by the same scanner replaces its rating");
+  /* two exports that say as much as each other: the usual rules (worst rating in one scan) */
+  const even = run([Object.assign({}, csv, { batch: 1 }), Object.assign({}, csv, { batch: 1, sev: "high" })], [B(1, "2026-10-15")]);
+  assert.equal(even.sev, "high");
+});
+
+test("CLS1: classifiers read the vulnerability's own text, not the host/scan facts appended to its description", () => {
+  const facts = " Service: www (tcp/80). Plugin family: Web Servers. Agent: all. Patch publication date: 2020/01/01. Host OS: Linux Kernel 4.15 on Ubuntu 18.04 (bionic). MAC address: 00:0C:29:59:C2:8C. Credentialed scan: no.";
+  const http = { name: "HTTP Server Type and Version", desc: "A web server is running on the remote host. This plugin attempts to determine the type and the version of the remote web server." + facts, host: "10.0.0.5", sev: "info", cves: [], tool: "Tenable Nessus", lifecycle: "Open", firstSeen: "2026-12-01", owasp: "A07 Auth Failures" };
+  const nfs = Object.assign({}, http, { name: "NFS Exported Share Information Disclosure", desc: "At least one of the NFS shares exported by the remote server could be mounted by the scanning host." + facts });
+  const e1 = core.enrich(Object.assign({}, http)), e2 = core.enrich(Object.assign({}, nfs));
+  assert.notEqual(e1.owasp, "A07 Auth Failures", "'Credentialed scan: no' is not an auth failure (and a category stored by an older import is worked out again)");
+  assert.equal((core.attackOf(e2, null) || {}).id === "T1068", false, "'Host OS: Linux Kernel' is not privilege escalation");
+  assert.ok(e1.desc.includes("Credentialed scan: no.") && e1.desc.includes("Host OS: Linux Kernel 4.15"), "the facts stay in the description");
+  /* labels a scanner writes inside its own text don't cut it: OpenVAS's detection result keeps its EOL date */
+  const ov = { name: "OS End Of Life Detection", desc: "The Operating System on the remote host has reached the end of life. Detection result: The Windows XP OS has reached the end of life. CPE: cpe:/o:microsoft:windows_xp EOL date: 2014-04-08 Other IDs: CB:1." };
+  assert.ok(core.aboutText(ov).includes("EOL date: 2014-04-08") && !core.aboutText(ov).includes("Other IDs"));
+  /* a dependency chain is the record's, not the flaw's: "sqlite3@6.0.1 › tar" is no SQL injection */
+  assert.notEqual(core.owaspOf(core.aboutText({ name: "tar 6.2.1 · Directory Traversal", desc: "Affected versions are vulnerable to directory traversal. Exploit maturity: Proof of Concept. Upgrade path: sqlite3@6.0.1 › tar@7.5.19." })), "A03 Injection");
+  /* every label parsers.ts passes to lines() is either a fact (cut point) or the vulnerability's own text */
+  const src = readFileSync("src/lib/parsers.ts", "utf8"), known = new Set([...core.FACT_LABELS, ...core.TEXT_LABELS]), missing = new Set();
+  for (let i = src.indexOf("lines(["); i >= 0; i = src.indexOf("lines([", i + 1)) {
+    let d = 0, j = i + 5;
+    for (; j < src.length; j++) {
+      if (src[j] === "(") d++;
+      else if (src[j] === ")" && --d === 0) break;
+    }
+    for (const m of src.slice(i, j).matchAll(/\["([A-Z][^"]{0,45})", /g)) if (!known.has(m[1])) missing.add(m[1]);
+  }
+  assert.deepEqual([...missing], [], "add these lines() labels to FACT_LABELS or TEXT_LABELS in server/agents/riskcore.mjs");
+});
+
+test("PARSE-00: a megabyte-long line cleans up at once, and only wrapped lines are joined", () => {
+  const t = Date.now();
+  core.strip("a".repeat(2e6), true);
+  assert.ok(Date.now() - t < 2000, "strip is linear in the line length");
+  const long = "w".repeat(60);
+  assert.equal(core.strip(long + ",\nThe next", true), long + ", The next", "a long wrapped line is joined");
+  assert.equal(core.strip(long + ".\nThe next", true), long + ".\nThe next", "a finished sentence is not");
+  assert.equal(core.strip("Short,\nThe next", true), "Short,\nThe next", "a short line is not");
+});
 
 test("PARSE-01: portOf extracts port from bare IP:port and host:port strings", () => {
   assert.equal(
@@ -456,6 +664,261 @@ test("ENG-01: Duplicate merging keeps the highest CVSS and strongest vector", ()
   );
 });
 
+test("T1: a SARIF scan of one project never marks another project's findings Fixed", () => {
+  const sarif = (ruleIds, repo) => ({
+    version: "2.1.0",
+    runs: [{
+      tool: { driver: { name: "Semgrep OSS", rules: ruleIds.map((id) => ({ id })) } },
+      versionControlProvenance: repo ? [{ repositoryUri: repo }] : undefined,
+      results: ruleIds.map((id) => ({
+        ruleId: id, level: "error", message: { text: id },
+        locations: [{ physicalLocation: { artifactLocation: { uri: "src/" + id + ".js" }, region: { startLine: 1 } } }],
+      })),
+    }],
+  });
+  /* batches built the way Upload.importAll builds them */
+  const run = (scans) => {
+    let raw = [];
+    const batches = scans.map((rows, i) => {
+      raw = raw.concat(rows.map((x) => ({ ...x, batch: i + 1 })));
+      const hosts = [...new Set(rows.map((x) => x.host))];
+      return { id: i + 1, date: "2026-12-0" + (i + 1), tool: "Semgrep OSS", scope: hosts, scopeBy: { [core.sourceOf("Semgrep OSS")]: hosts } };
+    });
+    return core.runEngine(raw, batches);
+  };
+  /* two unrelated projects, no repository details in either file */
+  const a = core.parseSarif(sarif(["a1", "a2"])), b = core.parseSarif(sarif(["b1"]));
+  const r = run([a, b]);
+  assert.equal(r.data.filter((x) => x.lifecycle === "Fixed").length, 0, "project B's scan must not close project A");
+  assert.equal(r.covers(2, r.data.find((x) => x.batch === 1)), false, "Re-Test must not call A verified fixed");
+  /* the same repository scanned again still closes what is gone */
+  const repo = "https://github.com/acme/shop.git";
+  const r2 = run([core.parseSarif(sarif(["a1", "a2"], repo)), core.parseSarif(sarif(["a1"], repo))]);
+  assert.deepEqual(r2.data.filter((x) => x.lifecycle === "Fixed").map((x) => x.name), ["a2"]);
+});
+
+test("T1: stand-in hosts, repository owner and full lockfile path", () => {
+  for (const h of ["semgrep oss", "codeql", "image", "unknown-host", "/workspace", "/scan/image.tar", "data/sbom/bom.json", "src/package-lock.json", "package-lock.json", ""])
+    assert.equal(core.isStandInHost(h, "Semgrep OSS + CodeQL"), true, h);
+  for (const h of ["github.com/acme/shop", "alpine", "./cheqd_v1.4.4", "/home/runner/work/shadowmap/shadowmap/go.mod", "trivy_sbom_rustdesk.json", "10.0.0.5"])
+    assert.equal(core.isStandInHost(h, "Trivy"), false, h);
+  const repoHost = (uri) => core.parseSarif({ version: "2.1.0", runs: [{ tool: { driver: { name: "CodeQL" } }, versionControlProvenance: [{ repositoryUri: uri }], results: [{ ruleId: "r", message: { text: "m" } }] }] })[0];
+  assert.equal(repoHost("https://github.com/acme/shop.git").host, "github.com/acme/shop");
+  assert.equal(repoHost("https://github.com/other/shop").host, "github.com/other/shop");
+  assert.equal(repoHost("https://github.com/acme/shop/").host, "github.com/acme/shop");
+  assert.equal(repoHost("https://github.com/acme/shop.git").prevHost, "github.com/shop", "saved findings can be found under the old host");
+  const osv = core.parseOsv({ results: [{ source: { path: "/home/a/proj-a/server/go.mod" }, packages: [{ package: { name: "x", version: "1", ecosystem: "Go" }, vulnerabilities: [{ id: "GO-1", summary: "s" }] }] }] })[0];
+  assert.equal(osv.host, "/home/a/proj-a/server/go.mod");
+  assert.equal(osv.prevHost, "server/go.mod");
+});
+
+test("T1: naming the project on import moves saved stand-in findings with all their work, and verifies fixes", () => {
+  const r = (batch, rule, host = "semgrep oss") => {
+    const x = { batch, host, tool: "Semgrep OSS", name: rule, sev: "high", pluginId: "sarif:" + rule + ":src/" + rule + ".js:fp" };
+    return { ...x, key: core.fingerprint(x) };
+  };
+  /* saved: project A (one file) and project B (another file), both under the stand-in */
+  const saved = [r(1, "a1"), r(1, "a2"), r(2, "b1")];
+  const batches = [{ id: 1, date: "2026-12-01", tools: "Semgrep OSS", file: "a.sarif" }, { id: 2, date: "2026-12-05", tools: "Semgrep OSS", file: "b.sarif" }];
+  const gov = {
+    [saved[0].key]: { state: "progress", owner: "dana", notes: [{ by: "dana", text: "patch in review" }], ticket: "VL-1" },
+    [saved[1].key]: { state: "accepted", owner: "lee", until: "2027-01-01", reason: "legacy" },
+    [saved[2].key]: { owner: "sam" },
+  };
+  /* re-scan of A named "github.com/acme/a": a1 still there, a2 gone */
+  const fresh = [{ ...r(3, "a1", "github.com/acme/a"), prevHost: "semgrep oss" }];
+  const mig = core.migrateKeys(saved, batches, fresh);
+  const kA1 = core.fingerprint({ ...saved[0], host: "github.com/acme/a" }), kA2 = core.fingerprint({ ...saved[1], host: "github.com/acme/a" });
+  assert.deepEqual(mig.map, { [saved[0].key]: kA1, [saved[1].key]: kA2 }, "a1 by rule+file+fingerprint, a2 with its single-file scan; B untouched");
+  assert.equal(mig.rows[2].host, "semgrep oss");
+  const g2 = core.mergeGovKeys(gov, mig.map);
+  assert.deepEqual({ ...g2[kA1], oldKeys: undefined }, { ...gov[saved[0].key], oldKeys: undefined }, "status, owner, notes, ticket kept");
+  assert.deepEqual(g2[kA1].oldKeys, [saved[0].key], "old key remembered for history and ticket labels");
+  assert.equal(g2[kA2].until, "2027-01-01");
+  assert.deepEqual(g2[saved[2].key], gov[saved[2].key]);
+  assert.equal(Object.keys(g2).length, 3, "nothing dropped");
+  const freshRows = fresh.map(({ prevHost, ...x }) => ({ ...x, key: core.fingerprint(x) }));
+  const hosts3 = ["github.com/acme/a"];
+  const eng = core.runEngine(mig.rows.concat(freshRows), batches.concat([{ id: 3, date: "2026-12-20", tools: "Semgrep OSS", scope: hosts3, scopeBy: { [core.sourceOf("Semgrep OSS")]: hosts3 } }]));
+  const last = eng.data.filter((x) => x.batch === 3);
+  assert.equal(last.find((x) => x.name === "a2").lifecycle, "Fixed", "the resolved finding of the same project is verified fixed");
+  assert.equal(last.find((x) => x.name === "a1").lifecycle, "Open");
+  assert.equal(last.find((x) => x.name === "b1").lifecycle, "Open", "project B is not closed");
+  /* a merged scan may hold several projects: only exact matches move */
+  const mig2 = core.migrateKeys(saved, [{ ...batches[0], merged: true }, batches[1]], fresh);
+  assert.deepEqual(Object.keys(mig2.map), [saved[0].key]);
+});
+
+test("T1: a full-scope code scan of one project doesn't close another project's findings", () => {
+  const row = (batch, host, rule) => ({ batch, host, tool: "Semgrep OSS", name: rule, sev: "high", pluginId: "sarif:" + rule });
+  const eng = core.runEngine(
+    [row(1, "github.com/acme/a", "a1"), row(2, "github.com/acme/b", "b1")],
+    [{ id: 1, date: "2026-12-01", tools: "Semgrep OSS" }, { id: 2, date: "2026-12-05", tools: "Semgrep OSS", full: true }],
+  );
+  assert.equal(eng.data.filter((x) => x.lifecycle === "Fixed").length, 0);
+});
+
+test("D2: a ZAP alert keeps its identity when its page list changes; alerts sharing a plugin stay apart; saved work moves", () => {
+  const zap = (alerts) => ({ "@version": "2.15.0", site: [{ "@name": "http://shop.local:8080", "@host": "shop.local", "@port": "8080", alerts }] });
+  const al = (ref, name, pages) => ({ pluginid: ref.split("-")[0], alertRef: ref, alert: name, riskcode: "2", confidence: "2", instances: pages.map((u) => ({ uri: "http://shop.local:8080" + u })) });
+  const key = (alerts) => core.parseZapJson(zap(alerts)).map((x) => core.fingerprint(x));
+  const a = key([al("10038", "CSP Header Not Set", ["/a", "/b", "/c"])])[0];
+  assert.equal(key([al("10038", "CSP Header Not Set", ["/c", "/b", "/a"])])[0], a, "page order reversed");
+  assert.equal(key([al("10038", "CSP Header Not Set", ["/b", "/c"])])[0], a, "first page fixed, others not");
+  const v = key([al("10049-1", "Non-Storable Content", ["/a"]), al("10049-3", "Storable and Cacheable Content", ["/a"])]);
+  assert.notEqual(v[0], v[1], "two alerts from one plugin are two findings");
+  /* findings saved by the old parser (rule = plugin id, first page in the key) move with their work */
+  const old = (name, page) => { const x = { batch: 1, host: "shop.local", port: 8080, tool: "OWASP ZAP", name, sev: "medium", pluginId: "zap:10049", url: page }; return { ...x, key: "shop.local|8080|zap:10049|" + page }; };
+  const saved = [old("Non-Storable Content", "/a"), old("Storable and Cacheable Content", "/x")];
+  const fresh = core.parseZapJson(zap([al("10049-1", "Non-Storable Content", ["/q"]), al("10049-3", "Storable and Cacheable Content", ["/a"])]));
+  const mig = core.migrateKeys(saved, [{ id: 1, file: "zap.json" }], fresh);
+  assert.deepEqual(mig.map, { [saved[0].key]: core.fingerprint(fresh[0]), [saved[1].key]: core.fingerprint(fresh[1]) });
+  const g = core.mergeGovKeys({ [saved[0].key]: { owner: "dana", notes: [{ text: "n" }] } }, mig.map);
+  assert.equal(g[core.fingerprint(fresh[0])].owner, "dana");
+});
+
+test("D3: a CSV from one unnamed scanner doesn't mark another unnamed scanner's findings Fixed", () => {
+  const csv = (tool, names) => core.rowsFromTable(["Name", "Host", "Severity"], names.map((n) => ({ Name: n, Host: "10.0.0.9", Severity: "High" })), { name: "Name", host: "Host", severity: "Severity" }, tool);
+  const run = (a, b) => {
+    const raw = a.map((x) => ({ ...x, batch: 1 })).concat(b.map((x) => ({ ...x, batch: 2 })));
+    const bt = (rows, id, date) => ({ id, date, tools: rows[0].tool, scopeBy: { [core.sourceOf(rows[0].tool)]: ["10.0.0.9"] } });
+    return core.runEngine(raw, [bt(a, 1, "2026-12-01"), bt(b, 2, "2026-12-05")]);
+  };
+  const r = run(csv("Custom CSV", ["SQL injection", "XSS", "Open redirect"]), csv("Custom CSV", ["Weak TLS"]));
+  assert.equal(r.data.filter((x) => x.lifecycle === "Fixed").length, 0);
+  assert.equal(r.covers(2, r.data.find((x) => x.batch === 1)), false);
+  /* a named tool's re-scan still verifies its own fixes */
+  const r2 = run(csv("Acme Scanner", ["SQL injection", "XSS"]), csv("Acme Scanner", ["XSS"]));
+  assert.deepEqual(r2.data.filter((x) => x.lifecycle === "Fixed").map((x) => x.name), ["SQL injection"]);
+});
+
+test("D4: a partial scan of the same host marks nothing it missed as Fixed", () => {
+  const row = (batch, name) => ({ batch, host: "10.0.0.5", port: 443, tool: "Nessus", name, sev: "high", pluginId: "nessus:" + name });
+  const raw = [row(1, "a"), row(1, "b"), row(1, "c"), row(2, "a")];
+  const b = (partial) => [{ id: 1, date: "2026-12-01", tools: "Nessus" }, { id: 2, date: "2026-12-05", tools: "Nessus", partial, full: true }];
+  assert.equal(core.runEngine(raw, b(false)).data.filter((x) => x.lifecycle === "Fixed").length, 2, "a complete re-scan closes b and c");
+  const r = core.runEngine(raw, b(true));
+  assert.equal(r.data.filter((x) => x.lifecycle === "Fixed").length, 0);
+  assert.equal(r.data.filter((x) => x.batch === 2 && x.unverified).length, 2, "b and c stay open, not re-scanned");
+});
+
+test("D7: a re-scan on the same day marks what it no longer finds Fixed; the earlier import doesn't fix the later", () => {
+  const row = (batch, name) => ({ batch, host: "10.0.0.5", tool: "Nessus", name, sev: "high", pluginId: "nessus:" + name });
+  const r = core.runEngine([row(1, "a"), row(1, "b"), row(2, "a")], [{ id: 1, date: "2026-12-05", tools: "Nessus" }, { id: 2, date: "2026-12-05", tools: "Nessus" }]);
+  assert.deepEqual(r.data.filter((x) => x.lifecycle === "Fixed").map((x) => x.name), ["b"]);
+  const r2 = core.runEngine([row(1, "a"), row(2, "a"), row(2, "b")], [{ id: 1, date: "2026-12-05", tools: "Nessus" }, { id: 2, date: "2026-12-05", tools: "Nessus" }]);
+  assert.equal(r2.data.filter((x) => x.lifecycle === "Fixed").length, 0, "b first seen in the later import");
+});
+
+test("D11: the findings work export has status, decisions, owner, ticket and every note", () => {
+  const f = { key: "k1", sev: "high", name: "Weak TLS", host: "10.0.0.5", port: 443, lifecycle: "Open", cvss: 7.5, risk: 81, ssvc: { decision: "Act" }, cves: ["CVE-2024-1"], tool: "Nessus", firstSeen: "2026-11-01", lastSeen: "2026-12-01", slaDays: 30, slaStart: "2026-11-01" };
+  const gov = { team: "Web Team", ticket: "@VL-12", status: "In Progress", state: "accepted", requested: false, reason: "WAF in front", until: "2027-03-01", by: "lead", tags: ["pci"], validation: { by: "eve", ok: true }, notes: [{ text: "=cmd|' /C calc'!A0", user: "bob", role: "Lead", at: "2026-12-02T10:00:00Z" }, { text: "second, with \"quotes\"\nand a line", user: "eve", role: "Auditor", at: "2026-12-03T10:00:00Z" }] };
+  const csv = core.workCsv([f], { g: () => gov });
+  const req = core.workCsv([f], { g: () => ({ requested: true, state: null, notes: [] }), gov: { k1: { state: "requested", requestedState: "fp" } } });
+  assert.ok(req.includes(",open,fp,"), "a pending request says which decision was asked for");
+  const lines = csv.split(/\r?\n(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+  const head = lines[0].split(",");
+  for (const c of ["status", "decision", "decision_reason", "decision_until", "decided_by", "owner", "ticket", "tags", "notes_count", "notes"]) assert.ok(head.includes(c), "column " + c);
+  assert.ok(csv.includes("In Progress") && csv.includes("accepted") && csv.includes("WAF in front") && csv.includes("2027-03-01") && csv.includes("Web Team"));
+  assert.ok(csv.includes(",'@VL-12,"), "a value starting with @ is made safe (formula injection)");
+  assert.ok(csv.includes("2026-12-02 bob (Lead): =cmd"), "each note with its date and author; the cell starts with the date, so it is never a formula");
+  assert.ok(csv.includes('second, with ""quotes""'), "notes keep their text");
+  assert.ok(csv.includes(",2,"), "note count");
+});
+
+test("LB2: the work export names the approver as decided_by and the requester as requested_by", () => {
+  const f = { key: "k1", sev: "high", name: "x", host: "h", lifecycle: "Open", tool: "Nessus" };
+  const raw = { state: "fp", by: "lena", approvedBy: "ada", approvedAt: "2026-12-30T10:00:00Z" };
+  const csv = core.workCsv([f], { g: () => ({ state: "fp", requested: false, by: "lena", notes: [] }), gov: { k1: raw } });
+  const head = csv.split(/\r?\n/)[0].split(","), row = csv.split(/\r?\n/)[1].split(",");
+  assert.equal(row[head.indexOf("decided_by")], "ada");
+  assert.equal(row[head.indexOf("decided_at")], "2026-12-30");
+  assert.equal(row[head.indexOf("requested_by")], "lena");
+  const pend = core.workCsv([f], { g: () => ({ state: null, requested: true, by: "lena", notes: [] }), gov: { k1: { state: "requested", requestedState: "fp", by: "lena" } } });
+  const pr = pend.split(/\r?\n/)[1].split(",");
+  assert.equal(pr[head.indexOf("decided_by")], "", "a pending request has no decider yet");
+  assert.equal(pr[head.indexOf("requested_by")], "lena");
+});
+
+test("N1: a saved Burp group under the shared extension ID moves to the finding the app showed (its first row)", () => {
+  const H = "web.lab", base = { tool: "Burp Suite", host: H, port: 80, url: "/xss_s", batch: 1 };
+  const old = [
+    { ...base, name: "Cross-site scripting (reflected)", pluginId: "burp:134217728" },
+    { ...base, name: "Input returned in response (reflected)", pluginId: "burp:134217728" },
+    { ...base, name: "Cross-site scripting (reflected)", pluginId: "burp:134217728" },
+  ].map((x) => ({ ...x, key: core.fingerprint(x) }));
+  assert.equal(new Set(old.map((x) => x.key)).size, 1, "before: one key for the group");
+  const fresh = [
+    { ...base, batch: 2, name: "Cross-site scripting (reflected)", pluginId: "burp:134217728:cross-site scripting (reflected)@parameter:txtName", prevPluginId: "burp:134217728" },
+    { ...base, batch: 2, name: "Input returned in response (reflected)", pluginId: "burp:134217728:input returned in response (reflected)@parameter:txtName", prevPluginId: "burp:134217728" },
+    { ...base, batch: 2, name: "Cross-site scripting (reflected)", pluginId: "burp:134217728:cross-site scripting (reflected)@cookie:security", prevPluginId: "burp:134217728" },
+  ];
+  const mig = core.migrateKeys(old, [{ id: 1, file: "burp.xml" }], fresh);
+  assert.equal(mig.map[old[0].key], core.fingerprint(fresh[0]), "notes go to the XSS in txtName, the first row, not the last match");
+});
+
+test("N9: an import that would take the saved findings past the server's limit is refused before anything changes", () => {
+  assert.equal(core.MAX_SAVE_BYTES, 64 * 1024 * 1024, "same as MAX_BYTES in server.mjs");
+  const srv = readFileSync(new URL("../server/server.mjs", import.meta.url), "utf8");
+  assert.match(srv, /const MAX_BYTES =\s*64 \*\s*1024 \*\s*1024/, "server limit unchanged");
+  const f = (i) => ({ id: "u" + i, key: "h|" + i, batch: 1, name: "Finding " + i, host: "10.0.0.1", sev: "low", desc: "x".repeat(500), extra: "not saved" });
+  const doc = (rows) => ({ v: 2, keyV: 2, seq: 1, batches: [{ id: 1 }], data: core.slimRows(rows) });
+  assert.equal(core.slimRows([f(1)])[0].extra, undefined, "only the saved fields");
+  assert.equal(core.overSaveLimit(doc([f(1), f(2)]), 100000), 0, "small: fits");
+  const n = core.overSaveLimit(doc(Array.from({ length: 300 }, (_, i) => f(i))), 100000);
+  assert.ok(n > 100000, "too big: the size is reported (" + n + ")");
+  /* multi-byte text counts in bytes, as the server counts it */
+  assert.ok(core.overSaveLimit({ s: "é".repeat(60000) }, 100000) > 100000);
+});
+
+test("N14: a bulk audit entry past the server's limits (50 refs, 4000 characters) is split into parts, nothing cut", () => {
+  assert.deepEqual(core.auditParts("Bulk status Done · 2 findings: a; b", ["k1", "k2"]), [{ detail: "Bulk status Done · 2 findings: a; b", ref: ["k1", "k2"] }], "small: one entry as before");
+  const keys = Array.from({ length: 120 }, (_, i) => "host" + i + "|22|nessus:1");
+  const p = core.auditParts("Bulk status Done · 120 findings: x", keys);
+  assert.equal(p.length, 3);
+  assert.deepEqual(p.flatMap((x) => x.ref), keys, "every finding keeps the entry on its Activity");
+  assert.ok(p.every((x) => x.ref.length <= 50 && x.detail.length <= 4000));
+  assert.match(p[2].detail, /\(part 3 of 3\)$/);
+  const long = "Bulk tickets " + Array.from({ length: 900 }, (_, i) => "SEC-" + String(i).padStart(4, "0")).join(", ");
+  const q = core.auditParts(long, keys.slice(0, 10));
+  assert.ok(q.length >= 3 && q.every((x) => x.detail.length <= 4000));
+  assert.equal(q.map((x) => x.detail.replace(/ \(part \d+ of \d+\)$/, "")).join(""), long, "the whole detail is kept across parts");
+  assert.equal(core.auditParts("one", "k1")[0].ref, "k1");
+});
+
+test("N15: end-of-life and outdated software aren't tagged ATT&CK T1592 Reconnaissance; banners and disclosures still are", () => {
+  const id = (name, desc) => (core.attackOf({ name, desc }, null) || {}).id;
+  assert.notEqual(id("Debian Linux 9 End of Life", "The remote host runs Debian version 9, which is no longer supported."), "T1592");
+  assert.notEqual(id("Unix Operating System Unsupported Version Detection", "The operating system version is no longer supported."), "T1592");
+  assert.notEqual(id("PHP 7.4 Outdated", "The version of PHP installed is older than 8.1."), "T1592", "'version' in the text alone isn't reconnaissance");
+  assert.equal(id("HTTP Server Banner Disclosure", "The server reveals its banner."), "T1592");
+  assert.equal(id("X-Powered-By Header Information Leak", ""), "T1592");
+  assert.equal(id("Web Server Directory Listing", ""), "T1592");
+  assert.equal(id("OS Detection Consolidation and Reporting", ""), "T1592", "service and OS detection gather host information");
+  assert.notEqual(id("Operating System (OS) End of Life (EOL) Detection", ""), "T1592");
+  assert.notEqual(id("lodash 2.4.2 · Prototype Pollution", "Versions of lodash before 4.17.21 are vulnerable"), "T1592");
+  assert.equal(core.attackOf({ name: "Apache Struts RCE", desc: "" }, { exposure: "internet" }).id, "T1190", "other rules unchanged");
+});
+
+test("N8: the dev server listens on loopback only and checks the Host header", () => {
+  const cfg = readFileSync(new URL("../vite.config.ts", import.meta.url), "utf8");
+  const server = cfg.slice(cfg.indexOf("server:"), cfg.indexOf("build:"));
+  assert.doesNotMatch(server, /host:\s*["']0\.0\.0\.0["']/, "not every interface (Docker passes --host itself)");
+  assert.doesNotMatch(server, /allowedHosts:\s*true/, "Host header checked (DNS rebinding)");
+});
+
+test("D6: a null finding or scan in saved data is skipped on load instead of crashing the app", () => {
+  const good = { batch: 1, host: "10.0.0.5", tool: "Nessus", name: "a", sev: "high", key: "k" };
+  const saved = { v: 2, keyV: 2, data: [good, null, 7], batches: [{ id: 1, date: "2026-12-01" }, null] };
+  const m = core.migrateScans({ scans: saved });
+  assert.equal(m.data.length, 1);
+  assert.equal(m.batches.length, 1);
+  assert.equal(m.dropped, 3);
+  assert.equal(core.runEngine(m.data, m.batches).data.length, 1, "the engine runs on what's left");
+  const clean = { v: 2, data: [good], batches: [{ id: 1 }] };
+  assert.equal(core.cleanScans(clean), clean, "clean data is passed through untouched");
+});
+
 test("B-06: one vulnerability from five scanners is one finding, even when one lists an extra CVE", () => {
   const tools = [["Nessus", "nessus:50001"], ["Nexpose", "nexpose:x"], ["Nmap", "nmap:x"], ["OpenVAS", "oid:1.3.6"], ["Qualys", "qid:27311"]];
   const rows = tools.map(([tool, pluginId], i) => ({
@@ -782,15 +1245,8 @@ test("SYNC-03: csvCell neutralizes formula injection with leading spaces, tabs, 
 /* -------------------------------------------------------------------------- */
 /* Layer 4: Server API & Security Hardening Tests                             */
 /* -------------------------------------------------------------------------- */
-console.log("\n[4] Server API Security Tests (Isolated SQLite Database)");
+console.log("\n[4] Server API Security Tests (isolated Postgres database)");
 
-// Set up temporary isolated DB for API tests
-process.env.DB_PATH = join(
-  mkdtempSync(join(tmpdir(), "vl-audit-reg-")),
-  "test.db",
-);
-delete process.env.DATABASE_URL;
-delete process.env.POSTGRES_HOST;
 process.env.VL_QUIET = "1";
 
 const {
@@ -1340,6 +1796,8 @@ await asyncTest(
           },
         },
       },
+      /* Default holds more than this backup: confirmed, as the restore screen does after showing the numbers (D10) */
+      allowShrink: true,
     };
 
     const res = await admin("/api/workspaces/Default/import", {
@@ -1768,6 +2226,68 @@ await asyncTest(
 );
 
 await asyncTest(
+  "LAG stage 6: an instance backup is JSON lines (one row per scan part), and a file cut short fails verification",
+  async () => {
+    const { createBackup, verifyBackupFile } = await import("../scripts/backup.mjs");
+    const { gunzipSync, gzipSync } = await import("node:zlib");
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const { createHash } = await import("node:crypto");
+    const dir = join(mkdtempSync(join(tmpdir(), "vl-dr-lines-")), "backups");
+    const res = await createBackup({ out: dir, secret: "secret-lines" });
+    const lines = gunzipSync(readFileSync(res.targetPath)).toString("utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines[0].format, 3);
+    assert.equal(lines[0].data.scanParts, undefined, "scan parts aren't in the manifest");
+    const end = lines[lines.length - 1];
+    assert.equal(end.end, true);
+    assert.equal(lines.filter((l) => l.t === "vl_scan_parts").length, end.rows.vl_scan_parts);
+    /* the last line dropped and the companion files rewritten to match: still refused */
+    const cut = gzipSync(Buffer.from(lines.slice(0, -1).map((l) => JSON.stringify(l)).join("\n") + "\n"));
+    writeFileSync(res.targetPath, cut);
+    writeFileSync(res.targetPath + ".sha256", createHash("sha256").update(cut).digest("hex") + "  x\n");
+    const { createHmac } = await import("node:crypto");
+    writeFileSync(res.targetPath + ".hmac", createHmac("sha256", "secret-lines").update(cut).digest("hex") + "  x\n");
+    await assert.rejects(() => verifyBackupFile(res.targetPath, { secret: "secret-lines" }), /cut short/);
+  },
+);
+
+await asyncTest(
+  "LAG stage 6: a backup file swapped between its check and the restore restores nothing",
+  async () => {
+    const bk = await import("../scripts/backup.mjs");
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const dir = join(mkdtempSync(join(tmpdir(), "vl-dr-swap-")), "backups");
+    const res = await bk.createBackup({ out: dir, secret: "secret-swap" });
+    const good = readFileSync(res.targetPath);
+    const ws0 = (await admin("/api/workspaces")).data.length;
+    /* another valid backup (one more workspace) put in its place right after the check */
+    assert.equal((await admin("/api/workspaces", { method: "POST", body: { name: "Swap Extra" } })).status, 201);
+    const other = readFileSync((await bk.createBackup({ out: dir, filename: "other.json.gz", secret: "secret-swap" })).targetPath);
+    /* the file is swapped the moment the check is done (it logs its result), before the restore reads it again */
+    let swapped = false;
+    const log0 = console.log;
+    console.log = (...a) => {
+      if (!swapped && /BACKUP INTEGRITY VERIFIED/.test(String(a[0]))) {
+        writeFileSync(res.targetPath, other);
+        swapped = true;
+      }
+      return log0(...a);
+    };
+    try {
+      await assert.rejects(bk.restoreBackupFile(res.targetPath, { secret: "secret-swap" }), /changed between its check and the restore/);
+    } finally {
+      console.log = log0;
+    }
+    assert.ok(swapped && good.length);
+    /* nothing restored: the extra workspace (only in the swapped-in file and in the live data) is still here, and
+       the session survived (a restore would have signed everyone out) */
+    const after = await admin("/api/workspaces");
+    assert.equal(after.status, 200);
+    assert.equal(after.data.length, ws0 + 1);
+    await admin("/api/workspaces/Swap%20Extra", { method: "DELETE" });
+  },
+);
+
+await asyncTest(
   "OWASP-A07: verifyPassword strictly rejects zero-length hashes and malformed scrypt strings",
   async () => {
     // Empty hash bypass attempt
@@ -1928,6 +2448,32 @@ test("OWASP-A04: checkRemediation rejects unilateral VEX false positive approval
       [{ cve: "junk", product: "x", status: "not_affected" }],
     );
   }, /An approval has to be recorded in your own name|Separation of duties/i);
+  // a statement made for one finding (the scanner marked it false positive) covers that finding only
+  const keyed = [{ cve: "h|80|zap:1", key: "h|80|zap:1", product: "", status: "not_affected" }];
+  const noCve = new Map([["h|80|zap:1", { sev: "medium", kev: false, cves: [], scanFp: true }], ["h|80|zap:2", { sev: "medium", kev: false, cves: [] }]]);
+  assert.doesNotThrow(() => {
+    checkRemediation(oldGov, { "h|80|zap:1": { state: "fp", by: "VEX", vexId: "h|80|zap:1|" } },
+      { username: "alice", role: "Administrator" }, policy, noCve, today, keyed);
+  }, "the scanner's own false positive was refused");
+  assert.throws(() => {
+    checkRemediation(oldGov, { "h|80|zap:2": { state: "fp", by: "VEX", vexId: "h|80|zap:1|" } },
+      { username: "alice", role: "Administrator" }, policy, noCve, today, keyed);
+  }, /An approval has to be recorded in your own name|Separation of duties/i);
+  // …and only while the scanner's newest scan marks it: a forged statement for an unmarked finding is refused
+  assert.throws(() => {
+    checkRemediation(oldGov, { "h|80|zap:2": { state: "fp", by: "VEX", vexId: "h|80|zap:2|" } },
+      { username: "alice", role: "Administrator" }, policy, noCve, today,
+      [{ cve: "h|80|zap:2", key: "h|80|zap:2", product: "", status: "not_affected" }]);
+  }, /An approval has to be recorded in your own name|Separation of duties/i);
+  const ff = findingFacts({ data: [{ key: "a", batch: 1, sev: "low", scanFp: "x" }, { key: "a", batch: 2, sev: "low" }, { key: "b", batch: 2, sev: "low", scanFp: "x" }, { key: "b", batch: 1, sev: "low" }] });
+  assert.equal(ff.get("a").scanFp, false, "live in the newest scan");
+  assert.equal(ff.get("b").scanFp, true, "marked in the newest scan");
+  // a Lead's import lifts a VEX dismissal when the result is live again (reopening hides nothing), not an approved one
+  const vexFp = { "h|80|zap:1": { state: "fp", by: "VEX", vexId: "h|80|zap:1|", reason: "r" } };
+  assert.doesNotThrow(() => checkRemediation(vexFp, { "h|80|zap:1": { vexLiftedAt: "2026-10-12T00:00:00Z" } },
+    { username: "bob", role: "Remediation Lead" }, policy, noCve, today, keyed));
+  assert.throws(() => checkRemediation({ "h|80|zap:1": Object.assign({ approvedBy: "alice" }, vexFp["h|80|zap:1"]) }, { "h|80|zap:1": { vexLiftedAt: "2026-10-12T00:00:00Z" } },
+    { username: "bob", role: "Remediation Lead" }, policy, noCve, today, keyed), /Only an administrator/);
 });
 
 test("BUG-P05-01: someone else's pending renewal doesn't block my save on another finding", () => {
@@ -2097,13 +2643,21 @@ await asyncTest(
   },
 );
 
-test("OWASP-A03: XML parser rejects external DTD SYSTEM and PUBLIC declarations", () => {
+test("OWASP-A03: an external DTD never reaches the XML parser: a bare reference is dropped (I7), one with an internal subset is refused", () => {
   const dtdXml = `<?xml version="1.0"?>
 <!DOCTYPE test SYSTEM "http://127.0.0.1:8080/evil.dtd">
 <scan><item>test</item></scan>`;
-  assert.throws(() => {
-    core.parseScanText("test.xml", dtdXml);
-  }, /XML entity declarations.*forbidden/i);
+  const seen = [], prev = globalThis.DOMParser;
+  globalThis.DOMParser = class { parseFromString(t) { seen.push(t); throw new Error("stop"); } };
+  try {
+    assert.throws(() => core.parseScanText("test.xml", dtdXml), /stop/);
+    assert.equal(seen.length, 1);
+    assert.ok(!/DOCTYPE|evil\.dtd/i.test(seen[0]), "the parser got the DTD reference");
+    assert.throws(() => core.parseScanText("t2.xml", dtdXml.replace("evil.dtd\">", 'evil.dtd" [<!ELEMENT a ANY>]>')), /XML entity declarations.*forbidden/i);
+    assert.throws(() => core.parseScanText("t3.xml", '<?xml version="1.0"?><!DOCTYPE t [<!ENTITY x SYSTEM "file:///etc/passwd">]><scan>&x;</scan>'), /XML entity declarations.*forbidden/i);
+  } finally {
+    globalThis.DOMParser = prev;
+  }
 });
 
 test("BUG-P11-06: repacked dashboard keeps list order as visual order, without overlaps", () => {
@@ -2117,6 +2671,61 @@ test("BUG-P11-06: repacked dashboard keeps list order as visual order, without o
 });
 
 srv.close();
+
+await asyncTest("D1: two people saving the same store both keep their changes, and the other's save shows up", async () => {
+  const sb = await build({
+    stdin: { contents: 'export * from "./src/lib/store";', resolveDir: process.cwd(), loader: "ts" },
+    bundle: true, format: "esm", platform: "node", write: false, logLevel: "error", tsconfig: "tsconfig.json",
+  });
+  const S = await import("data:text/javascript;base64," + Buffer.from(sb.outputFiles[0].text).toString("base64"));
+  /* merge rules */
+  assert.deepEqual(S.merge3({ a: 1, b: 1 }, { a: 2, b: 1 }, { a: 1, b: 3 }).value, { a: 2, b: 3 });
+  assert.deepEqual(S.merge3({ a: 1 }, { a: 2 }, { a: 3 }), { value: { a: 2 }, conflicts: 1 }, "same value changed by both: ours, reported");
+  assert.deepEqual(S.merge3({ k: { x: 1 } }, {}, { k: { x: 2 } }).value, { k: { x: 2 } }, "deleted here but changed there: kept");
+  assert.deepEqual(S.merge3({ k: { x: 1 }, j: 1 }, { j: 1 }, { k: { x: 1 }, j: 1 }).value, { j: 1 }, "deleted here, untouched there: deleted");
+  assert.deepEqual(
+    S.merge3({ n: [{ id: 1, t: "a" }] }, { n: [{ id: 1, t: "a" }, { id: 2, t: "mine" }] }, { n: [{ id: 1, t: "a" }, { id: 3, t: "theirs" }] }).value.n.map((x) => x.id),
+    [1, 3, 2],
+  );
+  /* the store client against a fake server: Bob saves in between */
+  const srv = { remediation: { data: { k1: { state: "open" }, k2: {} }, version: 1, by: "ann" } };
+  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (path, init = {}) => {
+    const u = String(path).replace(/\?parts=1(&maxRows=\d+)?$/, ""), m = init.method || "GET";
+    if (u.startsWith("/api/audit/")) return json(200, { entries: [], total: 0 });
+    if (u === "/api/evidence/Default") return json(200, []);
+    if (u === "/api/stores/Default" && m === "GET") return json(200, srv);
+    if (u === "/api/store-versions/Default") return json(200, Object.fromEntries(Object.entries(srv).map(([k, v]) => [k, { version: v.version, by: v.by }])));
+    const sm = /^\/api\/stores\/Default\/(\w+)$/.exec(u);
+    if (sm && m === "GET") return json(200, srv[sm[1]]);
+    if (sm && m === "PUT") {
+      const b = JSON.parse(init.body), cur = srv[sm[1]] || { data: null, version: 0 };
+      if (b.version !== cur.version) return json(409, { error: "conflict", code: "conflict", version: cur.version, data: cur.data, by: cur.by });
+      srv[sm[1]] = { data: b.data, version: cur.version + 1, by: "ann" };
+      return json(200, { version: cur.version + 1 });
+    }
+    return json(404, { error: "no " + u });
+  };
+  try {
+    const events = [];
+    S.P.on((e) => events.push(e));
+    await S.P.loadAll();
+    srv.remediation = { data: { k1: { state: "open" }, k2: { owner: "bob", notes: [{ id: "n1", text: "bob's note", at: "2026-12-30T10:00:00Z" }] } }, version: 2, by: "bob" };
+    assert.equal(await S.P.save("remediation", { k1: { state: "progress" }, k2: {} }), true, "saved after merging");
+    assert.deepEqual(srv.remediation.data, { k1: { state: "progress" }, k2: { owner: "bob", notes: [{ id: "n1", text: "bob's note", at: "2026-12-30T10:00:00Z" }] } });
+    assert.ok(events.some((e) => e.type === "merged" && e.store === "remediation"), "the screen is told");
+    assert.equal(await S.P.save("remediation", { ...srv.remediation.data, k1: { state: "progress", owner: "ann" } }), true, "later edits still save");
+    assert.equal(srv.remediation.data.k1.owner, "ann");
+    srv.remediation = { data: { ...srv.remediation.data, k3: { owner: "bob" } }, version: srv.remediation.version + 1, by: "bob" };
+    await S.P.poll();
+    const last = events.filter((e) => e.type === "merged").pop();
+    assert.equal(last.data.k3.owner, "bob", "someone else's save shows up without a reload");
+    assert.ok(!events.some((e) => e.type === "conflict"));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
 
 console.log(`\nRegression Suite Complete: ${passed} passed, ${failed} failed.`);
 if (failed > 0) {

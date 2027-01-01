@@ -1,10 +1,12 @@
+import { requirePg } from "./pg.mjs";
+requirePg("tests/test-module3-workflows.mjs");
 /**
  * tests/test-module3-workflows.mjs
  *
  * Deterministic verification suite for Module 3: Automated Remediation & Approval Workflows
  *   [1] Cryptographic Token, HMAC & Retest Correlation Unit Tests (server/workflows/approval.mjs)
  *   [2] n8n Workflow JSON Validation (docker/n8n/workflows/*.json)
- *   [3] Live Server Workflow A, B, C E2E & RBAC Tests (server/server.mjs over isolated SQLite)
+ *   [3] Live Server Workflow A, B, C E2E & RBAC Tests (server/server.mjs over an isolated Postgres database)
  *   [4] UI SSR Check (Priority.tsx & Retest.tsx via esbuild + ReactDOMServer.renderToStaticMarkup)
  */
 
@@ -80,8 +82,11 @@ await build({
     contents: `
       export * as React from "react";
       export { renderToStaticMarkup } from "react-dom/server";
-      export { Priority } from "./src/app/views/priority/Priority";
+      export { Priority, approvalReasoning } from "./src/app/views/priority/Priority";
       export { Retest } from "./src/app/views/retest/Retest";
+      export { approvalHistoryRows, remediationPlanRows } from "./src/app/views/report/utils";
+      export { approvalNotices } from "./src/app/components/Inbox";
+      export { splitFacts } from "./src/app/views/findings/Detail";
     `,
     resolveDir: process.cwd(),
     sourcefile: "mod3-ssr-entry.ts",
@@ -305,11 +310,12 @@ await check("CORRELATE-01: correlateRetestFindings detects still_open via (asset
  * ============================================================================ */
 console.log("\n--- Section 2: n8n Workflow JSON Validation ---");
 
-await check("N8N-JSON-01: All 3 n8n workflow JSONs are valid, secret-free, documented, and have retry/error branches", async () => {
+await check("N8N-JSON-01: All 4 n8n workflow JSONs are valid, secret-free, documented, and have retry/error branches", async () => {
   const workflowFiles = [
     "critical-approval.json",
     "escalation.json",
     "retest-scheduler.json",
+    "approval-outcome.json",
   ];
   const secretPatterns = [
     /\bsk-[A-Za-z0-9_-]{16,}\b/,
@@ -414,6 +420,52 @@ await check("N8N-JSON-01: All 3 n8n workflow JSONs are valid, secret-free, docum
   }
 });
 
+/* scripts/n8n-setup.sh against a fake `docker` on PATH: a failed step, a workflow left inactive or a webhook not
+   registered ends it with a non-zero exit and no "n8n ready"; only a clean run says ready */
+await check("WF-SETUP: n8n-setup.sh fails loudly on a failed step and checks the workflows are active", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { writeFileSync, chmodSync, readdirSync } = await import("node:fs");
+  const bin = makeTempDir("vl-fakedocker-");
+  const wfDir = new URL("../docker/n8n/workflows/", import.meta.url).pathname;
+  const ids = readdirSync(wfDir).map((f) => JSON.parse(readFileSync(join(wfDir, f), "utf8")).id);
+  /* FAIL_AT: a word of the step to fail; INACTIVE: an id list:workflow leaves out; BADHOOK: the probe fails */
+  writeFileSync(
+    join(bin, "docker"),
+    `#!/bin/sh
+args="$*"
+case "$args" in *"ps --status"*) echo n8n; exit 0;; esac
+if [ -n "$FAIL_AT" ]; then case "$args" in *"$FAIL_AT"*) echo "boom: $FAIL_AT" >&2; exit 3;; esac; fi
+case "$args" in *"list:workflow"*) for i in $IDS; do [ "$i" = "$INACTIVE" ] || echo "$i"; done; exit 0;; esac
+case "$args" in *"webhook/"*) [ -z "$BADHOOK" ] || { echo "webhook not registered: x" >&2; exit 1; }; exit 0;; esac
+exit 0
+`,
+  );
+  chmodSync(join(bin, "docker"), 0o755);
+  const run = (env) =>
+    spawnSync("sh", [new URL("../scripts/n8n-setup.sh", import.meta.url).pathname], {
+      env: Object.assign({}, process.env, { PATH: bin + ":" + process.env.PATH, N8N_WEBHOOK_SECRET: "test-secret", IDS: ids.join(" "), FAIL_AT: "", INACTIVE: "", BADHOOK: "" }, env),
+      encoding: "utf8",
+      timeout: 30000,
+    });
+  for (const [why, env] of [
+    ["import fails", { FAIL_AT: "import:credentials" }],
+    ["copy fails", { FAIL_AT: " cp " }],
+    ["restart fails", { FAIL_AT: "restart" }],
+    ["a workflow is not active", { INACTIVE: ids.find((i) => i !== "vlErrorAlerts001") }],
+    ["a webhook is not registered", { BADHOOK: "1" }],
+  ]) {
+    const r = run(env);
+    assert.notEqual(r.status, 0, why + ": exit code");
+    assert.ok(!/n8n ready/.test(r.stdout), why + ": must not say ready\n" + r.stdout);
+    assert.match(r.stderr, /n8n setup FAILED/, why);
+  }
+  const ok = run({});
+  assert.equal(ok.status, 0, "clean run: " + ok.stderr);
+  assert.match(ok.stdout, /n8n ready/);
+  /* the error-alerts workflow only has an Error Trigger: it is not required to be active */
+  assert.equal(run({ INACTIVE: "vlErrorAlerts001" }).status, 0);
+});
+
 /* ============================================================================
  * SECTION 3: Live Server Workflow A, B, C E2E & RBAC Tests
  * ============================================================================ */
@@ -421,10 +473,8 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
 
 {
   const srvDir = makeTempDir("vl-m3-srv-");
-  delete process.env.DATABASE_URL;
   delete process.env.POSTGRES_URL;
   delete process.env.POSTGRES_HOST;
-  process.env.DB_PATH = join(srvDir, "m3.db");
   process.env.VL_QUIET = "1";
   process.env.VL_TEST = "1";
   process.env.VL_OFFLINE = "1";
@@ -432,6 +482,7 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
 
   /* stub n8n: the signed links only travel in the webhook payload (the approver's mail), never in the API reply */
   const n8nLinks = new Map();
+  const n8nOutcomes = new Map();
   const n8nStub = createServer((rq, rs) => {
     let raw = "";
     rq.on("data", (c) => (raw += c));
@@ -439,6 +490,7 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
       try {
         const p = JSON.parse(raw);
         if (p.approvalId && p.approveUrl) n8nLinks.set(p.approvalId, p);
+        if (p.event === "approval_decided") n8nOutcomes.set(p.approvalId, p);
       } catch (_) {}
       rs.writeHead(200, { "content-type": "application/json" });
       rs.end('{"ok":true}');
@@ -447,6 +499,8 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
   await new Promise((r) => n8nStub.listen(0, "127.0.0.1", r));
   n8nStub.unref();
   process.env.N8N_WEBHOOK_URL = "http://127.0.0.1:" + n8nStub.address().port + "/webhook/critical";
+  process.env.N8N_OUTCOME_WEBHOOK_URL = "http://127.0.0.1:" + n8nStub.address().port + "/webhook/outcome";
+  process.env.APPROVAL_NOTIFY_EMAIL = "secops-team@corp.example";
 
   const { handler, verifyAuditChain, q: dbq } = await import("../server/server.mjs");
   const srv = createServer(handler);
@@ -985,6 +1039,119 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
     assert.ok(JSON.stringify(failed).includes("SMTP 554"), "the error reason is kept");
   });
 
+  /* the second approver decides from the escalation mail: links of their own (only in n8n's call), the decision is
+     recorded as them, the approver's links stop once it is settled, and the outcome mail goes to both and the team */
+  await check("WF-B-SECOND-01: the second approver gets their own links, and the decision records who decided", async () => {
+    const wh = { "x-vaptlens-webhook-secret": process.env.N8N_WEBHOOK_SECRET };
+    /* a workspace of its own: the later checks count Default's approvals and retests */
+    const WSN = "Second Approver";
+    assert.ok((await admin("/api/workspaces", { method: "POST", body: { name: WSN } })).status < 300);
+    const list = async () => (await admin("/api/approvals?workspace=" + encodeURIComponent(WSN))).data.approvals;
+    const t = (u) => new URL(u).searchParams.get("token");
+    /* the outcome mail goes out after the reply: wait for it */
+    const until = async (fn, ms = 3000) => {
+      for (let i = 0; i < ms / 50; i++) {
+        const v = await fn();
+        if (v) return v;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return fn();
+    };
+    const mk = async (title) => {
+      const r = await admin("/api/approvals/request", {
+        method: "POST",
+        body: { workspace: WSN, findingId: "f-" + title, title, severity: "critical", riskScore: 93, assetRef: "HOST-SA-01", aiReasoning: "Reachable from the internet; KEV listed.", approverEmail: "primary-mgr@corp.example", secondaryApproverEmail: "vp-security@corp.example" },
+      });
+      assert.equal(r.status, 201);
+      return r.data.approvalId;
+    };
+    const id = await mk("Second approver");
+    const primary = n8nLinks.get(id);
+    /* a signed-in check never sees links (the requester must not get them) and mints nothing */
+    const preview = await admin("/api/approvals/escalate", { method: "POST", body: { workspace: WSN, force: true } });
+    const pv = preview.data.escalated.find((x) => x.approvalId === id);
+    assert.ok(pv && !pv.approveUrl && !pv.rejectUrl, "no links for a session caller");
+    const esc = await anon("/api/approvals/escalate", { method: "POST", headers: wh, body: { workspace: WSN, force: true } });
+    const item = esc.data.escalated.find((x) => x.approvalId === id);
+    assert.equal(item.secondaryApproverEmail, "vp-security@corp.example");
+    assert.ok(item.approveUrl.startsWith(base + "/approve.html?token="), "links point at the app the request came from: " + item.approveUrl);
+    assert.ok(item.rejectUrl && item.expiresAt);
+    assert.equal(item.aiReasoning, "Reachable from the internet; KEV listed.");
+    assert.equal((await anon("/api/approvals/webhook", { method: "POST", headers: wh, body: { approvalId: id, event: "escalation_email_sent" } })).status, 200);
+    /* the page shows the reasoning and who the link decides as */
+    const g2 = await anon("/api/approvals/decide?format=json&token=" + encodeURIComponent(t(item.approveUrl)), { headers: { accept: "application/json" } });
+    assert.equal(g2.status, 200);
+    assert.equal(g2.data.role, "secondary");
+    assert.equal(g2.data.decidingAs, "vp-security@corp.example");
+    assert.equal(g2.data.aiReasoning, "Reachable from the internet; KEV listed.");
+    const g1 = await anon("/api/approvals/decide?format=json&token=" + encodeURIComponent(t(primary.approveUrl)), { headers: { accept: "application/json" } });
+    assert.equal(g1.data.role, "primary", "the approver's own links keep working after the escalation");
+    assert.equal(g1.data.decidingAs, "primary-mgr@corp.example");
+    const d = await anon("/api/approvals/decide", { method: "POST", body: { token: t(item.approveUrl), reason: "VP sign-off" } });
+    assert.equal(d.status, 200);
+    assert.equal(d.data.decidedBy, "vp-security@corp.example");
+    const saved = (await list()).find((a) => a.id === id);
+    assert.equal(saved.decided_by, "vp-security@corp.example");
+    assert.equal(saved.status, "approved");
+    assert.equal((await anon("/api/approvals/decide", { method: "POST", body: { token: t(primary.rejectUrl) } })).status, 409, "settled: the approver's link can't decide again");
+    const after = await anon("/api/approvals/decide?format=json&token=" + encodeURIComponent(t(primary.rejectUrl)), { headers: { accept: "application/json" } });
+    assert.equal(after.data.status, "approved");
+    assert.equal(after.data.decidedBy, "vp-security@corp.example");
+    /* the outcome mail: both approvers and the team address, after the decision */
+    const out = await until(() => n8nOutcomes.get(id));
+    assert.ok(out, "outcome mail dispatched");
+    assert.equal(out.decision, "approved");
+    assert.equal(out.decidedBy, "vp-security@corp.example");
+    assert.equal(out.notifyEmails, "primary-mgr@corp.example, vp-security@corp.example, secops-team@corp.example");
+    assert.ok(out.ticketRef);
+
+    /* the approver decides first: recorded as the approver; the second approver's links then refuse */
+    const id2 = await mk("Primary first");
+    const esc2 = await anon("/api/approvals/escalate", { method: "POST", headers: wh, body: { workspace: WSN, force: true } });
+    const item2 = esc2.data.escalated.find((x) => x.approvalId === id2);
+    const r2 = await anon("/api/approvals/decide", { method: "POST", body: { token: t(n8nLinks.get(id2).rejectUrl), disposition: "false_positive" } });
+    assert.equal(r2.status, 200);
+    assert.equal(r2.data.decidedBy, "primary-mgr@corp.example");
+    assert.equal((await anon("/api/approvals/decide", { method: "POST", body: { token: t(item2.approveUrl) } })).status, 409);
+    /* not escalated (no escalation mail went out): the second approver isn't mailed the outcome */
+    assert.equal((await until(() => n8nOutcomes.get(id2))).notifyEmails, "primary-mgr@corp.example, secops-team@corp.example");
+
+    /* escalated before this change (no link_base, no second pair): a Resend keeps the address, n8n's next run mints the
+       second approver's links once, and not again after that */
+    const id5 = await mk("Escalated earlier");
+    await dbq("UPDATE vl_approvals SET status = 'escalated', escalated_at = $1, link_base = NULL, secondary_approve_token_hash = NULL, secondary_reject_token_hash = NULL WHERE id = $2", [new Date().toISOString(), id5]);
+    const before5 = (await anon("/api/approvals/escalate", { method: "POST", headers: wh, body: { workspace: WSN } })).data.escalated.find((x) => x.approvalId === id5);
+    assert.equal(before5, undefined, "no address to build links from yet");
+    assert.equal((await admin("/api/approvals/" + id5 + "/resend", { method: "POST", body: {} })).status, 200);
+    const item5 = (await anon("/api/approvals/escalate", { method: "POST", headers: wh, body: { workspace: WSN } })).data.escalated.find((x) => x.approvalId === id5);
+    assert.ok(item5 && item5.approveUrl, "links minted for the earlier escalation");
+    assert.equal((await anon("/api/approvals/escalate", { method: "POST", headers: wh, body: { workspace: WSN } })).data.escalated.find((x) => x.approvalId === id5), undefined, "only once");
+    assert.equal((await anon("/api/approvals/decide", { method: "POST", body: { token: t(item5.rejectUrl) } })).data.decidedBy, "vp-security@corp.example");
+
+    /* a cancelled request: the second approver's links stop too */
+    const id3 = await mk("Cancelled");
+    const item3 = (await anon("/api/approvals/escalate", { method: "POST", headers: wh, body: { workspace: WSN, force: true } })).data.escalated.find((x) => x.approvalId === id3);
+    assert.equal((await admin("/api/approvals/" + id3 + "/cancel", { method: "POST", body: {} })).status, 200);
+    assert.equal((await anon("/api/approvals/decide", { method: "POST", body: { token: t(item3.approveUrl) } })).status, 400);
+
+    /* the outcome mail fails (n8n down): the decision stands, the failure is in the audit trail */
+    const keep = process.env.N8N_OUTCOME_WEBHOOK_URL;
+    process.env.N8N_OUTCOME_WEBHOOK_URL = "http://127.0.0.1:1/webhook/outcome";
+    try {
+      const id4 = await mk("Outcome down");
+      const r4 = await anon("/api/approvals/decide", { method: "POST", body: { token: t(n8nLinks.get(id4).approveUrl) } });
+      assert.equal(r4.status, 200);
+      assert.equal((await list()).find((a) => a.id === id4).status, "approved");
+      const au = await until(async () => {
+        const j = JSON.stringify((await admin("/api/audit/" + encodeURIComponent(WSN))).data);
+        return /approval_outcome_failed/.test(j) ? j : null;
+      }, 5000);
+      assert.ok(au &&/APPROVAL_DISPATCH_FAILED[\s\S]*approval_outcome_failed|approval_outcome_failed[\s\S]*APPROVAL_DISPATCH_FAILED/.test(au), "the failed outcome mail is logged");
+    } finally {
+      process.env.N8N_OUTCOME_WEBHOOK_URL = keep;
+    }
+  });
+
   await check("WF-C-RETEST-01: POST /api/retests/check marks due; follow-up scans correlate still_open and fixed", async () => {
     // Transition scheduled retest -> due
     const dueRes = await admin("/api/retests/check", {
@@ -1161,6 +1328,85 @@ console.log("\n--- Section 3: Live Server Workflow A, B, C E2E & RBAC ---");
   await new Promise((r) => srv.close(r));
 }
 
+/* the report's approval history and remediation plan (Word, PDF and HTML are built from these rows), and the
+   Inbox's notifications: pending and escalated approvals, outcomes, retests due */
+await check("UI-REPORT-01: approval history, remediation plan and notifications rows", async () => {
+  const gov = {
+    k1: { state: "accepted", until: "2027-03-01", requestedBy: "lead1", approvedBy: "admin2", approvedAt: "2026-12-20T10:00:00Z", reason: "WAF in front" },
+    k2: { state: null, requestedBy: "lead1", rejectedBy: "admin2", rejectedAt: "2026-12-21T09:00:00Z", rejectReason: "fix it" },
+    k3: { state: "requested", requestedState: "fp", requestedBy: "lead2", at: "2026-12-22T08:00:00Z" },
+    k4: { team: "Web team", ticket: "SEC-7" },
+  };
+  const approvals = [
+    { id: "a1", title: "Log4Shell", severity: "critical", status: "approved", requested_by: "lead1", approver_email: "m@x.io", secondary_approver_email: "s@x.io", decided_by: "s@x.io", decided_at: "2026-12-23T12:00:00Z", created_at: "2026-12-19T12:00:00Z" },
+    { id: "a2", title: "SSRF", severity: "high", status: "escalated", requested_by: "lead1", approver_email: "m@x.io", secondary_approver_email: "s@x.io", escalated_at: "2026-12-24T12:00:00Z", created_at: "2026-12-22T12:00:00Z" },
+    { id: "a3", title: "XSS", severity: "medium", status: "rejected", rejection_disposition: "false_positive", requested_by: "lead2", approver_email: "m@x.io", decided_by: "m@x.io", decided_at: "2026-12-25T12:00:00Z", created_at: "2026-12-24T12:00:00Z" },
+  ];
+  const h = ssr.approvalHistoryRows(gov, approvals, (k) => (k === "k1" ? "Weak TLS · web1" : null));
+  assert.equal(h.length, 6, JSON.stringify(h));
+  assert.equal(h[0].finding, "XSS");
+  assert.equal(h[0].decision, "Rejected (false positive)");
+  const sec = h.find((r) => r.finding === "Log4Shell");
+  assert.equal(sec.decidedBy, "s@x.io", "who really decided");
+  assert.match(h.find((r) => r.finding === "SSRF").decision, /Waiting \(escalated to s@x.io\)/);
+  const k1 = h.find((r) => r.finding === "Weak TLS · web1");
+  assert.equal(k1.decision, "Approved");
+  assert.equal(k1.decidedBy, "admin2");
+  assert.equal(h.find((r) => r.finding === "k2").decision, "Rejected");
+  assert.equal(h.find((r) => r.finding === "k3").decision, "Waiting");
+
+  const findings = [
+    { key: "k5", name: "Low thing", sev: "low", risk: 10, daysLeft: 60, host: "h1", sol: "patch" },
+    { key: "k4", name: "Log4Shell", sev: "critical", risk: 95, daysLeft: -3, host: "h2", sol: "Upgrade log4j", team: "Infra" },
+    { key: "k6", name: "Fixed one", sev: "high", risk: 80, daysLeft: 1, lifecycle: "Fixed", host: "h3" },
+    { key: "k7", name: "Info", sev: "info", risk: 0, daysLeft: 0, host: "h3" },
+  ];
+  const plan = ssr.remediationPlanRows(findings, gov, [{ title: "Log4Shell", status: "scheduled", due_at: "2027-01-07T00:00:00Z" }], "2026-12-31");
+  assert.deepEqual(plan.map((p) => p.finding), ["Log4Shell", "Low thing"], "open findings, riskiest first, no fixed or info");
+  assert.equal(plan[0].n, 1);
+  assert.equal(plan[0].owner, "Web team", "the owner set on the finding wins over the asset's");
+  assert.equal(plan[0].due, "2026-12-28 (overdue)");
+  assert.equal(plan[0].ticket, "SEC-7");
+  assert.equal(plan[0].retest, "scheduled · 2027-01-07");
+  assert.equal(plan[1].due, "2027-03-01");
+
+  const now = Date.parse("2026-12-31T00:00:00Z");
+  const notes = ssr.approvalNotices(
+    { approvals, retests: [{ id: "r1", title: "Log4Shell", status: "due", due_at: "2026-12-30T00:00:00Z", asset_ref: "HOST-1" }, { id: "r2", title: "Far", status: "scheduled", due_at: "2027-02-01T00:00:00Z" }] },
+    "2026-12-24T00:00:00Z",
+    now,
+  );
+  assert.deepEqual(notes.map((n) => n.title).sort(), ["Approved: Log4Shell", "Escalated, waiting: SSRF", "Rejected: XSS", "Retest due: Log4Shell"].sort());
+  assert.equal(notes.find((n) => n.title === "Approved: Log4Shell").read, true, "seen before the tab was last opened");
+  assert.equal(notes.find((n) => n.title === "Rejected: XSS").read, false);
+  assert.match(notes.find((n) => n.title === "Approved: Log4Shell").body, /by s@x.io/);
+
+  // a retest due in two days can be marked read: it became news a day ago, though its date is still ahead
+  const soon = [{ id: "r3", title: "Soon", status: "scheduled", due_at: "2027-01-02T00:00:00Z" }];
+  assert.equal(ssr.approvalNotices({ retests: soon }, "2026-12-29T00:00:00Z", now)[0].read, false);
+  assert.equal(ssr.approvalNotices({ retests: soon }, "2026-12-31T00:00:00Z", now)[0].read, true);
+
+  // a Nessus description keeps its text as text: neither the re-rating note nor "note the following :" is a field
+  const sp = ssr.splitFacts("Re-rated in Nessus: the plugin rates it High, a severity rule made it Critical. A file can be read. Please note the following : it needs AJP. Service: ajp13 (tcp/8009). Exploit available: yes.");
+  assert.equal(sp.prose, "Re-rated in Nessus: the plugin rates it High, a severity rule made it Critical.\n\nA file can be read. Please note the following : it needs AJP.");
+  assert.deepEqual(sp.facts.map((f) => f.label), ["Service", "Exploit available"]);
+  const long = ssr.splitFacts("Weak ciphers. The script is currently checking the following: three things. Detection result: one two three.");
+  assert.deepEqual(long.facts.map((f) => f.label), ["Detection result"], "a sentence before a colon is not a field name");
+  assert.match(long.prose, /checking the following: three things\.$/);
+  const inner = ssr.splitFacts("Read this. Permalink: a/b.js. CVSS V2: AV:N. More text. CVSS V2: AV:L. Service: http (tcp/80).");
+  assert.deepEqual(inner.facts.map((f) => f.label), ["Service"], "only the app's own labels are fields, and a repeated one is a listing");
+  assert.match(inner.prose, /Permalink: a\/b\.js\..*CVSS V2: AV:L\.$/);
+  const kept = ssr.splitFacts("Forms found.\nPath: /a\nForm id:\nPath: /b\nNOTE: the tool's own note\nPlugin family: Misc\nCea id: CEA-1\nMAC address: 00:11");
+  assert.deepEqual(kept.facts.map((f) => f.label), ["Plugin family", "Cea id", "MAC address"]);
+  assert.equal(kept.prose, "Forms found.\nPath: /a\nForm id:\nPath: /b\nNOTE: the tool's own note", "a tool's listing stays in its text");
+
+  // the approval mail carries the fix summary, and says whether an AI wrote it
+  const why = (rem) => ssr.approvalReasoning({ justification: "Reachable.", remediation: rem });
+  assert.equal(why(null), "Reachable.");
+  assert.equal(why({ summary: "Patch it.", _engine: { answered: "groq/m" } }), "Reachable.\n\nAI summary of the suggested fix (groq/m): Patch it.");
+  assert.equal(why({ summary: "Patch it.", status: "insufficient_data", _engine: { template: true } }), "Reachable.\n\nSuggested fix (local template, not AI) [needs review]: Patch it.");
+});
+
 /* ============================================================================
  * SECTION 4: UI SSR Check (Priority.tsx & Retest.tsx)
  * ============================================================================ */
@@ -1242,7 +1488,7 @@ await check("UI-SSR-01: Priority.tsx and Retest.tsx render cleanly via renderToS
     }),
   );
   assert.ok(retestHtml.includes("Re-Test Verification"));
-  assert.ok(retestHtml.includes("Scheduled Retests"));
+  assert.ok(retestHtml.includes("Scheduled re-tests"));
   assert.ok(retestHtml.includes("Check due retests"));
 });
 
