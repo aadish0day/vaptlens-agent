@@ -336,11 +336,21 @@ export function isoDay(v) {
 var NESSUS_SHOWN = ["synopsis", "description", "solution", "plugin_output", "see_also", "cve", "cwe", "xref", "attachment",
   "cvss3_base_score", "cvss_base_score", "cvss3_vector", "cvss_vector", "potential_vulnerability", "cisa-known-exploited",
   "cisa_known_exploited", "exploit_available", "exploitability_ease", "metasploit_name", "exploited_by_malware",
-  "unsupported_by_vendor", "plugin_name", "snoozed"];
+  "unsupported_by_vendor", "plugin_name", "snoozed", "cvss4_base_score", "cvss4_vector"];
 /* NS3: what Nessus's own triage did to a result, said first in its description: snoozed until a date, or re-rated
    by a rule (the severity attribute differs from the plugin's own risk factor). A result hidden in Nessus carries
-   no mark in the export, so it can't be told apart. */
+   no mark in the export, so it can't be told apart. Nessus also sets severity from its CVSS severity basis (v3/v4)
+   while risk_factor stays on v2, so a severity that matches one of the item's own scores is not a rule; a rule
+   that sets exactly such a level goes unmarked. */
 var NESSUS_RISK = { none: 0, low: 1, medium: 2, high: 3, critical: 4 };
+var NESSUS_SCORES: any = [["cvss_base_score", 10], ["cvss3_base_score", 9], ["cvss4_base_score", 9]];
+function nessusScoreLevel(it, sv) {
+  return NESSUS_SCORES.some(function (p) {
+    var t = txt(it, p[0]),
+      s = +t;
+    return t !== "" && !isNaN(s) && (s >= p[1] ? 4 : s >= 7 ? 3 : s >= 4 ? 2 : s > 0 ? 1 : 0) === sv;
+  });
+}
 function nessusTriage(it) {
   var out = [],
     sn = +txt(it, "snoozed");
@@ -350,7 +360,7 @@ function nessusTriage(it) {
   }
   var rf = txt(it, "risk_factor").toLowerCase(),
     sv = it.getAttribute("severity");
-  if (rf in NESSUS_RISK && /^[0-4]$/.test(sv || "") && NESSUS_RISK[rf] !== +sv)
+  if (rf in NESSUS_RISK && /^[0-4]$/.test(sv || "") && NESSUS_RISK[rf] !== +sv && !nessusScoreLevel(it, +sv))
     out.push("Re-rated in Nessus: the plugin rates it " + txt(it, "risk_factor") + ", a severity rule made it " + ["Info", "Low", "Medium", "High", "Critical"][+sv] + ".");
   return out.join(" ");
 }
@@ -413,6 +423,8 @@ export function parseNessus(doc) {
           sev: sevFromNum5(it.getAttribute("severity")),
           cvss: cv,
           vector: txt(it, "cvss3_vector") || txt(it, "cvss_vector") || undefined,
+          cvss4: txt(it, "cvss4_base_score"),
+          vector4: txt(it, "cvss4_vector"),
           cwe: Array.prototype.map.call(
             it.querySelectorAll("cwe"),
             function (c) {
