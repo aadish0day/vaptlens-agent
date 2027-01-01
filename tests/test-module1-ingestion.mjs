@@ -916,13 +916,22 @@ await check("AG1-AG5: Acunetix imports are partial unless the user says otherwis
 await check("NS3: results snoozed or re-rated in Nessus are imported with a mark", async () => {
   const item = (id, sev, rf, extra) => `<ReportItem port="21" svc_name="ftp" protocol="tcp" severity="${sev}" pluginID="${id}" pluginName="P${id}" pluginFamily="FTP"><synopsis>S${id}.</synopsis><description>D${id}.</description><solution>n/a</solution><risk_factor>${rf}</risk_factor>${extra || ""}</ReportItem>`;
   const xml = `<?xml version="1.0"?><NessusClientData_v2><Report name="t"><ReportHost name="10.0.0.5"><HostProperties><tag name="HOST_START_TIMESTAMP">1798200000</tag><tag name="host-ip">10.0.0.5</tag></HostProperties>` +
-    item("52703", "4", "None") + item("10114", "1", "Low", "<snoozed>1798635169</snoozed>") + item("11111", "2", "Medium") + `</ReportHost></Report></NessusClientData_v2>`;
+    item("52703", "4", "None") + item("10114", "1", "Low", "<snoozed>1798635169</snoozed>") + item("11111", "2", "Medium") +
+    /* severity follows Nessus's v3/v4 basis while risk_factor stays on v2: not a rule */
+    item("22222", "3", "Medium", "<cvss_base_score>5.0</cvss_base_score><cvss3_base_score>7.5</cvss3_base_score>") +
+    item("33333", "4", "High", "<cvss_base_score>7.5</cvss_base_score><cvss4_base_score>9.3</cvss4_base_score><cvss4_vector>CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N</cvss4_vector>") +
+    `</ReportHost></Report></NessusClientData_v2>`;
   const r = core.parseScanText("n.nessus", xml);
   const by = (id) => r.rows.find((x) => x.pluginId && x.pluginId.endsWith(":" + id));
   assert.equal(by("52703").sev, "critical", "the re-rated severity still counts");
   assert.match(by("52703").desc, /^Re-rated in Nessus: the plugin rates it None, a severity rule made it Critical\./);
   assert.match(by("10114").desc, /^Snoozed in Nessus until 2026-12-30\./);
   assert.doesNotMatch(by("11111").desc, /Snoozed|Re-rated/);
+  assert.doesNotMatch(by("22222").desc, /Re-rated/, "v3 basis is not a rule");
+  assert.doesNotMatch(by("33333").desc, /Re-rated|Cvss4/, "v4 basis is not a rule; v4 fields not repeated as lines");
+  assert.equal(by("33333").cvss4, 9.3, "v4 score read");
+  assert.equal(by("33333").vector4, "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", "v4 vector read");
+  assert.equal(by("33333").cvss, 7.5, "v2 stays the scored one");
   assert.match(r.notes || "", /1 result snoozed in Nessus/);
   assert.match(r.notes || "", /1 result re-rated by a Nessus rule/);
 });
